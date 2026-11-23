@@ -72,6 +72,23 @@ public class BankConnectionRepository : IBankConnectionRepository
             .ToListAsync(cancellationToken);
     }
 
+    // Note le départ de la mise à jour en une seule instruction, qui ne réussit que si la précédente date d'au moins 6 heures : de
+    // deux instances, une seule part. L'écriture est immédiate, et ne passe pas par le suivi d'EF Core.
+    public async Task<bool> TryStartBackgroundUpdateAsync(Guid connectionId, DateTime now, CancellationToken cancellationToken = default)
+    {
+        var previousStartLimit = now - BankConnectionRules.BackgroundUpdateInterval;
+
+        var updatedCount = await databaseContext.Database.ExecuteSqlAsync(
+            $"""
+            UPDATE connexion_bancaire SET date_mise_a_jour_fond = {now}
+            WHERE id_connexion = {connectionId}
+              AND (date_mise_a_jour_fond IS NULL OR date_mise_a_jour_fond <= {previousStartLimit})
+            """,
+            cancellationToken);
+
+        return updatedCount == 1;
+    }
+
     // Lit les connexions à révoquer des comptes en suppression.
     public async Task<List<Guid>> FindConnectionIdsToRevokeAsync(CancellationToken cancellationToken = default)
     {

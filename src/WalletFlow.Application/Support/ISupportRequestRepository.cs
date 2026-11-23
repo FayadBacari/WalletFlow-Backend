@@ -7,13 +7,13 @@ namespace WalletFlow.Application.Support;
 // Les méthodes « Prepare… » n'écrivent rien : voir IDatabaseUnitOfWork.
 public interface ISupportRequestRepository
 {
-    // Lit la ligne de l'utilisateur, pour contrôler à l'enregistrement que personne ne l'a écrite depuis.
-    // Renvoie null si le compte n'existe plus.
-    Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken = default);
+    // Lit le verrou du support de l'utilisateur, pour contrôler à l'enregistrement qu'aucune autre demande n'est passée depuis.
+    // Renvoie faux si le compte n'existe plus.
+    Task<bool> ReadSupportLockAsync(Guid userId, CancellationToken cancellationToken = default);
 
-    // Prépare l'écriture de la ligne de l'utilisateur, même si rien n'y change : l'enregistrement échoue si une autre requête
-    // l'a écrite depuis sa lecture.
-    void PrepareUserCheck(User user);
+    // Prépare l'écriture du verrou du support lu : l'enregistrement échoue si une autre demande de cet utilisateur est passée
+    // depuis sa lecture. Les autres écritures de l'utilisateur, comme une connexion, ne la gênent pas.
+    void PrepareSupportLockCheck(Guid userId);
 
     // Compte les demandes que l'utilisateur a envoyées depuis ce moment, ce moment compris.
     Task<int> CountSentSinceAsync(Guid userId, DateTime since, CancellationToken cancellationToken = default);

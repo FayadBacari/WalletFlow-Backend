@@ -41,6 +41,7 @@ public class SuggestionRepositoryTests
             Month = October,
             MonthlySavingsInCents = 5_000,
             Status = status,
+            StatusChangedAt = status == SuggestionStatus.Proposed ? null : Now,
             UserId = userId,
             CategoryId = categoryId
         };
@@ -50,6 +51,44 @@ public class SuggestionRepositoryTests
     private static async Task<Category> ReadCategoryAsync(WalletFlowDatabaseContext databaseContext, Guid userId, string name)
     {
         return await databaseContext.Categories.AsNoTracking().SingleAsync(category => category.UserId == userId && category.Name == name);
+    }
+
+    // DD §8 : une suggestion ignorée est effacée à la fin de sa pause de 30 jours, même sans calcul. Une suggestion encore en pause,
+    // proposée ou acceptée reste.
+    [Fact]
+    public async Task IgnoredSuggestionsAreDeletedOnceTheirPauseEnded()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
+        var account = await BankTestRows.SaveAccountAsync(databaseContext, "test-suggestions-pause@exemple.test");
+        var categoryIds = await databaseContext.Categories.AsNoTracking()
+            .Where(category => category.UserId == account.Id)
+            .OrderBy(category => category.Name)
+            .Select(category => category.Id)
+            .Take(2)
+            .ToListAsync();
+        var ended = CreateSuggestion(account.Id, status: SuggestionStatus.Ignored);
+        var stillPaused = new SavingsSuggestion
+        {
+            Rule = SuggestionRule.CategoryOverrun,
+            Month = October,
+            MonthlySavingsInCents = 5_000,
+            Status = SuggestionStatus.Ignored,
+            StatusChangedAt = Now.AddSeconds(1),
+            UserId = account.Id,
+            CategoryId = categoryIds[0]
+        };
+        var accepted = CreateSuggestion(account.Id, SuggestionRule.CategoryOverrun, categoryIds[1], SuggestionStatus.Accepted);
+        await SaveSuggestionsAsync(databaseContext, ended, stillPaused, accepted);
+
+        var deletedCount = await new SuggestionRepository(databaseContext).DeleteIgnoredBeforeAsync(Now);
+
+        Assert.True(deletedCount >= 1);
+        var kept = await databaseContext.SavingsSuggestions.AsNoTracking()
+            .Where(row => row.UserId == account.Id)
+            .Select(row => row.Id)
+            .ToListAsync();
+        Assert.Equal(new[] { stillPaused.Id, accepted.Id }.Order(), kept.Order());
     }
 
     // SS §4 : chaque recherche ne voit que les suggestions de l'utilisateur, même avec l'identifiant de celle d'un autre.

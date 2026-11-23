@@ -3,6 +3,7 @@ using WalletFlow.Application.UserAccounts;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Emails;
 using WalletFlow.Tests.Fakes;
+using WalletFlow.Application.Security;
 
 namespace WalletFlow.Tests.Application;
 
@@ -18,7 +19,7 @@ public class AccountRegistrationServiceTests
     private readonly FakePasswordHasher passwordHasher = new FakePasswordHasher();
     private readonly FakeBreachedPasswordChecker breachedPasswordChecker = new FakeBreachedPasswordChecker();
     private readonly FakeEmailSender emailSender = new FakeEmailSender();
-    private readonly FakeEmailAddressRequestLimiter requestLimiter = new FakeEmailAddressRequestLimiter();
+    private readonly FakeAttemptCounter requestLimiter = new FakeAttemptCounter(new FakeTimeProvider());
     private readonly FakeTimeProvider clock = new FakeTimeProvider();
 
     // Crée le service à tester, avec ses faux outils.
@@ -27,12 +28,9 @@ public class AccountRegistrationServiceTests
         return new AccountRegistrationService(
             accountRepository,
             new FakeDatabaseUnitOfWork(accountRepository),
-            passwordHasher,
-            breachedPasswordChecker,
+            new NewPasswordPolicy(passwordHasher, breachedPasswordChecker),
             new FakeSecureTokenGenerator(),
-            emailSender,
-            new FrenchAccountRegistrationEmails(),
-            new PublicWebsiteSettings("https://walletflow.test/"),
+            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test/")),
             requestLimiter,
             clock);
     }
@@ -43,7 +41,7 @@ public class AccountRegistrationServiceTests
     {
         var service = CreateRegistrationService();
 
-        await service.RegisterAsync(TypedEmail, "Mot-De-Passe\u0301-1");
+        await service.RegisterAsync(TestRegistrations.Accepting(TypedEmail, "Mot-De-Passe\u0301-1"));
 
         Assert.Equal(FakePasswordHasher.HashPrefix + "Mot-De-Passé-1", accountRepository.SavedUsers[0].PasswordHash);
     }
@@ -54,7 +52,7 @@ public class AccountRegistrationServiceTests
     {
         var service = CreateRegistrationService();
 
-        var result = await service.RegisterAsync(TypedEmail, "Abcdefgh-1e\u0301");
+        var result = await service.RegisterAsync(TestRegistrations.Accepting(TypedEmail, "Abcdefgh-1e\u0301"));
 
         var refusal = Assert.IsType<AccountRegistrationResult.RefusedByRules>(result);
         Assert.True(refusal.IsPasswordInvalid);
@@ -86,7 +84,7 @@ public class AccountRegistrationServiceTests
         var service = CreateRegistrationService();
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         var user = Assert.Single(accountRepository.SavedUsers);
@@ -102,7 +100,7 @@ public class AccountRegistrationServiceTests
         var service = CreateRegistrationService();
 
         await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         var user = Assert.Single(accountRepository.SavedUsers);
         Assert.Equal(8, accountRepository.SavedCategories.Count);
@@ -129,7 +127,7 @@ public class AccountRegistrationServiceTests
         var service = CreateRegistrationService();
 
         await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(Email, email.RecipientAddress);
@@ -153,7 +151,7 @@ public class AccountRegistrationServiceTests
         var confirmedAccount = AddExistingAccount(isEmailConfirmed: true);
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         // La réponse reste la même : seul le propriétaire de l'adresse apprend qu'elle est déjà utilisée.
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
@@ -173,7 +171,7 @@ public class AccountRegistrationServiceTests
         var unconfirmedAccount = AddExistingAccount(isEmailConfirmed: false);
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         Assert.Single(accountRepository.SavedUsers);
@@ -199,7 +197,7 @@ public class AccountRegistrationServiceTests
         AddExistingAccount(isEmailConfirmed);
 
         await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         Assert.Equal(1, passwordHasher.HashedPasswordCount);
     }
@@ -213,7 +211,7 @@ public class AccountRegistrationServiceTests
         accountRepository.ConcurrentAccount = account;
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         Assert.Equal(FakePasswordHasher.HashPrefix + ValidPassword, account.PasswordHash);
@@ -233,7 +231,7 @@ public class AccountRegistrationServiceTests
         accountRepository.ConcurrentAccount = account;
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         Assert.Equal(OldHash, account.PasswordHash);
@@ -249,7 +247,7 @@ public class AccountRegistrationServiceTests
         accountRepository.ConfirmBeforePasswordChange = true;
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         Assert.Equal(OldHash, unconfirmedAccount.PasswordHash);
@@ -264,7 +262,7 @@ public class AccountRegistrationServiceTests
         emailSender.AlwaysFails = true;
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         var emailNotSent = Assert.IsType<AccountRegistrationResult.EmailCouldNotBeSent>(result);
         var user = Assert.Single(accountRepository.SavedUsers);
@@ -283,7 +281,7 @@ public class AccountRegistrationServiceTests
         emailSender.AlwaysFails = true;
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         var emailNotSent = Assert.IsType<AccountRegistrationResult.EmailCouldNotBeSent>(result);
         Assert.Equal(existingAccount.Id, emailNotSent.UserId);
@@ -295,11 +293,11 @@ public class AccountRegistrationServiceTests
     {
         var service = CreateRegistrationService();
         emailSender.AlwaysFails = true;
-        await service.RegisterAsync(TypedEmail, ValidPassword);
+        await service.RegisterAsync(TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         emailSender.AlwaysFails = false;
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         Assert.Contains("confirm-email", Assert.Single(emailSender.SentEmails).Body);
@@ -310,10 +308,10 @@ public class AccountRegistrationServiceTests
     public async Task RequestOverTheLimitOfTheAddressIsRefusedWithoutDoingAnything()
     {
         var service = CreateRegistrationService();
-        requestLimiter.RefusesEveryRequest = true;
+        requestLimiter.RefusesEveryAttempt = true;
 
         var result = await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
         Assert.IsType<AccountRegistrationResult.TooManyRequests>(result);
         Assert.Equal(0, passwordHasher.HashedPasswordCount);
@@ -328,9 +326,9 @@ public class AccountRegistrationServiceTests
         var service = CreateRegistrationService();
 
         await service.RegisterAsync(
-            TypedEmail, ValidPassword);
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
 
-        Assert.Equal(Email, Assert.Single(requestLimiter.CountedAddresses));
+        Assert.Equal((AttemptLimits.SignupPerEmailAddress.Name, Email), Assert.Single(requestLimiter.CountedAttempts));
     }
 
     // Une demande refusée par les règles n'envoie aucun e-mail : elle ne compte pas dans la limite de l'adresse.
@@ -339,9 +337,9 @@ public class AccountRegistrationServiceTests
     {
         var service = CreateRegistrationService();
 
-        await service.RegisterAsync(TypedEmail, "trop-court");
+        await service.RegisterAsync(TestRegistrations.Accepting(TypedEmail, "trop-court"));
 
-        Assert.Empty(requestLimiter.CountedAddresses);
+        Assert.Empty(requestLimiter.CountedAttempts);
     }
 
     [Fact]
@@ -350,7 +348,7 @@ public class AccountRegistrationServiceTests
         var service = CreateRegistrationService();
 
         var result = await service.RegisterAsync(
-            "adresse-sans-arobase", ValidPassword);
+            TestRegistrations.Accepting("adresse-sans-arobase", ValidPassword));
 
         var refusal = Assert.IsType<AccountRegistrationResult.RefusedByRules>(result);
         Assert.True(refusal.IsEmailInvalid);
@@ -365,7 +363,7 @@ public class AccountRegistrationServiceTests
         var service = CreateRegistrationService();
 
         var result = await service.RegisterAsync(
-            TypedEmail, "trop-court");
+            TestRegistrations.Accepting(TypedEmail, "trop-court"));
 
         var refusal = Assert.IsType<AccountRegistrationResult.RefusedByRules>(result);
         Assert.True(refusal.IsPasswordInvalid);
@@ -381,7 +379,7 @@ public class AccountRegistrationServiceTests
         var service = CreateRegistrationService();
 
         var result = await service.RegisterAsync(
-            "adresse-sans-arobase", "trop-court");
+            TestRegistrations.Accepting("adresse-sans-arobase", "trop-court"));
 
         var refusal = Assert.IsType<AccountRegistrationResult.RefusedByRules>(result);
         Assert.True(refusal.IsEmailInvalid);
@@ -398,15 +396,15 @@ public class AccountRegistrationServiceTests
         breachedPasswordChecker.AddBreachedPassword(ValidPassword);
         var service = CreateRegistrationService();
 
-        var usedAddress = await service.RegisterAsync(TypedEmail, ValidPassword);
-        var freeAddress = await service.RegisterAsync("libre@exemple.test", ValidPassword);
+        var usedAddress = await service.RegisterAsync(TestRegistrations.Accepting(TypedEmail, ValidPassword));
+        var freeAddress = await service.RegisterAsync(TestRegistrations.Accepting("libre@exemple.test", ValidPassword));
 
         Assert.IsType<AccountRegistrationResult.PasswordBreached>(usedAddress);
         Assert.IsType<AccountRegistrationResult.PasswordBreached>(freeAddress);
         Assert.Equal(usedAccount, Assert.Single(accountRepository.SavedUsers));
         Assert.Equal(OldHash, usedAccount.PasswordHash);
         Assert.Empty(emailSender.SentEmails);
-        Assert.Empty(requestLimiter.CountedAddresses);
+        Assert.Empty(requestLimiter.CountedAttempts);
         Assert.Equal(0, passwordHasher.HashedPasswordCount);
     }
 
@@ -414,7 +412,7 @@ public class AccountRegistrationServiceTests
     [Fact]
     public async Task PasswordBreakingTheRulesIsNeverSentToTheBreachSearch()
     {
-        var result = await CreateRegistrationService().RegisterAsync(TypedEmail, "trop-court");
+        var result = await CreateRegistrationService().RegisterAsync(TestRegistrations.Accepting(TypedEmail, "trop-court"));
 
         Assert.IsType<AccountRegistrationResult.RefusedByRules>(result);
         Assert.Equal(0, breachedPasswordChecker.CheckCount);

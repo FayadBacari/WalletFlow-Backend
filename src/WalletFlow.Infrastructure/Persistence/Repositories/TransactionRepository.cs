@@ -5,8 +5,8 @@ using WalletFlow.Domain.AccountsAndCategories;
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
 // Lit et écrit les opérations bancaires et les règles de classement dans la base PostgreSQL.
-// Une opération appartient à l'utilisateur de sa connexion bancaire, et une règle à celui de sa catégorie :
-// chaque recherche d'un utilisateur passe par ces liens (SS §4). Les valeurs partent toujours comme des paramètres (SS §5).
+// Une opération appartient à l'utilisateur de sa connexion bancaire : chaque recherche d'un utilisateur passe par ce lien. Une
+// règle porte son utilisateur, celui de sa catégorie (SS §4). Les valeurs partent toujours comme des paramètres (SS §5).
 public class TransactionRepository : ITransactionRepository
 {
     // Le caractère qui protège %, _ et lui-même dans un motif ILIKE : le texte cherché est pris tel quel.
@@ -45,19 +45,16 @@ public class TransactionRepository : ITransactionRepository
     public async Task<List<CategorizationRule>> FindRulesAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         return await databaseContext.CategorizationRules
-            .Where(rule => databaseContext.Categories.Any(category => category.Id == rule.CategoryId && category.UserId == userId))
+            .Where(rule => rule.UserId == userId)
             .ToListAsync(cancellationToken);
     }
 
-    // Cherche la règle de l'utilisateur pour ce libellé. S'il y en avait plusieurs, la première par identifiant est toujours la même.
+    // Cherche la règle de l'utilisateur pour ce libellé : la base n'en garde qu'une par libellé et par utilisateur (ux_regle_libelle).
     public async Task<CategorizationRule?> FindRuleAsync(Guid userId, string ruleLabel, CancellationToken cancellationToken = default)
     {
         return await databaseContext.CategorizationRules
-            .Where(rule =>
-                rule.Label == ruleLabel
-                && databaseContext.Categories.Any(category => category.Id == rule.CategoryId && category.UserId == userId))
-            .OrderBy(rule => rule.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+            .Where(rule => rule.UserId == userId && rule.Label == ruleLabel)
+            .SingleOrDefaultAsync(cancellationToken);
     }
 
     // Cherche l'opération parmi celles des comptes de l'utilisateur : celle d'un autre n'est jamais trouvée.

@@ -55,7 +55,7 @@ public class BagHistoryServiceTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    [InlineData(10_001)]
+    [InlineData(201)]
     public async Task PageOutsideTheLimitsIsRefused(int page)
     {
         var services = new BagServices();
@@ -74,7 +74,7 @@ public class BagHistoryServiceTests
 
         var result = await services.CreateHistory().ReadAsync(services.UserId, holidays.Id, BagHistoryService.MaximumPage);
 
-        Assert.Equal(10_000, BagHistoryService.MaximumPage);
+        Assert.Equal(200, BagHistoryService.MaximumPage);
         Assert.Empty(Assert.IsType<BagHistoryResult.Found>(result).Page.Items);
     }
 

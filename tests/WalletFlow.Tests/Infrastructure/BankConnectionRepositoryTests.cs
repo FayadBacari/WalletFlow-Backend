@@ -15,6 +15,7 @@ using WalletFlow.Tests.Fakes;
 using static WalletFlow.Tests.Infrastructure.BankTestRows;
 using static WalletFlow.Tests.Infrastructure.LocalTestDatabase;
 using static WalletFlow.Tests.Infrastructure.RealDeadlocks;
+using WalletFlow.Infrastructure.Persistence.Waiting;
 
 namespace WalletFlow.Tests.Infrastructure;
 
@@ -271,25 +272,32 @@ public class BankConnectionRepositoryTests
         var clock = new FakeTimeProvider();
         var provider = new FakeBankDataProvider { SessionValidUntil = clock.GetUtcNow().UtcDateTime.AddDays(179) };
         var repository = new BankConnectionRepository(databaseContext);
-        var store = new InMemoryBankAuthorizationStore(clock);
+        var store = new DatabaseBankAuthorizationStore(databaseContext, clock);
         var tokens = new RandomSecureTokenGenerator();
         var journal = CreateSecurityJournal(databaseContext, clock);
         var presence = new UserPresence(IPAddress.Parse("203.0.113.7"), "Navigateur de test");
         var arrival = new BankTransactionArrival(new TransactionRepository(databaseContext), new CategoryRepository(databaseContext));
 
-        await new BankAuthorizationStartService(provider, repository, store, tokens, new PublicWebsiteSettings("https://walletflow.test"), clock)
+        await new BankAuthorizationStartService(provider, repository, new BankAuthorizationStates(store, tokens), new PublicWebsiteSettings("https://walletflow.test"), clock)
             .StartNewAsync(user.Id, FakeBankDataProvider.BankName);
         provider.AddSession("code-1", new TestBankAccount("stable-1", "Compte courant", "EUR", 10_000));
         var budgetAlerts = CreateBudgetAlerts(databaseContext, clock);
         var firstReading = new BankFirstTransactionsReading(provider, repository, arrival, budgetAlerts, CreateSavingService(databaseContext), clock);
         var finished = await new BankConnectionFinishService(
-                provider, repository, new AlertRepository(databaseContext), store, tokens, firstReading, CreateSavingService(databaseContext), journal, clock)
+                provider,
+                repository,
+                new AlertRepository(databaseContext),
+                new BankAuthorizationStates(store, tokens),
+                firstReading,
+                CreateSavingService(databaseContext),
+                journal,
+                clock)
             .FinishAsync(user.Id, "code-1", provider.AuthorizationRequests.Single().State, presence);
         var connectionId = Assert.IsType<BankConnectionFinishResult.Connected>(finished).ConnectionId;
 
         provider.ChangeBalance("stable-1", 42_000);
         clock.Advance(TimeSpan.FromHours(1));
-        await new BankBalanceUpdateService(provider, repository, new InMemoryBankUpdateLimiter(clock), arrival, budgetAlerts, CreateSavingService(databaseContext), clock)
+        await new BankBalanceUpdateService(provider, repository, new DatabaseAttemptCounter(databaseContext, clock), arrival, budgetAlerts, CreateSavingService(databaseContext), clock)
             .UpdateForUserAsync(user.Id, presence);
         var updatedAccount = await databaseContext.BankAccounts.AsNoTracking().SingleAsync(row => row.BankConnectionId == connectionId);
 

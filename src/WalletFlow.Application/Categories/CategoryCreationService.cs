@@ -54,15 +54,11 @@ public class CategoryCreationService
             return PreparedChanges<CategoryCreationResult>.NothingToSave(new CategoryCreationResult.NameAlreadyUsed());
         }
 
-        var newCategory = new Category
-        {
-            Name = name,
-            UserId = userId
-        };
+        var newCategory = new Category(name, userId);
         categoryRepository.PrepareCategory(newCategory);
         categoryRepository.PrepareUnchangedCheck(otherCategory);
 
         return PreparedChanges<CategoryCreationResult>.SaveThenReturn(
-            new CategoryCreationResult.Created { Category = newCategory });
+            new CategoryCreationResult.Created { Category = CategoryView.Of(newCategory) });
     }
 }

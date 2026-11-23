@@ -54,6 +54,6 @@ public class CategoryRenameService
 
         category.Rename(name);
 
-        return PreparedChanges<CategoryRenameResult>.SaveThenReturn(new CategoryRenameResult.Renamed { Category = category });
+        return PreparedChanges<CategoryRenameResult>.SaveThenReturn(new CategoryRenameResult.Renamed { Category = CategoryView.Of(category) });
     }
 }

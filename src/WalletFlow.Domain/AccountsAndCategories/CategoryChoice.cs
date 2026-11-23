@@ -9,7 +9,7 @@ public static class CategoryChoice
 {
     // Renvoie l'identifiant de la catégorie choisie parmi celles de l'utilisateur, ou null s'il n'a plus de « Autres » :
     // son compte vient d'être effacé.
-    [SuppressMessage("Performance", "CA1862", Justification = "Même comparaison que lower() de PostgreSQL, qui rend les noms uniques (ux_categorie_nom) : une autre pourrait s'en écarter.")]
+    [SuppressMessage("Performance", "CA1862", Justification = "Comparaison sans majuscules par ToLowerInvariant, proche du lower() de PostgreSQL qui rend les noms uniques (ux_categorie_nom). Les deux ne diffèrent que sur quelques lettres hors du français (İ, ẞ), qu'aucun nom de catégorie commune ne contient.")]
     public static Guid? ForArrivingTransaction(string label, List<CategorizationRule> userRules, List<Category> userCategories)
     {
         var otherCategory = userCategories.FirstOrDefault(category => category.IsOtherCategory);

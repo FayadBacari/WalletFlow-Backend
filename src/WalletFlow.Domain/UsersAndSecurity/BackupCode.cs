@@ -7,21 +7,34 @@ public class BackupCode
 {
     private DateTime? usedAt = null;
 
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée un code de secours par le constructeur public, qui vérifie chaque règle.
+    internal BackupCode()
+    {
+    }
+
+    // Crée un code de secours de ce compte, déjà haché (SS §2).
+    public BackupCode(string codeHash, Guid userId)
+    {
+        CodeHash = EntityChecks.RequireText(codeHash, 255, nameof(codeHash));
+        UserId = EntityChecks.RequireId(userId, nameof(userId));
+    }
+
     // id_code_secours
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid Id { get; internal init; } = Guid.NewGuid();
 
     // empreinte_code_secours : le code est haché comme un mot de passe, jamais stocké en clair.
-    public string CodeHash { get; init; } = string.Empty;
+    public string CodeHash { get; internal init; } = string.Empty;
 
     // date_utilisation_code_secours : vide tant que le code n'a pas servi.
     public DateTime? UsedAt
     {
         get => usedAt;
-        init => usedAt = value;
+        internal init => usedAt = value;
     }
 
     // id_utilisateur
-    public Guid UserId { get; init; }
+    public Guid UserId { get; internal init; }
 
     // Note que le code vient de servir. Un code de secours ne sert qu'une fois (GR Auth).
     public void MarkAsUsed(DateTime now)

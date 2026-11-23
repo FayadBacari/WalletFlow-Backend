@@ -24,6 +24,7 @@ public class UnconfirmedAccountsCleanupBackgroundServiceTests
 
         return new UnconfirmedAccountsCleanupBackgroundService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             clock,
             new BackgroundTaskHealth(),
             logger ?? NullLogger<UnconfirmedAccountsCleanupBackgroundService>.Instance);

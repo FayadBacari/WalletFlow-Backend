@@ -51,7 +51,7 @@ public class BankListServicesTests
         var views = await services.CreateConnectionList().ListAsync(services.UserId);
 
         var view = Assert.Single(views);
-        Assert.Equal(connection.Id, view.Connection.Id);
+        Assert.Equal(connection.Id, view.Id);
         Assert.Equal(new List<string> { "Compte courant", "Livret A" }, view.Accounts.Select(account => account.Name).ToList());
         Assert.Equal(BankConnectionStatus.Active, view.Status);
         Assert.False(view.IsEndingSoon);

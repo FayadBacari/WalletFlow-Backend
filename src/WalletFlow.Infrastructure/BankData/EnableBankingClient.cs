@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using WalletFlow.Application.BankConnections;
+using WalletFlow.Domain.AccountsAndCategories;
 
 namespace WalletFlow.Infrastructure.BankData;
 
@@ -20,6 +21,14 @@ public class EnableBankingClient : IBankDataProvider
     public static readonly Uri ApiAddress = new Uri("https://api.enablebanking.com/");
     public static readonly TimeSpan BankListLifetime = TimeSpan.FromHours(6);
 
+    // Une banque qui n'accorde pas au moins un jour d'autorisation n'est pas proposée : la fin de son autorisation, moins la marge
+    // des horloges, tomberait dans le passé, ou trop vite pour servir.
+    public static readonly TimeSpan MinimumConsentValidity = TimeSpan.FromDays(1);
+
+    // Au plus cette taille pour une réponse d'Enable Banking : une réponse plus grosse est une panne, et non un fichier lu en entier
+    // en mémoire.
+    public const long MaximumResponseBytes = 8 * 1024 * 1024;
+
     // Longueur la plus grande du navigateur transmis à la banque.
     public const int MaximumHeaderLength = 512;
 
@@ -31,6 +40,12 @@ public class EnableBankingClient : IBankDataProvider
     private static readonly List<string> SessionEndedErrors = new List<string>
     {
         "EXPIRED_SESSION", "REVOKED_SESSION", "CLOSED_SESSION", "SESSION_DOES_NOT_EXIST", "WRONG_SESSION_STATUS"
+    };
+
+    // Les erreurs d'Enable Banking qui disent que le code renvoyé par la banque ne sert pas : faux, expiré ou déjà utilisé.
+    private static readonly List<string> AuthorizationCodeErrors = new List<string>
+    {
+        "WRONG_AUTHORIZATION_CODE", "EXPIRED_AUTHORIZATION_CODE", "ALREADY_AUTHORIZED"
     };
 
     private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)
@@ -79,9 +94,14 @@ public class EnableBankingClient : IBankDataProvider
 
         foreach (var bank in response.Aspsps ?? new List<AspspData>())
         {
-            if (!string.IsNullOrWhiteSpace(bank.Name) && bank.Country == Country && bank.MaximumConsentValidity > 0)
+            if (!string.IsNullOrWhiteSpace(bank.Name)
+                && bank.Country == Country
+                && bank.MaximumConsentValidity is long seconds
+                && seconds >= (long)MinimumConsentValidity.TotalSeconds)
             {
-                banks.Add(new ProvidedBank(bank.Name, TimeSpan.FromSeconds(bank.MaximumConsentValidity.Value)));
+                // Au-delà de 180 jours, la durée ne sert à rien (DD §5.1) : bornée, elle ne déborde jamais d'un TimeSpan.
+                var cappedSeconds = Math.Min(seconds, (long)BankConnectionRules.MaximumAuthorizationDuration.TotalSeconds);
+                banks.Add(new ProvidedBank(bank.Name, TimeSpan.FromSeconds(cappedSeconds)));
             }
         }
 
@@ -323,7 +343,9 @@ public class EnableBankingClient : IBankDataProvider
     }
 
     // Choisit la raison d'un échec. Un refus de la création de session vient du code renvoyé par la banque :
-    // faux, expiré ou déjà utilisé. Toute autre erreur inconnue compte comme une panne, à réessayer plus tard.
+    // faux, expiré ou déjà utilisé. Toute autre erreur inconnue compte comme une panne, à réessayer plus tard. Un 401 ou un 403
+    // sans erreur connue refuse l'identité de WalletFlow (clé ou jeton mal configuré) : c'est une panne, jamais un refus de
+    // l'utilisateur.
     private static BankProviderFailure ChooseFailure(HttpStatusCode statusCode, string? errorCode, string routeName)
     {
         if (statusCode == HttpStatusCode.TooManyRequests)
@@ -334,6 +356,16 @@ public class EnableBankingClient : IBankDataProvider
         if (errorCode != null && SessionEndedErrors.Contains(errorCode))
         {
             return BankProviderFailure.SessionEnded;
+        }
+
+        if (routeName == "sessions" && errorCode != null && AuthorizationCodeErrors.Contains(errorCode))
+        {
+            return BankProviderFailure.AuthorizationRefused;
+        }
+
+        if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return BankProviderFailure.Unavailable;
         }
 
         if (routeName == "sessions" && (int)statusCode >= 400 && (int)statusCode < 500)

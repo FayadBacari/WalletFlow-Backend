@@ -8,35 +8,50 @@ public class BankAccount
     private int balanceInCents;
     private DateTime balanceUpdatedAt;
 
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée un compte bancaire par le constructeur public, qui vérifie chaque règle.
+    internal BankAccount()
+    {
+    }
+
+    // Crée un compte de cette connexion, reconnu par son identifiant stable, avec le solde que la banque vient de donner.
+    public BankAccount(string externalAccountId, string name, int balanceInCents, DateTime balanceUpdatedAt, Guid bankConnectionId)
+    {
+        ExternalAccountId = EntityChecks.RequireText(externalAccountId, BankConnectionRules.MaximumExternalIdLength, nameof(externalAccountId));
+        BankConnectionId = EntityChecks.RequireId(bankConnectionId, nameof(bankConnectionId));
+        Rename(name);
+        UpdateBalance(balanceInCents, balanceUpdatedAt);
+    }
+
     // id_compte
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid Id { get; internal init; } = Guid.NewGuid();
 
     // id_compte_externe : identifiant stable du compte chez le prestataire, le même d'une autorisation à l'autre.
-    public string ExternalAccountId { get; init; } = string.Empty;
+    public string ExternalAccountId { get; internal init; } = string.Empty;
 
     // nom_compte : fourni par la banque, 50 caractères au plus.
     public string Name
     {
         get => name;
-        init => name = value;
+        internal init => name = value;
     }
 
     // solde_compte : en centimes, peut être négatif.
     public int BalanceInCents
     {
         get => balanceInCents;
-        init => balanceInCents = value;
+        internal init => balanceInCents = value;
     }
 
     // date_solde : date et heure de la dernière mise à jour réussie.
     public DateTime BalanceUpdatedAt
     {
         get => balanceUpdatedAt;
-        init => balanceUpdatedAt = value;
+        internal init => balanceUpdatedAt = value;
     }
 
     // id_connexion
-    public Guid BankConnectionId { get; init; }
+    public Guid BankConnectionId { get; internal init; }
 
     // Remplace le solde par celui que la banque vient de donner, avec la date de cette mise à jour réussie (DD §5.2).
     public void UpdateBalance(int newBalanceInCents, DateTime updatedAt)

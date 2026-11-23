@@ -13,7 +13,7 @@ public abstract class CategoryCreationResult
     // La catégorie est créée.
     public sealed class Created : CategoryCreationResult
     {
-        public required Category Category { get; init; }
+        public required CategoryView Category { get; init; }
     }
 
     // Le nom ne respecte pas les règles.

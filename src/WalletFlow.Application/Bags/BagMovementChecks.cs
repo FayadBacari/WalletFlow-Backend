@@ -4,7 +4,7 @@ using WalletFlow.Domain.BagsAndSuggestions;
 namespace WalletFlow.Application.Bags;
 
 // Les contrôles d'un déplacement d'argent (GR Sacs, SS §4 et §5), communs au déplacement choisi par l'utilisateur
-// et à l'acceptation d'une suggestion. L'appelant lit la ligne de l'utilisateur avant, et la réécrit avec le mouvement :
+// et à l'acceptation d'une suggestion. L'appelant lit le verrou des sacs avant, et l'écrit avec le mouvement :
 // si un autre déplacement est enregistré entre-temps, l'enregistrement échoue, et le passage suivant refait ces contrôles.
 public class BagMovementChecks
 {

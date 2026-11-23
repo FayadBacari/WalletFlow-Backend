@@ -13,31 +13,31 @@ public class UserSessionOpeningService
 {
     private readonly IUserAccountRepository accountRepository;
     private readonly IUserSessionRepository sessionRepository;
-    private readonly ITwoFactorAuthenticationRepository twoFactorRepository;
     private readonly IEmailRequestRepository emailRequests;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
     private readonly ISecureTokenGenerator tokenGenerator;
+    private readonly TwoFactorRecheck twoFactorRecheck;
     private readonly TimeProvider clock;
 
     // Reçoit les outils dont l'ouverture d'une session a besoin.
     public UserSessionOpeningService(
         IUserAccountRepository accountRepository,
         IUserSessionRepository sessionRepository,
-        ITwoFactorAuthenticationRepository twoFactorRepository,
         IEmailRequestRepository emailRequests,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
         ISecureTokenGenerator tokenGenerator,
+        TwoFactorRecheck twoFactorRecheck,
         TimeProvider clock)
     {
         this.accountRepository = accountRepository;
         this.sessionRepository = sessionRepository;
-        this.twoFactorRepository = twoFactorRepository;
         this.emailRequests = emailRequests;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
         this.tokenGenerator = tokenGenerator;
+        this.twoFactorRecheck = twoFactorRecheck;
         this.clock = clock;
     }
 
@@ -98,31 +98,13 @@ public class UserSessionOpeningService
             return PreparedChanges<LoginSaving>.NothingToSave(LoginSaving.Refused);
         }
 
-        // Une autre requête a pu se servir du même code de l'application au même instant : le compte relu le dit (SS §2).
-        if (login.AuthenticatorStep is long step && !account.CanUseAuthenticatorStep(step))
+        // Une autre requête a pu se servir du même code au même instant : le compte et le code relus le disent (SS §2).
+        if (!await twoFactorRecheck.TryPrepareCodeUseAsync(account, login.BackupCodeId, login.AuthenticatorStep, session.LastActivityAt, cancellationToken))
         {
             return PreparedChanges<LoginSaving>.NothingToSave(LoginSaving.Refused);
         }
 
-        if (login.BackupCodeId != null)
-        {
-            var backupCode = await twoFactorRepository.FindBackupCodeAsync(login.BackupCodeId.Value, cancellationToken);
-            if (backupCode == null || backupCode.UsedAt != null)
-            {
-                return PreparedChanges<LoginSaving>.NothingToSave(LoginSaving.Refused);
-            }
-
-            // L'enregistrement refusera tout si une autre requête vient de se servir de ce code.
-            backupCode.MarkAsUsed(session.LastActivityAt);
-            emailRequests.PrepareRequest(EmailRequest.ForBackupCodeUse(login.AccountId, login.IpAddress, session.LastActivityAt));
-        }
-
         account.ResetLoginCounters();
-
-        if (login.AuthenticatorStep is long usedStep)
-        {
-            account.UseAuthenticatorStep(usedStep);
-        }
 
         // Une connexion réussie annule la suppression demandée, avec l'alerte qui le dit (GR Suppression). Elle l'annule tant que le
         // compte n'est pas effacé, donc jusqu'au passage de la tâche horaire qui suit les 30 jours.
@@ -130,7 +112,7 @@ public class UserSessionOpeningService
         if (cancelsDeletion)
         {
             account.CancelDeletion();
-            emailRequests.PrepareRequest(EmailRequest.ForDeletionCancellation(login.AccountId, login.IpAddress, session.LastActivityAt));
+            emailRequests.PrepareRequest(EmailRequest.ForDeletionCancellation(login.AccountId, session.LastActivityAt));
         }
 
         // Le compte est contrôlé même si ses compteurs n'ont pas changé : ce contrôle vérifie en base que personne ne l'a changé
@@ -168,7 +150,7 @@ public class UserSessionOpeningService
     {
         if (await sessionRepository.HasDeviceAsync(login.AccountId, cancellationToken))
         {
-            emailRequests.PrepareRequest(EmailRequest.ForNewDevice(login.AccountId, login.IpAddress, now));
+            emailRequests.PrepareRequest(EmailRequest.ForNewDevice(login.AccountId, now));
         }
 
         // Un compte garde au plus 20 appareils : le nouveau fait oublier les moins récemment utilisés (SS §3).
@@ -177,23 +159,18 @@ public class UserSessionOpeningService
     }
 
     // Une récupération du mot de passe (SS §3), une activation ou une désactivation a pu passer pendant les vérifications.
-    // Une connexion sans code ne s'enregistre donc jamais sur un compte qui vient d'activer la double authentification.
-    private static bool AccountStillMatches(User account, SuccessfulLogin login)
+    // Une connexion sans code ne s'enregistre donc jamais sur un compte qui vient d'activer la double authentification. Un
+    // rechiffrement du même secret par la tâche de rotation, lui, ne change rien (voir TwoFactorRecheck.IsSameSecret).
+    private bool AccountStillMatches(User account, SuccessfulLogin login)
     {
-        return account.PasswordHash == login.PasswordHash
-            && account.EncryptedTotpSecret == login.EncryptedTotpSecret;
+        return PasswordHashFingerprint.Matches(login.PasswordFingerprint, account.PasswordHash)
+            && twoFactorRecheck.IsSameSecret(account.Id, login.EncryptedTotpSecret, account.EncryptedTotpSecret);
     }
 
     // Crée la session à enregistrer. Seule l'empreinte de son identifiant va en base.
     private static UserSession CreateSession(GeneratedSecureToken newSessionToken, Guid accountId, DateTime now)
     {
-        return new UserSession
-        {
-            Id = newSessionToken.Hash,
-            CreatedAt = now,
-            LastActivityAt = now,
-            UserId = accountId
-        };
+        return new UserSession(newSessionToken.Hash, accountId, now);
     }
 
     // Renvoie le jeton d'appareil du cookie si ce compte le connaît déjà.
@@ -218,7 +195,7 @@ public class UserSessionOpeningService
     // Crée l'appareil à enregistrer. Seule l'empreinte de son jeton va en base.
     private static Device CreateDevice(GeneratedSecureToken newDeviceToken, Guid accountId, DateTime now)
     {
-        return new Device { DeviceToken = newDeviceToken.Hash, UserId = accountId, LastUsedAt = now };
+        return new Device(newDeviceToken.Hash, accountId, now);
     }
 
     // Le navigateur reçoit une nouvelle session : l'ancienne ne doit pas rester ouverte sans que personne ne s'en serve.

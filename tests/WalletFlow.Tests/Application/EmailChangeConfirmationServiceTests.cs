@@ -73,7 +73,7 @@ public class EmailChangeConfirmationServiceTests
         Assert.Equal(EmailRequestType.EmailChangedNotice, notice.Type);
         Assert.Equal(TwoFactorServicesWithFakeTools.AccountEmail, notice.EmailAddress);
         Assert.Equal(account.Id, notice.UserId);
-        Assert.Equal(TwoFactorServicesWithFakeTools.IpAddress, notice.IpAddress);
+        Assert.Null(notice.IpAddress);
     }
 
     // Un mauvais mot de passe ne consomme pas le lien : l'adresse ne change pas, et l'ancienne n'est pas prévenue.
@@ -159,6 +159,7 @@ public class EmailChangeConfirmationServiceTests
     }
 
     // Un autre compte prend l'adresse au tout dernier moment : la base refuse le double, tout est relu, et le refus est clair.
+    // Seul l'essai du mot de passe, compté avant la vérification, reste enregistré.
     [Fact]
     public async Task AddressTakenAtTheLastMomentIsRefusedAndNothingChanges()
     {
@@ -176,7 +177,8 @@ public class EmailChangeConfirmationServiceTests
         Assert.IsType<EmailChangeConfirmationResult.EmailAlreadyUsed>(result);
         Assert.Equal(TwoFactorServicesWithFakeTools.AccountEmail, account.Email);
         Assert.Null(FindEmailChangeLinkOf(account).UsedAt);
-        Assert.Equal(0, tools.UnitOfWork.CommittedTransactionCount);
+        Assert.Equal(1, FindEmailChangeLinkOf(account).PasswordTryCount);
+        Assert.Equal(1, tools.UnitOfWork.CommittedTransactionCount);
     }
 
     // Une récupération change le mot de passe pendant la vérification : le lien n'est plus valable, l'adresse ne change pas.
@@ -192,5 +194,39 @@ public class EmailChangeConfirmationServiceTests
 
         Assert.IsType<EmailChangeConfirmationResult.LinkNoLongerValid>(result);
         Assert.Equal(TwoFactorServicesWithFakeTools.AccountEmail, account.Email);
+    }
+
+    // DD §4.2 : un lien de changement d'adresse permet 5 essais du mot de passe, comptés avant la vérification. Le 5e peut réussir.
+    [Fact]
+    public async Task LinkAllowsFivePasswordTriesAndTheFifthCanSucceed()
+    {
+        var account = tools.AddAccountWithoutTwoFactor();
+        var linkToken = AddEmailChangeLink(account);
+
+        for (var attempt = 1; attempt <= EmailToken.MaximumPasswordTries - 1; attempt++)
+        {
+            Assert.IsType<EmailChangeConfirmationResult.WrongPassword>(await ConfirmAsync(linkToken, "Mauvais-Mot-De-Passe-1"));
+        }
+
+        Assert.IsType<EmailChangeConfirmationResult.EmailChanged>(await ConfirmAsync(linkToken, TwoFactorServicesWithFakeTools.AccountPassword));
+        Assert.Equal(EmailToken.MaximumPasswordTries, FindEmailChangeLinkOf(account).PasswordTryCount);
+    }
+
+    // Après 5 mauvais mots de passe, même le bon ne change plus l'adresse : celui qui reçoit le lien par une faute de frappe dans
+    // l'adresse ne peut pas essayer des mots de passe pendant toute sa validité.
+    [Fact]
+    public async Task AfterFiveWrongPasswordsTheLinkNoLongerChangesTheAddress()
+    {
+        var account = tools.AddAccountWithoutTwoFactor();
+        var oldEmail = account.Email;
+        var linkToken = AddEmailChangeLink(account);
+
+        for (var attempt = 1; attempt <= EmailToken.MaximumPasswordTries; attempt++)
+        {
+            Assert.IsType<EmailChangeConfirmationResult.WrongPassword>(await ConfirmAsync(linkToken, "Mauvais-Mot-De-Passe-1"));
+        }
+
+        Assert.IsType<EmailChangeConfirmationResult.LinkNoLongerValid>(await ConfirmAsync(linkToken, TwoFactorServicesWithFakeTools.AccountPassword));
+        Assert.Equal(oldEmail, account.Email);
     }
 }

@@ -12,19 +12,19 @@ namespace WalletFlow.Application.AccountRecovery;
 // Sa réponse et son temps de réponse ne disent donc pas si un compte utilise l'adresse.
 public class PasswordRecoveryRequestService
 {
-    private readonly IPasswordRecoveryRequestLimiter requestLimiter;
+    private readonly IAttemptCounter attemptCounter;
     private readonly IEmailRequestRepository emailRequests;
     private readonly DatabaseChangesSavingService savingService;
     private readonly TimeProvider clock;
 
     // Reçoit la limite par adresse e-mail, la file des e-mails et l'enregistrement avec réessai.
     public PasswordRecoveryRequestService(
-        IPasswordRecoveryRequestLimiter requestLimiter,
+        IAttemptCounter attemptCounter,
         IEmailRequestRepository emailRequests,
         DatabaseChangesSavingService savingService,
         TimeProvider clock)
     {
-        this.requestLimiter = requestLimiter;
+        this.attemptCounter = attemptCounter;
         this.emailRequests = emailRequests;
         this.savingService = savingService;
         this.clock = clock;
@@ -41,7 +41,7 @@ public class PasswordRecoveryRequestService
             return new PasswordRecoveryRequestResult.InvalidEmailAddressFormat();
         }
 
-        if (!requestLimiter.TryCountRequest(email))
+        if (!(await attemptCounter.TryCountAsync(AttemptLimits.RecoveryPerEmailAddress, email, cancellationToken)).IsAccepted)
         {
             return new PasswordRecoveryRequestResult.TooManyRequests();
         }

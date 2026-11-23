@@ -18,8 +18,7 @@ public class PasswordResetService
     private readonly IEmailRequestRepository emailRequests;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
-    private readonly IPasswordHasher passwordHasher;
-    private readonly IBreachedPasswordChecker breachedPasswordChecker;
+    private readonly NewPasswordPolicy newPasswordPolicy;
     private readonly ISecureTokenGenerator tokenGenerator;
     private readonly TimeProvider clock;
 
@@ -30,8 +29,7 @@ public class PasswordResetService
         IEmailRequestRepository emailRequests,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
-        IPasswordHasher passwordHasher,
-        IBreachedPasswordChecker breachedPasswordChecker,
+        NewPasswordPolicy newPasswordPolicy,
         ISecureTokenGenerator tokenGenerator,
         TimeProvider clock)
     {
@@ -40,8 +38,7 @@ public class PasswordResetService
         this.emailRequests = emailRequests;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
-        this.passwordHasher = passwordHasher;
-        this.breachedPasswordChecker = breachedPasswordChecker;
+        this.newPasswordPolicy = newPasswordPolicy;
         this.tokenGenerator = tokenGenerator;
         this.clock = clock;
     }
@@ -58,19 +55,20 @@ public class PasswordResetService
         }
 
         var normalizedPassword = PasswordRules.Normalize(newPassword);
+        var refusal = await newPasswordPolicy.FindRefusalAsync(normalizedPassword, cancellationToken);
 
-        if (!PasswordRules.IsValid(normalizedPassword))
+        if (refusal == NewPasswordRefusal.BreaksRules)
         {
             return new PasswordResetResult.PasswordBreaksRules();
         }
 
-        if (await breachedPasswordChecker.IsBreachedAsync(normalizedPassword, cancellationToken))
+        if (refusal == NewPasswordRefusal.Breached)
         {
             return new PasswordResetResult.PasswordBreached();
         }
 
         // Le hachage est lent : il passe avant la lecture du compte, pour que l'écriture suive de près la lecture.
-        var newPasswordHash = await passwordHasher.HashAsync(normalizedPassword, cancellationToken);
+        var newPasswordHash = await newPasswordPolicy.HashAsync(normalizedPassword, cancellationToken);
 
         return await SavePasswordThenCloseSessionsAsync(tokenHash, newPasswordHash, ipAddress, cancellationToken);
     }
@@ -118,7 +116,7 @@ public class PasswordResetService
         account.Unlock();
         token.MarkAsUsed(now);
         securityJournal.PrepareEvent(SecurityEventType.PasswordChange, SecurityEventResult.Success, account.Id, ipAddress);
-        emailRequests.PrepareRequest(EmailRequest.ForPasswordChange(account.Id, ipAddress, now));
+        emailRequests.PrepareRequest(EmailRequest.ForPasswordChange(account.Id, now));
 
         return PreparedChanges<Guid?>.SaveThenReturn(account.Id);
     }

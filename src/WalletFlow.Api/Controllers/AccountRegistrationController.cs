@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
 using WalletFlow.Api.Filters;
@@ -35,23 +34,29 @@ public class AccountRegistrationController : ControllerBase
     }
 
     // POST api/account/register : crée un compte et envoie un e-mail de confirmation.
-    // Une adresse libre écrit un compte, une adresse confirmée n'écrit rien : la durée minimale cache cette différence.
+    // Une adresse libre écrit un compte, une adresse confirmée n'écrit rien : la durée minimale cache cette différence quand le
+    // serveur d'e-mails répond vite. Sinon, l'envoi de l'e-mail, le même pour toutes les adresses, domine la durée.
     [HttpPost("register")]
     [ServiceFilter(typeof(MinimumAnswerDurationFilter))]
-    [EnableRateLimiting(RateLimitingConfiguration.SignupPolicy)]
+    [RouteLimit(RateLimitingConfiguration.SignupPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.RegistrationUnavailableDescription)]
     public async Task<IActionResult> Register(RegisterAccountRequest request, CancellationToken cancellationToken = default)
     {
         var result = await registrationService.RegisterAsync(
-            request.Email,
-            request.Password,
+            new RegistrationAttempt
+            {
+                EmailAddress = request.Email,
+                Password = request.Password,
+                AcceptsTerms = request.AcceptsTerms,
+                ConfirmsAdult = request.ConfirmsAdult
+            },
             cancellationToken);
 
         if (result is AccountRegistrationResult.RefusedByRules refusal)
         {
-            return AnswerRefusedByRules(refusal);
+            return AnswerRefusedByRules(refusal, request);
         }
 
         if (result is AccountRegistrationResult.PasswordBreached)
@@ -85,8 +90,18 @@ public class AccountRegistrationController : ControllerBase
     }
 
     // Donne le message de chaque champ refusé.
-    private ActionResult AnswerRefusedByRules(AccountRegistrationResult.RefusedByRules refusal)
+    private ActionResult AnswerRefusedByRules(AccountRegistrationResult.RefusedByRules refusal, RegisterAccountRequest request)
     {
+        if (refusal.AreTermsRefused && !request.AcceptsTerms)
+        {
+            ModelState.AddModelError(nameof(RegisterAccountRequest.AcceptsTerms), ErrorMessages.TermsNotAccepted);
+        }
+
+        if (refusal.AreTermsRefused && !request.ConfirmsAdult)
+        {
+            ModelState.AddModelError(nameof(RegisterAccountRequest.ConfirmsAdult), ErrorMessages.AdultNotConfirmed);
+        }
+
         if (refusal.IsEmailInvalid)
         {
             ModelState.AddModelError(nameof(RegisterAccountRequest.Email), ErrorMessages.InvalidEmailAddress);

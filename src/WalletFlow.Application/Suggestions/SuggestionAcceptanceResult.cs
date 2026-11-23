@@ -1,3 +1,4 @@
+using WalletFlow.Application.Bags;
 using WalletFlow.Domain.BagsAndSuggestions;
 
 namespace WalletFlow.Application.Suggestions;
@@ -13,7 +14,7 @@ public abstract class SuggestionAcceptanceResult
     // La suggestion est acceptée, et son montant est placé dans le sac par ce mouvement.
     public sealed class Accepted : SuggestionAcceptanceResult
     {
-        public required BagMovement Movement { get; init; }
+        public required BagMovementView Movement { get; init; }
     }
 
     // La suggestion n'existe pas, elle est à un autre utilisateur, ou sa catégorie a été supprimée.

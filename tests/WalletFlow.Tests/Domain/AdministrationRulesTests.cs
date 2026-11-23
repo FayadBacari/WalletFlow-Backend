@@ -88,12 +88,27 @@ public class AdministrationRulesTests
         Assert.Equal(5, link.PasswordTryCount);
     }
 
-    // Aucun autre lien ne compte ses essais : la base le refuserait (DD §4.2).
+    // Les liens de confirmation et de changement d'adresse demandent aussi le mot de passe : ils comptent ses essais, 5 au plus.
     [Theory]
     [InlineData(EmailTokenType.SignupConfirmation)]
+    [InlineData(EmailTokenType.EmailChange)]
+    public void LinksThatAskForThePasswordCountFiveTries(EmailTokenType type)
+    {
+        var link = new EmailToken { Type = type, ExpiresAt = Now.AddHours(1), UserId = Guid.NewGuid() };
+
+        for (var tryNumber = 1; tryNumber <= EmailToken.MaximumPasswordTries; tryNumber++)
+        {
+            link.CountPasswordTry();
+        }
+
+        Assert.False(link.HasPasswordTriesLeft());
+        Assert.Throws<InvalidOperationException>(() => link.CountPasswordTry());
+    }
+
+    // Les liens qui ne demandent pas le mot de passe ne comptent aucun essai : la base le refuserait (DD §4.2).
+    [Theory]
     [InlineData(EmailTokenType.PasswordRecovery)]
     [InlineData(EmailTokenType.AccountUnlock)]
-    [InlineData(EmailTokenType.EmailChange)]
     public void OtherLinksNeverCountTries(EmailTokenType type)
     {
         var link = new EmailToken { Type = type, ExpiresAt = Now.AddHours(1), UserId = Guid.NewGuid() };
@@ -143,10 +158,10 @@ public class AdministrationRulesTests
     {
         var response = SupportResponse.Create(Guid.NewGuid(), "Réponse", Now);
 
-        var request = EmailRequest.ForSupportResponse(response, IpAddress);
+        var request = EmailRequest.ForSupportResponse(response);
 
         Assert.Equal(
-            (EmailRequestType.SupportResponse, (Guid?)response.Id, (Guid?)null, (string?)null, (Guid?)null, IpAddress, Now, Now),
+            (EmailRequestType.SupportResponse, (Guid?)response.Id, (Guid?)null, (string?)null, (Guid?)null, (IPAddress?)null, Now, Now),
             (request.Type, request.SupportResponseId, request.UserId, request.EmailAddress, request.AlertId, request.IpAddress, request.RequestedAt, request.NextTryAt));
     }
 
@@ -156,7 +171,7 @@ public class AdministrationRulesTests
     {
         var accountId = Guid.NewGuid();
 
-        var request = EmailRequest.ForTwoFactorDeactivationLink(accountId, IpAddress, Now);
+        var request = EmailRequest.ForTwoFactorDeactivationLink(accountId, Now);
 
         Assert.Equal(
             (EmailRequestType.TwoFactorDeactivationLink, (Guid?)accountId, (string?)null, (Guid?)null),

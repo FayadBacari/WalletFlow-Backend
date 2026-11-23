@@ -21,8 +21,8 @@ public static class PostgresErrors
     public const string SuggestionRuleMonthUniqueIndex = "ux_suggestion_regle_mois";
 
     // Nom donné par PostgreSQL à la contrainte UNIQUE de mouvement_sac.id_suggestion : une suggestion crée un seul mouvement.
-    // EF Core écrit les tables dans l'ordre de leur nom : le mouvement part avant la ligne de l'utilisateur. Un second clic
-    // sur « accepter » bute donc sur cette contrainte avant le contrôle de la ligne : c'est le même conflit, à rejouer.
+    // EF Core écrit les tables dans l'ordre de leur nom : le mouvement part avant le verrou des sacs. Un second clic sur
+    // « accepter » bute donc sur cette contrainte avant le contrôle du verrou : c'est le même conflit, à rejouer.
     public const string MovementSuggestionUniqueConstraint = "mouvement_sac_id_suggestion_key";
 
     // Noms des index uniques du script SQL : une alerte ne part qu'une fois (DD §9.3). Deux vérifications simultanées
@@ -31,6 +31,10 @@ public static class PostgresErrors
     public const string SuggestionAlertUniqueIndex = "ux_alerte_suggestion";
     public const string BagAlertUniqueIndex = "ux_alerte_sac";
     public const string AuthorizationAlertUniqueIndex = "ux_alerte_autorisation";
+
+    // Nom de l'index unique du script SQL : un utilisateur a une seule règle par libellé. De deux règles créées au même instant
+    // pour un même libellé, la seconde bute sur lui, relit, et change la première.
+    public const string RuleLabelUniqueIndex = "ux_regle_libelle";
 
     // Nom donné par PostgreSQL à la clé primaire de parametrer : de deux premiers choix simultanés pour le même type d'alerte,
     // le second bute sur elle, relit, et change le premier.
@@ -42,7 +46,7 @@ public static class PostgresErrors
     public const string BankAccountConnectionForeignKey = "compte_bancaire_id_connexion_fkey";
     public const string TransactionAccountForeignKey = "transaction_id_compte_fkey";
     public const string TransactionCategoryForeignKey = "transaction_id_categorie_fkey";
-    public const string RuleCategoryForeignKey = "regle_classement_id_categorie_fkey";
+    public const string RuleCategoryForeignKey = "fk_regle_categorie";
     public const string MovementSourceBagForeignKey = "mouvement_sac_id_sac_depart_fkey";
     public const string MovementDestinationBagForeignKey = "mouvement_sac_id_sac_arrivee_fkey";
     public const string SuggestionCategoryForeignKey = "suggestion_id_categorie_fkey";
@@ -66,6 +70,17 @@ public static class PostgresErrors
     public const string SecurityEventAccountForeignKey = "evenement_securite_id_utilisateur_fkey";
     public const string EmailRequestAccountForeignKey = "demande_email_id_utilisateur_fkey";
 
+    // Nom de la clé étrangère du script SQL vers la connexion qu'une autorisation commencée renouvelle : elle refuse une connexion
+    // supprimée depuis, ou celle d'un autre utilisateur.
+    public const string AuthorizationConnectionForeignKey = "fk_autorisation_connexion";
+
+    // Nom donné par PostgreSQL à la clé primaire de verrou_utilisateur : de deux premières écritures simultanées d'un domaine,
+    // la seconde bute sur elle, relit, et trouve le verrou de la première.
+    public const string UserLockPrimaryKey = "verrou_utilisateur_pkey";
+
+    // Nom donné par PostgreSQL à la clé étrangère du verrou vers son compte, que la tâche d'effacement peut effacer au même instant.
+    public const string UserLockAccountForeignKey = "verrou_utilisateur_id_utilisateur_fkey";
+
     // Nom de la contrainte du script SQL : un mouvement garde au moins un sac. L'application ne crée jamais un mouvement
     // sans sac : cette contrainte refuse seulement deux suppressions simultanées de deux sacs reliés par un mouvement,
     // qui viderait chacune un côté de ce mouvement. La seconde suppression recommence, et le déclencheur efface alors ce mouvement.
@@ -80,7 +95,7 @@ public static class PostgresErrors
         EmailUniqueConstraint, CategoryNameUniqueIndex, TransactionExternalIdUniqueConstraint,
         SuggestionCategoryMonthUniqueIndex, SuggestionRuleMonthUniqueIndex, MovementSuggestionUniqueConstraint,
         BudgetAlertUniqueIndex, SuggestionAlertUniqueIndex, BagAlertUniqueIndex, AuthorizationAlertUniqueIndex,
-        AlertPreferencePrimaryKey
+        AlertPreferencePrimaryKey, RuleLabelUniqueIndex, UserLockPrimaryKey
     };
 
     private static readonly List<string> ConflictForeignKeys = new List<string>
@@ -89,7 +104,8 @@ public static class PostgresErrors
         MovementSourceBagForeignKey, MovementDestinationBagForeignKey, SuggestionCategoryForeignKey,
         AlertCategoryForeignKey, AlertBagForeignKey, AlertConnectionForeignKey,
         SecurityEventTargetForeignKey, ResponseRequestForeignKey,
-        DeviceAccountForeignKey, SessionAccountForeignKey, SecurityEventAccountForeignKey, EmailRequestAccountForeignKey
+        DeviceAccountForeignKey, SessionAccountForeignKey, SecurityEventAccountForeignKey, EmailRequestAccountForeignKey,
+        UserLockAccountForeignKey
     };
 
     // Renvoie vrai si l'erreur vient de l'unicité de l'adresse e-mail : un autre compte utilise déjà cette adresse.

@@ -40,43 +40,66 @@ public class EmailChangeConfirmationService
         this.clock = clock;
     }
 
-    // Change l'adresse si le lien est encore valable et si le mot de passe est le bon. Un mauvais mot de passe ne consomme pas le lien.
+    // Change l'adresse si le lien est encore valable et si le mot de passe est le bon. Un mauvais mot de passe ne consomme pas le
+    // lien, mais chaque essai compte, avant même la vérification : un lien n'en permet que 5 (DD §4.2). Celui qui reçoit le lien
+    // par une faute de frappe dans l'adresse ne peut donc pas essayer des mots de passe pendant toute sa validité.
     // L'ancienne adresse est prévenue en arrière-plan, par un e-mail qui n'entre dans la file qu'avec le changement (GR Compte).
     public async Task<EmailChangeConfirmationResult> ConfirmAsync(string linkToken, string password, IPAddress? ipAddress, CancellationToken cancellationToken = default)
     {
         var tokenHash = tokenGenerator.HashToken(linkToken);
 
-        var token = await FindUsableTokenAsync(tokenHash, cancellationToken);
-        if (token == null)
+        // L'essai compte même si le client raccroche : il ne peut pas essayer plus de 5 mots de passe en abandonnant ses requêtes.
+        var attempt = await savingService.SaveWithRetriesAsync(
+            () => PrepareTryAsync(tokenHash, CancellationToken.None),
+            null,
+            CancellationToken.None);
+
+        if (attempt == null)
         {
             return new EmailChangeConfirmationResult.LinkNoLongerValid();
+        }
+
+        var normalizedPassword = PasswordRules.Normalize(password);
+
+        if (!await passwordHasher.VerifyAsync(normalizedPassword, attempt.PasswordHash, cancellationToken))
+        {
+            await securityJournal.SaveEventNowAsync(SecurityEventType.EmailChange, SecurityEventResult.Failure, attempt.AccountId, ipAddress);
+            return new EmailChangeConfirmationResult.WrongPassword();
+        }
+
+        return await savingService.SaveWithRetriesAsync(
+            () => PrepareNewEmailAsync(tokenHash, attempt.PasswordHash, ipAddress, cancellationToken),
+            new EmailChangeConfirmationResult.LinkNoLongerValid(),
+            cancellationToken);
+    }
+
+    // Un passage : lit le lien et son compte, les vérifie, puis compte l'essai. Le lien est réécrit avec sa version : de deux
+    // essais simultanés, le second échoue, relit le lien, et compte après le premier. Renvoie null si le lien ne vaut plus, ou s'il
+    // a fait ses 5 essais.
+    private async Task<PreparedChanges<PasswordTry?>> PrepareTryAsync(string tokenHash, CancellationToken cancellationToken = default)
+    {
+        var token = await FindUsableTokenAsync(tokenHash, cancellationToken);
+        if (token == null || !token.HasPasswordTriesLeft())
+        {
+            return PreparedChanges<PasswordTry?>.NothingToSave(null);
         }
 
         var account = await accountRepository.FindByIdAsync(token.UserId, cancellationToken);
         if (account == null || !account.IsEmailConfirmed)
         {
-            return new EmailChangeConfirmationResult.LinkNoLongerValid();
+            return PreparedChanges<PasswordTry?>.NothingToSave(null);
         }
 
-        var checkedPasswordHash = account.PasswordHash;
-        var normalizedPassword = PasswordRules.Normalize(password);
+        token.CountPasswordTry();
 
-        if (!await passwordHasher.VerifyAsync(normalizedPassword, checkedPasswordHash, cancellationToken))
-        {
-            await securityJournal.SaveEventNowAsync(SecurityEventType.EmailChange, SecurityEventResult.Failure, account.Id, ipAddress);
-            return new EmailChangeConfirmationResult.WrongPassword();
-        }
-
-        return await savingService.SaveWithRetriesAsync(
-            () => PrepareNewEmailAsync(tokenHash, checkedPasswordHash, ipAddress, cancellationToken),
-            new EmailChangeConfirmationResult.LinkNoLongerValid(),
-            cancellationToken);
+        return PreparedChanges<PasswordTry?>.SaveThenReturn(new PasswordTry(account.Id, account.PasswordHash));
     }
 
     // Un passage : relit le lien et son compte, les vérifie, puis prépare la nouvelle adresse, le lien utilisé, l'effacement
     // des liens de récupération, de déblocage et de désactivation de la double authentification partis vers l'ancienne adresse
     // (SS §2), l'événement du journal,
-    // et l'avis à l'adresse que le compte quitte.
+    // et l'avis à l'adresse que le compte quitte. Le 5e essai peut réussir : le lien n'a alors plus d'essai, mais il n'a pas
+    // encore servi.
     private async Task<PreparedChanges<EmailChangeConfirmationResult>> PrepareNewEmailAsync(
         string tokenHash,
         string checkedPasswordHash,
@@ -110,7 +133,7 @@ public class EmailChangeConfirmationService
         token.MarkAsUsed(now);
         await accountRepository.PrepareOldAddressLinksRemovalAsync(account.Id, cancellationToken);
         securityJournal.PrepareEvent(SecurityEventType.EmailChange, SecurityEventResult.Success, account.Id, ipAddress);
-        emailRequests.PrepareRequest(EmailRequest.ForEmailChangedNotice(account.Id, oldEmail, ipAddress, now));
+        emailRequests.PrepareRequest(EmailRequest.ForEmailChangedNotice(account.Id, oldEmail, now));
 
         return PreparedChanges<EmailChangeConfirmationResult>.SaveThenReturn(new EmailChangeConfirmationResult.EmailChanged());
     }
@@ -127,4 +150,7 @@ public class EmailChangeConfirmationService
 
         return token;
     }
+
+    // Un essai compté : le compte du lien et le mot de passe à vérifier.
+    private sealed record PasswordTry(Guid AccountId, string PasswordHash);
 }

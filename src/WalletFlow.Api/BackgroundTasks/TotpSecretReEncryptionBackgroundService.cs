@@ -12,13 +12,15 @@ public class TotpSecretReEncryptionBackgroundService : RecurringBackgroundServic
 
     private readonly ILogger<TotpSecretReEncryptionBackgroundService> logger;
 
-    // Reçoit de quoi créer un accès à la base pour chaque compte, l'horloge, le bilan de santé des tâches et le journal technique.
+    // Reçoit de quoi créer un accès à la base pour chaque compte, les verrous des tâches, l'horloge, le bilan de santé des tâches
+    // et le journal technique.
     public TotpSecretReEncryptionBackgroundService(
         IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
         TimeProvider clock,
         BackgroundTaskHealth health,
         ILogger<TotpSecretReEncryptionBackgroundService> logger)
-        : base(scopeFactory, clock, PassInterval, health)
+        : base(scopeFactory, locks, clock, PassInterval, health)
     {
         this.logger = logger;
     }

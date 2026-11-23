@@ -4,7 +4,8 @@ namespace WalletFlow.Api.BackgroundTasks;
 
 // Tâche de fond : envoie les e-mails de la file, un par un, dans l'ordre de leur heure d'essai (SS §9).
 // Elle se réveille dès qu'une demande entre dans la file, et passe aussi toutes les 30 secondes, pour les essais prévus
-// plus tard. Comme le reste de l'état gardé en mémoire, elle suppose un seul serveur.
+// plus tard. Avec plusieurs instances de l'API, une seule envoie à la fois (voir RecurringBackgroundService) : une demande entrée
+// par une instance pendant qu'une autre finit son passage part au passage de secours suivant, 30 secondes plus tard au plus.
 public class EmailRequestsBackgroundService : RecurringBackgroundService
 {
     // Le passage de secours, quand rien ne réveille la tâche : il trouve les essais prévus plus tard.
@@ -16,15 +17,16 @@ public class EmailRequestsBackgroundService : RecurringBackgroundService
     private readonly EmailRequestWakeUp wakeUp;
     private readonly ILogger<EmailRequestsBackgroundService> logger;
 
-    // Reçoit le réveil, de quoi créer un accès à la base pour chaque essai, l'horloge, le bilan de santé des tâches et le journal
-    // technique. Le réveil remplace l'attente sur l'horloge : voir WaitForNextPassAsync.
+    // Reçoit le réveil, de quoi créer un accès à la base pour chaque essai, les verrous des tâches, l'horloge, le bilan de santé des
+    // tâches et le journal technique. Le réveil remplace l'attente sur l'horloge : voir WaitForNextPassAsync.
     public EmailRequestsBackgroundService(
         EmailRequestWakeUp wakeUp,
         IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
         TimeProvider clock,
         BackgroundTaskHealth health,
         ILogger<EmailRequestsBackgroundService> logger)
-        : base(scopeFactory, clock, MaximumWait, health)
+        : base(scopeFactory, locks, clock, MaximumWait, health)
     {
         this.wakeUp = wakeUp;
         this.logger = logger;

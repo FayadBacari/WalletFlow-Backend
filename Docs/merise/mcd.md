@@ -19,6 +19,8 @@
 | date_demande_suppression |
 | dernier_mois_suggestions |
 | dernier_pas_totp         |
+| version_cgu_acceptee     |
+| date_acceptation_cgu     |
 
 | CODE_SECOURS                  |
 |-------------------------------|
@@ -64,6 +66,7 @@
 | nom_banque                   |
 | statut_connexion             |
 | date_expiration_autorisation |
+| date_mise_a_jour_fond        |
 
 | COMPTE_BANCAIRE   |
 |-------------------|
@@ -152,6 +155,36 @@
 | **id_reponse**  |
 | contenu_reponse |
 | date_reponse    |
+
+| CONNEXION_ATTENTE           |
+|-----------------------------|
+| **empreinte_jeton_attente** |
+| empreinte_mdp_verifie       |
+| nb_codes_essayes            |
+| date_expiration_attente     |
+
+| SECRET_ATTENTE         |
+|------------------------|
+| secret_chiffre_attente |
+| date_expiration_secret |
+
+| AUTORISATION_ATTENTE  |
+|-----------------------|
+| **empreinte_state**   |
+| nom_banque_attente    |
+| date_debut_attente    |
+| date_expiration_state |
+
+| ESSAI_LIMITE |
+|--------------|
+| **id_essai** |
+| cle_limite   |
+| date_essai   |
+
+| VERROU_UTILISATEUR |
+|--------------------|
+| **domaine_verrou** |
+| version_verrou     |
 
 | OBTENIR      | Card. |
 |--------------|-------|
@@ -298,3 +331,28 @@
 |-----------------|-------|
 | DEMANDE_SUPPORT | 0,n   |
 | REPONSE_SUPPORT | 1,1   |
+
+| PATIENTER         | Card. |
+|-------------------|-------|
+| UTILISATEUR       | 0,n   |
+| CONNEXION_ATTENTE | 1,1   |
+
+| ACTIVER        | Card. |
+|----------------|-------|
+| UTILISATEUR    | 0,1   |
+| SECRET_ATTENTE | 1,1   |
+
+| COMMENCER            | Card. |
+|----------------------|-------|
+| UTILISATEUR          | 0,n   |
+| AUTORISATION_ATTENTE | 1,1   |
+
+| RENOUVELER           | Card. |
+|----------------------|-------|
+| CONNEXION_BANCAIRE   | 0,n   |
+| AUTORISATION_ATTENTE | 0,1   |
+
+| VERROUILLER        | Card. |
+|--------------------|-------|
+| UTILISATEUR        | 0,n   |
+| VERROU_UTILISATEUR | 1,1   |

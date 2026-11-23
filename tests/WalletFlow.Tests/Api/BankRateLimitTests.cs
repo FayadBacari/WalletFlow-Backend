@@ -1,11 +1,11 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc.ActionConstraints;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Configuration;
 using static WalletFlow.Tests.Api.LoginRequestTestValues;
 using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using WalletFlow.Api.Filters;
 
 namespace WalletFlow.Tests.Api;
 
@@ -60,7 +60,7 @@ public class BankRateLimitTests
 
         foreach (var route in routeProvider.ActionDescriptors.Items)
         {
-            var policy = route.EndpointMetadata.OfType<EnableRateLimitingAttribute>().LastOrDefault()?.PolicyName;
+            var policy = route.EndpointMetadata.OfType<RouteLimitAttribute>().LastOrDefault()?.PolicyName;
 
             if (policy == RateLimitingConfiguration.BankPolicy)
             {
@@ -73,7 +73,7 @@ public class BankRateLimitTests
         var expectedRoutes = new List<string>(BankProviderRoutes);
         expectedRoutes.Sort(StringComparer.Ordinal);
         Assert.Equal(expectedRoutes, limitedRoutes);
-        Assert.Equal(20, RateLimitingConfiguration.CreateBankLimit().PermitLimit);
-        Assert.Equal(TimeSpan.FromHours(1), RateLimitingConfiguration.CreateBankLimit().Window);
+        Assert.Equal(20, RateLimitingConfiguration.BankLimit.Maximum);
+        Assert.Equal(TimeSpan.FromHours(1), RateLimitingConfiguration.BankLimit.Window);
     }
 }

@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.Bags;
 using WalletFlow.Application.Security;
 using WalletFlow.Domain.BagsAndSuggestions;
@@ -54,7 +54,7 @@ public class BagsController : ControllerBase
     // GET api/bags : les sacs avec leur solde et leur progression, le solde total, le total des sacs et l'argent disponible.
     // Ce sont des données financières : aucun navigateur ni intermédiaire ne doit les garder.
     [HttpGet]
-    [EnableRateLimiting(RateLimitingConfiguration.CostlyReadPolicy)]
+    [RouteLimit(RateLimitingConfiguration.CostlyReadPolicy)]
     [ProducesResponseType<BagListResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> List(CancellationToken cancellationToken = default)
     {
@@ -123,7 +123,7 @@ public class BagsController : ControllerBase
 
         if (result is BagRenameResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Bag, bagId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Bag, bagId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -157,7 +157,7 @@ public class BagsController : ControllerBase
 
         if (result is BagGoalResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Bag, bagId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Bag, bagId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -187,7 +187,7 @@ public class BagsController : ControllerBase
 
         if (result is BagDeletionResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Bag, bagId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Bag, bagId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -240,8 +240,8 @@ public class BagsController : ControllerBase
 
         if (result is BagMovementResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Bag, request.SourceBagId, cancellationToken);
-            await RecordForeignAccessAsync(OwnedResource.Bag, request.DestinationBagId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Bag, request.SourceBagId);
+            await RecordForeignAccessAsync(OwnedResource.Bag, request.DestinationBagId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -266,7 +266,7 @@ public class BagsController : ControllerBase
     // GET api/bags/{id}/movements : l'historique des mouvements du sac, les plus récents d'abord, 50 par page.
     // Ce sont des données financières : aucun navigateur ni intermédiaire ne doit les garder.
     [HttpGet("{bagId:guid}/movements")]
-    [EnableRateLimiting(RateLimitingConfiguration.CostlyReadPolicy)]
+    [RouteLimit(RateLimitingConfiguration.CostlyReadPolicy)]
     [ProducesResponseType<BagHistoryPageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> History(Guid bagId, [FromQuery] BagHistoryRequest request, CancellationToken cancellationToken = default)
@@ -288,7 +288,7 @@ public class BagsController : ControllerBase
 
         if (result is BagHistoryResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Bag, bagId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Bag, bagId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -296,14 +296,13 @@ public class BagsController : ControllerBase
     }
 
     // Note au journal si la ressource visée est à un autre utilisateur (SS §11). La réponse reste la même dans tous les cas.
-    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId, CancellationToken cancellationToken = default)
+    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
             SessionClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
-            resourceId,
-            cancellationToken);
+            resourceId);
     }
 
     // Donne le message d'un champ refusé.

@@ -241,6 +241,7 @@ public class CategoryRepositoryTests
             Month = new DateOnly(2026, 9, 1),
             MonthlySavingsInCents = 900,
             Status = SuggestionStatus.Accepted,
+            StatusChangedAt = DateTime.UtcNow,
             UserId = account.Id,
             CategoryId = leisure.Id
         };
@@ -249,7 +250,7 @@ public class CategoryRepositoryTests
             new SavingsSuggestion { Rule = SuggestionRule.CategoryOverrun, Month = october, MonthlySavingsInCents = 700, UserId = account.Id, CategoryId = health.Id },
             new SavingsSuggestion { Rule = SuggestionRule.UnallocatedMoney, Month = october, MonthlySavingsInCents = 5000, UserId = account.Id }
         };
-        databaseContext.CategorizationRules.Add(new CategorizationRule { Label = "CINEMA", CategoryId = leisure.Id });
+        databaseContext.CategorizationRules.Add(new CategorizationRule { Label = "CINEMA", CategoryId = leisure.Id, UserId = leisure.UserId });
         databaseContext.SavingsSuggestions.AddRange(proposed, accepted);
         databaseContext.SavingsSuggestions.AddRange(otherProposals);
         await databaseContext.SaveChangesAsync();
@@ -294,6 +295,7 @@ public class CategoryRepositoryTests
             Month = october,
             MonthlySavingsInCents = 300,
             Status = SuggestionStatus.Accepted,
+            StatusChangedAt = DateTime.UtcNow,
             UserId = account.Id
         };
         databaseContext.SavingsSuggestions.AddRange(proposalOfOther, acceptedOfUser);
@@ -355,7 +357,8 @@ public class CategoryRepositoryTests
         var budgetAlerts = CreateBudgetAlerts(databaseContext, new FakeTimeProvider());
         var budget = await new CategoryBudgetService(repository, budgetAlerts, savingService).ReplaceAsync(account.Id, category.Id, 3000);
         var duplicate = await new CategoryCreationService(repository, savingService).CreateAsync(account.Id, "STREAMING");
-        var transactionInCategory = await SaveTransactionAsync(databaseContext, account, category, "NETFLIX");
+        var savedCategory = await databaseContext.Categories.AsNoTracking().SingleAsync(row => row.Id == category.Id);
+        var transactionInCategory = await SaveTransactionAsync(databaseContext, account, savedCategory, "NETFLIX");
         var list = await new CategoryListService(repository).ListAsync(account.Id);
         var deleted = await new CategoryDeletionService(repository, budgetAlerts).DeleteAsync(account.Id, category.Id);
 

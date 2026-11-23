@@ -139,7 +139,7 @@ public class TransactionSearchServiceTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    [InlineData(10_001)]
+    [InlineData(201)]
     public async Task PageOutsideTheLimitsIsRefused(int page)
     {
         Assert.IsType<TransactionSearchResult.PageBreaksRules>(await SearchAsync(page: page));

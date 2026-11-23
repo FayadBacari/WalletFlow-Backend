@@ -57,6 +57,16 @@ public class SecurityJournalService
             CreateEvent(SecurityEventType.AdminAction, SecurityEventResult.Success, administratorId, ipAddress, targetAccountId));
     }
 
+    // Vrai si le mot de passe du compte n'a pas changé depuis au moins 7 jours, d'après les changements réussis du journal : le
+    // lien du support qui désactive la double authentification ne sert qu'à cette condition (GR Auth, SS §2). Un changement et une
+    // réinitialisation écrivent tous les deux un changement de mot de passe réussi.
+    public async Task<bool> IsPasswordOldEnoughForSupportLinkAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        var lastPasswordChange = await securityEventRepository.FindLastSuccessAsync(SecurityEventType.PasswordChange, accountId, cancellationToken);
+
+        return TwoFactorAuthenticationRules.IsPasswordOldEnoughForSupportLink(lastPasswordChange, clock.GetUtcNow().UtcDateTime);
+    }
+
     // Crée l'événement, daté par l'horloge de l'application. Seule une action de l'administrateur vise un compte.
     private SecurityEvent CreateEvent(
         SecurityEventType type,
@@ -65,14 +75,6 @@ public class SecurityJournalService
         IPAddress? ipAddress,
         Guid? targetAccountId = null)
     {
-        return new SecurityEvent
-        {
-            Type = type,
-            Result = result,
-            OccurredAt = clock.GetUtcNow().UtcDateTime,
-            IpAddress = ipAddress,
-            UserId = accountId,
-            TargetUserId = targetAccountId
-        };
+        return new SecurityEvent(type, result, clock.GetUtcNow().UtcDateTime, accountId, ipAddress, targetAccountId);
     }
 }

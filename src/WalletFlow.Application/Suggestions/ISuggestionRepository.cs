@@ -5,7 +5,7 @@ namespace WalletFlow.Application.Suggestions;
 // Accès aux suggestions d'épargne des utilisateurs. Implémenté dans la couche Infrastructure.
 // Chaque recherche reçoit l'utilisateur de la session : la suggestion d'un autre n'est jamais trouvée (SS §4).
 // Les objets lus sont suivis, et les méthodes « Prepare… » n'écrivent rien (voir IDatabaseUnitOfWork).
-// La ligne de l'utilisateur est lue et contrôlée par IBagRepository : une réponse à une suggestion déplace de l'argent
+// Le verrou des sacs de l'utilisateur est lu et contrôlé par IBagRepository : une réponse à une suggestion déplace de l'argent
 // dans un sac, et passe ainsi un par un avec les déplacements du même utilisateur.
 public interface ISuggestionRepository
 {
@@ -23,6 +23,10 @@ public interface ISuggestionRepository
     // Additionne les mouvements créés en acceptant les suggestions de l'utilisateur (DD §11, economies_realisees).
     // Un mouvement effacé avec son sac n'y est plus : son argent est revenu dans l'argent disponible.
     Task<long> SumSavedAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    // Efface tout de suite, chez tous les utilisateurs, les suggestions ignorées à ce moment ou avant, et renvoie leur nombre : leur
+    // pause de 30 jours est finie (DD §8).
+    Task<int> DeleteIgnoredBeforeAsync(DateTime ignoredBefore, CancellationToken cancellationToken = default);
 
     // Garde de côté une nouvelle suggestion : elle ne sera enregistrée qu'avec les autres changements.
     void PrepareSuggestion(SavingsSuggestion suggestion);

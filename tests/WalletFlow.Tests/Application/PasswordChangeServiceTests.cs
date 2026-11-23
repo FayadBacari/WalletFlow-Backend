@@ -201,7 +201,7 @@ public class PasswordChangeServiceTests
             tools.EmailRequests.SavedRequests.Select(request => request.Type).Order().ToList());
         var backupCodeAlert = tools.EmailRequests.SavedRequests.Single(request => request.Type == EmailRequestType.BackupCodeUse);
         Assert.Equal(activatedAccount.UserAccount.Id, backupCodeAlert.UserId);
-        Assert.Equal(TwoFactorServicesWithFakeTools.IpAddress, backupCodeAlert.IpAddress);
+        Assert.Null(backupCodeAlert.IpAddress);
     }
 
     // Un code de l'application ne sert qu'une fois, même pour deux actions différentes (SS §2).
@@ -283,7 +283,7 @@ public class PasswordChangeServiceTests
         var alert = Assert.Single(tools.EmailRequests.SavedRequests);
         Assert.Equal(EmailRequestType.PasswordChange, alert.Type);
         Assert.Equal(account.Id, alert.UserId);
-        Assert.Equal(TwoFactorServicesWithFakeTools.IpAddress, alert.IpAddress);
+        Assert.Null(alert.IpAddress);
         Assert.Null(alert.EmailAddress);
     }
 

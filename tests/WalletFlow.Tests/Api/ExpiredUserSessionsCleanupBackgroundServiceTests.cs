@@ -24,6 +24,7 @@ public class ExpiredUserSessionsCleanupBackgroundServiceTests
 
         return new ExpiredUserSessionsCleanupBackgroundService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             clock,
             new BackgroundTaskHealth(),
             logger ?? NullLogger<ExpiredUserSessionsCleanupBackgroundService>.Instance);

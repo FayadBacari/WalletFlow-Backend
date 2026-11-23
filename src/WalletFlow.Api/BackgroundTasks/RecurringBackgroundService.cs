@@ -5,18 +5,31 @@ namespace WalletFlow.Api.BackgroundTasks;
 // rattrape elle-même ses pannes et les écrit au journal technique, avec son propre message : une panne n'arrête jamais la tâche.
 // Seule l'annulation demandée par l'arrêt remonte jusqu'ici (voir ShutdownCancellation). La base note aussi le résultat de chaque
 // passage dans le bilan de santé des tâches : une étape qui échoue fait échouer son passage.
+//
+// Plusieurs instances de l'API peuvent tourner sur la même base : chaque passage prend d'abord le verrou de sa tâche, et passe
+// son tour si une autre instance le tient. Une tâche ne fait donc jamais deux passages en même temps, et chaque instance garde son
+// propre rythme : une tâche quotidienne passe une fois par jour et par instance, ce que chacune supporte, puisqu'un passage ne
+// refait jamais ce qu'un autre a déjà fait.
 public abstract class RecurringBackgroundService : BackgroundService
 {
     private readonly IServiceScopeFactory scopeFactory;
+    private readonly IBackgroundTaskLocks locks;
     private readonly TimeProvider clock;
     private readonly BackgroundTaskHealth health;
     private int failedStepCount = 0;
     private int idlePass = 0;
 
-    // Reçoit de quoi créer un accès à la base pour chaque étape, l'horloge, l'attente entre deux passages et le bilan de santé.
-    protected RecurringBackgroundService(IServiceScopeFactory scopeFactory, TimeProvider clock, TimeSpan interval, BackgroundTaskHealth health)
+    // Reçoit de quoi créer un accès à la base pour chaque étape, les verrous des tâches, l'horloge, l'attente entre deux passages
+    // et le bilan de santé.
+    protected RecurringBackgroundService(
+        IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
+        TimeProvider clock,
+        TimeSpan interval,
+        BackgroundTaskHealth health)
     {
         this.scopeFactory = scopeFactory;
+        this.locks = locks;
         this.clock = clock;
         this.health = health;
         Interval = interval;
@@ -40,7 +53,7 @@ public abstract class RecurringBackgroundService : BackgroundService
         {
             Interlocked.Exchange(ref failedStepCount, 0);
             Interlocked.Exchange(ref idlePass, 0);
-            await RunPassAsync(stoppingToken);
+            await RunPassUnderLockAsync(stoppingToken);
             RecordPass();
 
             try
@@ -51,6 +64,35 @@ public abstract class RecurringBackgroundService : BackgroundService
             {
                 return;
             }
+        }
+    }
+
+    // Fait un passage sous le verrou de la tâche, rendu à la fin du passage. Si une autre instance le tient, ce passage est à vide :
+    // elle fait le travail. Si la base ne répond pas, le passage échoue sans rien faire : sans verrou, il pourrait doubler celui
+    // d'une autre instance.
+    private async Task RunPassUnderLockAsync(CancellationToken stoppingToken)
+    {
+        IAsyncDisposable? taskLock;
+
+        try
+        {
+            taskLock = await locks.TryTakeAsync(Name, stoppingToken);
+        }
+        catch (Exception exception) when (!ShutdownCancellation.IsShutdown(exception, stoppingToken))
+        {
+            ReportFailure();
+            return;
+        }
+
+        if (taskLock == null)
+        {
+            ReportIdlePass();
+            return;
+        }
+
+        await using (taskLock)
+        {
+            await RunPassAsync(stoppingToken);
         }
     }
 

@@ -50,16 +50,16 @@ Les données sont regroupées par domaine. Chaque groupe correspond à une entit
 
 ## 2. Vue d'ensemble
 
-| Section | Domaine                           | Entité pressentie                                          |
-|---------|-----------------------------------|------------------------------------------------------------|
-| 3       | Utilisateur                       | UTILISATEUR                                                |
-| 4       | Sécurité du compte                | CODE_SECOURS, JETON, APPAREIL, SESSION, EVENEMENT_SECURITE |
-| 5       | Comptes bancaires et transactions | CONNEXION_BANCAIRE, COMPTE_BANCAIRE, TRANSACTION           |
-| 6       | Catégories et classement          | CATEGORIE, REGLE_CLASSEMENT                                |
-| 7       | Sacs                              | SAC, MOUVEMENT_SAC                                         |
-| 8       | Suggestions d'épargne             | SUGGESTION                                                 |
-| 9       | Notifications                     | TYPE_ALERTE, ALERTE, DEMANDE_EMAIL                         |
-| 10      | Support                           | DEMANDE_SUPPORT, REPONSE_SUPPORT                           |
+| Section | Domaine                           | Entité pressentie                                                                                                                                     |
+|---------|-----------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 3       | Utilisateur                       | UTILISATEUR                                                                                                                                           |
+| 4       | Sécurité du compte                | CODE_SECOURS, JETON, APPAREIL, SESSION, EVENEMENT_SECURITE, CONNEXION_ATTENTE, SECRET_ATTENTE, AUTORISATION_ATTENTE, ESSAI_LIMITE, VERROU_UTILISATEUR |
+| 5       | Comptes bancaires et transactions | CONNEXION_BANCAIRE, COMPTE_BANCAIRE, TRANSACTION                                                                                                      |
+| 6       | Catégories et classement          | CATEGORIE, REGLE_CLASSEMENT                                                                                                                           |
+| 7       | Sacs                              | SAC, MOUVEMENT_SAC                                                                                                                                    |
+| 8       | Suggestions d'épargne             | SUGGESTION                                                                                                                                            |
+| 9       | Notifications                     | TYPE_ALERTE, ALERTE, DEMANDE_EMAIL                                                                                                                    |
+| 10      | Support                           | DEMANDE_SUPPORT, REPONSE_SUPPORT                                                                                                                      |
 
 Les sections 11 à 13 complètent le dictionnaire : données calculées, paramètres et données volontairement non collectées.
 
@@ -84,6 +84,8 @@ Les sections 11 à 13 complètent le dictionnaire : données calculées, paramè
 | date_demande_suppression | Date de la demande de suppression | DH   | —      | Non    | GR Suppression  |
 | dernier_mois_suggestions | Mois des dernières suggestions    | D    | —      | Non    | GR Sacs         |
 | dernier_pas_totp         | Pas du dernier code accepté       | N    | 19     | Non    | SS §2           |
+| version_cgu_acceptee     | Version des CGU acceptées         | AN   | 20     | Non    | CGU §1          |
+| date_acceptation_cgu     | Date de l'acceptation des CGU     | DH   | —      | Non    | CGU §1          |
 
 **Contraintes**
 
@@ -102,6 +104,7 @@ Les sections 11 à 13 complètent le dictionnaire : données calculées, paramè
 - `date_fin_blocage` : vide si le compte n'est pas bloqué.
 - `date_demande_suppression` : vide s'il n'y a pas de demande. Effacement définitif 30 jours après. Une connexion réussie avant l'effacement la vide : la suppression est annulée (GR Suppression).
 - `dernier_mois_suggestions` : premier jour du dernier mois dont les suggestions ont été calculées, vide avant le premier calcul. Les suggestions d'un mois ne sont calculées qu'une fois (GR Sacs).
+- `version_cgu_acceptee` et `date_acceptation_cgu` : la version des CGU que l'utilisateur a acceptées en s'inscrivant, en confirmant avoir au moins 18 ans, et la date de cette acceptation. Remplies ensemble, ou vides ensemble pour un compte créé avant leur enregistrement. Une nouvelle inscription d'un compte non confirmé les remplace.
 - `dernier_pas_totp` : pas de temps du dernier code de l'application accepté, c'est-à-dire les secondes depuis 1970 divisées par 30. Positif, et rempli seulement si la double authentification est activée. Un code de ce pas, ou d'un pas plus ancien, est refusé : un code ne sert qu'une fois, même après un redémarrage ou sur un autre serveur. Noté dans la même transaction que l'action que le code autorise, et dès l'activation pour le premier code ; effacé à la désactivation.
 
 
@@ -143,7 +146,7 @@ Ces données sont techniques. Elles figurent dans le MCD comme les autres entit�
 - `date_expiration_jeton` : création + 24 h (inscription, changement d'e-mail, désactivation de la double authentification), + 30 min (récupération), + 1 h (déblocage).
 - `date_utilisation_jeton` : vide tant que le jeton n'a pas servi. Usage unique.
 - `nouvel_email` : seulement pour le type `changement_email`.
-- `nb_essais_jeton` : de 0 à 5, 0 par défaut, seulement pour le type `desactivation_double_auth`. Chaque essai compte avant la vérification du mot de passe ; après 5 mauvais mots de passe, le lien ne sert plus (GR Auth).
+- `nb_essais_jeton` : de 0 à 5, 0 par défaut, seulement pour les liens qui demandent le mot de passe : `confirmation_inscription`, `changement_email` et `desactivation_double_auth`. Chaque essai compte avant la vérification du mot de passe ; après 5 mauvais mots de passe, le lien ne sert plus (GR Auth, SS §2).
 
 Seul l'administrateur fait envoyer le lien `desactivation_double_auth` (GR Admin). Il ne sert que si le mot de passe n'a pas changé depuis au moins 7 jours, d'après le journal de sécurité (GR Auth).
 
@@ -200,17 +203,49 @@ Un événement n'est pas toujours rattaché à un utilisateur : une connexion é
 Une action de l'administrateur (`action_admin`) est rattachée à l'administrateur, et liée aussi au compte sur lequel il agit (SS §8, §11). Aucun autre événement n'a ce lien, qui disparaît quand ce compte est effacé. Ce lien est l'association CONCERNER du MCD. Une recherche de compte est notée même quand aucun compte n'a cette adresse : l'action n'a alors pas de compte visé.
 
 
+### 4.6 Attentes, limites et verrous
+
+Ces lignes servent la sécurité, et non l'utilisateur : toutes les instances de l'API les partagent, et un redémarrage ne les perd pas. Elles sont effacées avec leur compte, et quand elles n'ont plus cours, par une tâche horaire.
+
+| Code                    | Désignation                                    | Type | Taille | Oblig. | Source     |
+|-------------------------|------------------------------------------------|------|--------|--------|------------|
+| empreinte_jeton_attente | Empreinte du jeton d'une connexion en attente  | AN   | 64     | Oui    | SS §2      |
+| empreinte_mdp_verifie   | Empreinte du mot de passe vérifié              | AN   | 64     | Oui    | SS §2      |
+| nb_codes_essayes        | Codes essayés sur cette connexion              | N    | 1      | Oui    | SS §2, §6  |
+| date_expiration_attente | Fin de l'attente du code                       | DH   | —      | Oui    | SS §2      |
+| secret_chiffre_attente  | Secret d'activation, chiffré                   | AN   | 255    | Oui    | SS §2, §7  |
+| date_expiration_secret  | Fin de l'attente du premier code               | DH   | —      | Oui    | SS §2      |
+| empreinte_state         | Empreinte du paramètre state                   | AN   | 64     | Oui    | SS §7      |
+| nom_banque_attente      | Banque de l'autorisation commencée             | AN   | 100    | Oui    | GR Comptes |
+| date_debut_attente      | Début de l'autorisation commencée              | DH   | —      | Oui    | SS §7      |
+| date_expiration_state   | Fin de l'attente du retour de la banque        | DH   | —      | Oui    | SS §7      |
+| id_essai                | Identifiant d'un essai compté                  | N    | 19     | Oui    | SS §6      |
+| cle_limite              | Empreinte de la limite et de ce qu'elle compte | AN   | 64     | Oui    | SS §6, §7  |
+| date_essai              | Date de l'essai                                | DH   | —      | Oui    | SS §6      |
+| domaine_verrou          | Domaine des écritures verrouillées             | AN   | 10     | Oui    | SS §5      |
+| version_verrou          | Version du verrou                              | N    | 19     | Oui    | SS §5      |
+
+**Contraintes**
+
+- CONNEXION_ATTENTE : une connexion dont le mot de passe est bon, qui attend son code, 5 minutes au plus. Seule l'empreinte SHA-256 de son jeton est gardée. `nb_codes_essayes` va de 0 à 5 : chaque code compte avant sa vérification. `empreinte_mdp_verifie` dit si le mot de passe a changé pendant l'attente.
+- SECRET_ATTENTE : le secret remis à l'utilisateur pour activer la double authentification, chiffré comme `secret_totp_chiffre`, 10 minutes au plus. Un seul par utilisateur : un nouveau remplace le précédent.
+- AUTORISATION_ATTENTE : une autorisation bancaire commencée, qui attend le retour de la banque, 15 minutes au plus, 5 au plus par utilisateur. Seule l'empreinte du paramètre `state` est gardée ; il ne sert qu'une fois, et le `state` d'un autre utilisateur est oublié sans servir. La connexion renouvelée, s'il y en a une, est à l'utilisateur.
+- ESSAI_LIMITE : un essai compté par une limite de débit, dans sa fenêtre glissante. Ni adresse IP ni adresse e-mail en clair : seule l'empreinte SHA-256 de la limite et de ce qu'elle compte. Effacé après un jour.
+- VERROU_UTILISATEUR : `sacs` ou `support`. Les écritures d'un même domaine d'un utilisateur passent une par une : de deux déplacements d'argent simultanés, le second échoue et refait ses contrôles.
+
+
 ## 5. Comptes bancaires et transactions
 
 ### 5.1 Connexion bancaire
 
-| Code                         | Désignation                     | Type | Taille | Oblig. | Source     |
-|------------------------------|---------------------------------|------|--------|--------|------------|
-| id_connexion                 | Identifiant de la connexion     | AN   | 36     | Oui    | SS §4      |
-| id_connexion_externe         | Identifiant chez le prestataire | AN   | 100    | Oui    | GR Comptes |
-| nom_banque                   | Nom de la banque                | AN   | 100    | Oui    | GR Comptes |
-| statut_connexion             | État de la connexion            | AN   | 10     | Oui    | GR Comptes |
-| date_expiration_autorisation | Fin de l'autorisation bancaire  | DH   | —      | Oui    | GR Comptes |
+| Code                         | Désignation                             | Type | Taille | Oblig. | Source     |
+|------------------------------|-----------------------------------------|------|--------|--------|------------|
+| id_connexion                 | Identifiant de la connexion             | AN   | 36     | Oui    | SS §4      |
+| id_connexion_externe         | Identifiant chez le prestataire         | AN   | 100    | Oui    | GR Comptes |
+| nom_banque                   | Nom de la banque                        | AN   | 100    | Oui    | GR Comptes |
+| statut_connexion             | État de la connexion                    | AN   | 10     | Oui    | GR Comptes |
+| date_expiration_autorisation | Fin de l'autorisation bancaire          | DH   | —      | Oui    | GR Comptes |
+| date_mise_a_jour_fond        | Dernière mise à jour sans l'utilisateur | DH   | —      | Non    | GR Comptes |
 
 **Contraintes**
 
@@ -219,6 +254,7 @@ Une action de l'administrateur (`action_admin`) est rattachée à l'administrate
 - `nom_banque` : fourni par le prestataire, 1 à 100 caractères.
 - `statut_connexion` : `active`, `en_erreur` ou `expiree`, `active` par défaut. Quand la banque ne répond pas, la connexion passe `en_erreur` et l'application affiche le dernier solde connu. La demande de suppression du compte révoque l'autorisation : la connexion passe `expiree`, et ses comptes et ses transactions restent jusqu'à l'effacement.
 - `date_expiration_autorisation` : au plus 180 jours après l'autorisation donnée à la banque, moins si la banque n'accepte pas 180 jours. L'utilisateur est prévenu 7 jours avant.
+- `date_mise_a_jour_fond` : le départ de la dernière mise à jour en arrière-plan, vide avant la première. Une nouvelle mise à jour en arrière-plan attend 6 heures : 4 par jour au plus, même avec plusieurs serveurs.
 
 Une connexion regroupe les comptes d'une même banque. La déconnecter supprime ses comptes et leurs transactions, et révoque l'autorisation (GR Comptes).
 
@@ -293,7 +329,7 @@ Une transaction appartient à un seul compte et à une seule catégorie (GR Dép
 **Contraintes**
 
 - `id_regle_classement` : UUID.
-- `libelle_regle` : la règle s'applique aux transactions qui ont le même libellé, sans tenir compte des chiffres, de la ponctuation, des majuscules, des accents ni des espaces en trop. Le libellé est enregistré sous cette forme : « CB CARREFOUR » pour « CB Carrefour 12/11 ».
+- `libelle_regle` : la règle s'applique aux transactions qui ont le même libellé, sans tenir compte des chiffres, de la ponctuation, des majuscules, des accents ni des espaces en trop. Le libellé est enregistré sous cette forme : « CB CARREFOUR » pour « CB Carrefour 12/11 ». Une seule règle par libellé et par utilisateur : la règle garde l'utilisateur de sa catégorie, et la base refuse une catégorie d'un autre utilisateur.
 
 Une règle de l'utilisateur associe un libellé à l'une de ses catégories. Elle est créée quand il accepte d'appliquer un changement de catégorie aux prochaines transactions qui ont le même libellé.
 
@@ -314,7 +350,7 @@ Les règles communes, comme « CARREFOUR » → Alimentation, font partie de la 
 **Contraintes**
 
 - `id_sac` : UUID.
-- `nom_sac` : 1 à 50 caractères.
+- `nom_sac` : 1 à 50 caractères, sans caractère invisible.
 - `montant_objectif` : en centimes, supérieur à 0.
 - `date_objectif` : postérieure à la date du jour, à Paris, au moment de la saisie. Elle est vérifiée à chaque saisie de l'objectif, même si elle n'a pas changé.
 
@@ -357,9 +393,9 @@ Quand un sac est supprimé, ses mouvements avec l'argent disponible disparaissen
 - `mois_suggestion` : premier jour du mois évalué, à Paris : le mois d'avant à partir du 5, celui d'encore avant du 1er au 4. Une seule suggestion par règle et par mois, et par catégorie pour `depassement_categorie`.
 - `economie_mensuelle` : en centimes, de 1 à 1 000 000 000. Selon la règle : ce que la catégorie a dépensé au-dessus de sa moyenne, l'argent disponible au moment du calcul, ou ce qui manque à l'épargne du mois pour atteindre 20 % des revenus.
 - `statut_suggestion` : `proposee`, `acceptee` ou `ignoree`, `proposee` par défaut. Une suggestion acceptée ou ignorée ne change plus.
-- `date_statut_suggestion` : pendant 30 jours après une suggestion ignorée, aucune suggestion de la même règle, ni de la même catégorie, n'est proposée.
+- `date_statut_suggestion` : vide tant que la suggestion est proposée, remplie à sa réponse. Pendant 30 jours après une suggestion ignorée, aucune suggestion de la même règle, ni de la même catégorie, n'est proposée.
 
-Une suggestion proposée est effacée au calcul du mois suivant, ou quand sa catégorie est supprimée. Une suggestion ignorée est effacée après ses 30 jours.
+Une suggestion proposée est effacée au calcul du mois suivant, ou quand sa catégorie est supprimée. Une suggestion ignorée est effacée après ses 30 jours, par la tâche des suggestions, même quand aucun calcul n'a lieu.
 
 
 ## 9. Notifications
@@ -444,7 +480,7 @@ Une alerte est liée à son utilisateur et à son type, et selon son type à une
 - `id_demande_email` : UUID.
 - `type_demande_email` : `recuperation_mdp`, `deblocage`, `changement_email`, `avis_ancienne_adresse`, `nouvel_appareil`, `changement_mdp`, `desactivation_double_auth`, `utilisation_code_secours`, `lien_double_auth`, `reponse_support`, `alerte`, `demande_suppression`, `annulation_suppression` ou `effacement_compte`.
 - `adresse_email_demande` : seulement quand l'e-mail ne part pas à l'adresse actuelle du compte : l'adresse saisie pour une récupération, la nouvelle adresse à confirmer, l'ancienne adresse prévenue, ou l'adresse du compte effacé. En minuscules, comme l'adresse d'un compte. Une réponse au support lit la sienne dans sa demande.
-- `adresse_ip_demande` : IPv4 ou IPv6, celle de la requête qui a demandé l'e-mail, pour le journal de sécurité.
+- `adresse_ip_demande` : IPv4 ou IPv6, celle de la requête qui a demandé une récupération, pour le journal de sécurité. Vide pour tout autre type.
 - `date_demande_email` : renseignée automatiquement.
 - `nb_essais_envoi` : de 0 à 5, 0 par défaut.
 - `date_prochain_essai` : la date de la demande pour le premier essai ; après un échec, 1 min, 5 min, 30 min, puis 2 h plus tard.
@@ -526,56 +562,59 @@ Ces données ne sont **pas stockées** : elles sont recalculées à chaque affic
 
 Ces valeurs sont les mêmes pour tous les utilisateurs. Elles relèvent de la configuration de l'application, pas des données de chaque utilisateur.
 
-| Paramètre                                    | Valeur                                                 | Source         |
-|----------------------------------------------|--------------------------------------------------------|----------------|
-| Tentatives de connexion avant blocage        | 5                                                      | GR Auth        |
-| Durée du premier blocage                     | 15 min, doublée à chaque blocage                       | GR Auth        |
-| Durée maximale d'un blocage                  | 24 heures                                              | GR Auth        |
-| Longueur du mot de passe                     | 12 à 128 caractères                                    | GR Auth, SS §2 |
-| Inactivité avant fermeture de la session     | 30 minutes                                             | GR Auth        |
-| Durée maximale d'une session                 | 12 heures, même active                                 | SS §3          |
-| Sessions par compte                          | 10 au plus                                             | SS §3          |
-| Appareils par compte                         | 20 au plus                                             | SS §3          |
-| Oubli d'un appareil inutilisé                | 1 an, sauf le plus récent du compte                    | SS §3          |
-| Validité du lien de récupération             | 30 minutes                                             | GR Auth        |
-| Validité des liens de confirmation           | 24 heures (inscription, e-mail)                        | SS §2          |
-| Validité du lien de déblocage                | 1 heure                                                | SS §2          |
-| Lien de désactivation de la double auth.     | 24 heures                                              | SS §2          |
-| Mot de passe inchangé avant ce lien          | 7 jours au moins                                       | GR Auth        |
-| Mauvais mots de passe sur ce lien            | 5, puis il est annulé                                  | GR Auth        |
-| Nombre de codes de secours                   | 10                                                     | GR Auth, SS §2 |
-| Rechiffrement des secrets de double auth.    | Chaque jour, avec la clé actuelle                      | SS §7          |
-| Durée d'une autorisation bancaire            | 180 jours au plus                                      | GR Comptes     |
-| Rappel avant la fin de l'autorisation        | 7 jours                                                | GR Comptes     |
-| Mises à jour en arrière-plan                 | 4 par jour au plus                                     | GR Comptes     |
-| Catégories créées à l'inscription            | 8 (voir §6.1)                                          | GR Dépenses    |
-| Catégories par utilisateur                   | 100 au plus                                            | SS §6          |
-| Sacs par utilisateur                         | 100 au plus                                            | SS §6          |
-| Déplacements d'argent par utilisateur        | 1 000 sur 24 heures glissantes                         | SS §6          |
-| Lectures coûteuses par session               | 60 par minute                                          | SS §6          |
-| Appels au prestataire bancaire               | 20 par heure et par session                            | SS §6          |
-| Requêtes par adresse IP                      | 600 par minute (bloc /64 en IPv6)                      | SS §6          |
-| Demandes de support par utilisateur          | 10 sur 24 heures glissantes                            | SS §6          |
-| Téléchargement des données                   | 3 essais par heure et par utilisateur, bons ou mauvais | SS §6          |
-| Règles de classement communes                | Liste fournie par l'application                        | GR Dépenses    |
-| Seuil de dépassement d'une catégorie         | Moyenne sur 3 mois + 20 %                              | GR Sacs        |
-| Historique minimal (suggestions par moyenne) | 3 mois                                                 | GR Sacs        |
-| Seuil d'épargne mensuelle                    | 20 % des revenus                                       | GR Sacs        |
-| Pause après une suggestion ignorée           | 30 jours                                               | GR Sacs        |
-| Calcul des suggestions d'un mois             | À partir du 5 du mois suivant                          | GR Sacs        |
-| Seuils d'alerte de budget                    | 80 % et 100 %, une fois par mois                       | GR Dépenses    |
-| Alertes envoyées tant que le mobile n'existe | Par e-mail                                             | GR Notif       |
-| Essais d'envoi d'un e-mail                   | 5 au plus                                              | SS §9          |
-| Attente entre deux essais d'envoi            | 1 min, 5 min, 30 min, 2 h                              | SS §9          |
-| Conservation d'une alerte de budget          | 2 mois après son mois                                  | SS §7          |
-| Conservation d'une alerte de suggestion      | 2 mois après son mois                                  | SS §7          |
-| Conservation d'une demande de support        | 1 an après son envoi                                   | GR Admin       |
-| Durée d'une période de graphique             | 10 ans au plus                                         | SS §6          |
-| Délai avant effacement d'un compte           | 30 jours                                               | GR Suppression |
-| Passage de l'effacement des comptes          | Toutes les heures                                      | GR Suppression |
-| Effacement d'un compte non confirmé          | À l'expiration de son lien                             | GR Auth        |
-| Conservation des sauvegardes                 | 30 jours                                               | SS §7          |
-| Conservation du journal de sécurité          | 1 an                                                   | SS §11         |
+| Paramètre                                    | Valeur                                                    | Source         |
+|----------------------------------------------|-----------------------------------------------------------|----------------|
+| Tentatives de connexion avant blocage        | 5                                                         | GR Auth        |
+| Durée du premier blocage                     | 15 min, doublée à chaque blocage                          | GR Auth        |
+| Durée maximale d'un blocage                  | 24 heures                                                 | GR Auth        |
+| Longueur du mot de passe                     | 12 à 128 caractères                                       | GR Auth, SS §2 |
+| Inactivité avant fermeture de la session     | 30 minutes                                                | GR Auth        |
+| Durée maximale d'une session                 | 12 heures, même active                                    | SS §3          |
+| Sessions par compte                          | 10 au plus                                                | SS §3          |
+| Appareils par compte                         | 20 au plus                                                | SS §3          |
+| Oubli d'un appareil inutilisé                | 1 an, sauf le plus récent du compte                       | SS §3          |
+| Validité du lien de récupération             | 30 minutes                                                | GR Auth        |
+| Validité des liens de confirmation           | 24 heures (inscription, e-mail)                           | SS §2          |
+| Validité du lien de déblocage                | 1 heure                                                   | SS §2          |
+| Lien de désactivation de la double auth.     | 24 heures                                                 | SS §2          |
+| Mot de passe inchangé avant ce lien          | 7 jours au moins                                          | GR Auth        |
+| Mauvais mots de passe sur un lien            | 5, puis il est annulé (inscription, e-mail, double auth.) | GR Auth, SS §2 |
+| Mots de passe redemandés dans une session    | 10 vérifications par heure et par compte                  | SS §2, §6      |
+| Nombre de codes de secours                   | 10                                                        | GR Auth, SS §2 |
+| Rechiffrement des secrets de double auth.    | Chaque jour, avec la clé actuelle                         | SS §7          |
+| Durée d'une autorisation bancaire            | 180 jours au plus                                         | GR Comptes     |
+| Rappel avant la fin de l'autorisation        | 7 jours                                                   | GR Comptes     |
+| Mises à jour en arrière-plan                 | 4 par jour au plus                                        | GR Comptes     |
+| Catégories créées à l'inscription            | 8 (voir §6.1)                                             | GR Dépenses    |
+| Catégories par utilisateur                   | 100 au plus                                               | SS §6          |
+| Sacs par utilisateur                         | 100 au plus                                               | SS §6          |
+| Déplacements d'argent par utilisateur        | 1 000 sur 24 heures glissantes                            | SS §6          |
+| Lectures coûteuses par utilisateur           | 60 par minute                                             | SS §6          |
+| Appels au prestataire bancaire               | 20 par heure et par utilisateur                           | SS §6          |
+| Requêtes par adresse IP                      | 600 par minute glissante (bloc /64 en IPv6)               | SS §6          |
+| Pages des opérations et de l'historique      | 50 lignes par page, 200 pages au plus                     | SS §6          |
+| Lectures de la banque à la mise à jour       | 40 secondes en tout                                       | SS §6          |
+| Demandes de support par utilisateur          | 10 sur 24 heures glissantes                               | SS §6          |
+| Téléchargement des données                   | 3 essais par heure et par utilisateur, bons ou mauvais    | SS §6          |
+| Règles de classement communes                | Liste fournie par l'application                           | GR Dépenses    |
+| Seuil de dépassement d'une catégorie         | Moyenne sur 3 mois + 20 %                                 | GR Sacs        |
+| Historique minimal (suggestions par moyenne) | 3 mois                                                    | GR Sacs        |
+| Seuil d'épargne mensuelle                    | 20 % des revenus                                          | GR Sacs        |
+| Pause après une suggestion ignorée           | 30 jours                                                  | GR Sacs        |
+| Calcul des suggestions d'un mois             | À partir du 5 du mois suivant                             | GR Sacs        |
+| Seuils d'alerte de budget                    | 80 % et 100 %, une fois par mois                          | GR Dépenses    |
+| Alertes envoyées tant que le mobile n'existe | Par e-mail                                                | GR Notif       |
+| Essais d'envoi d'un e-mail                   | 5 au plus                                                 | SS §9          |
+| Attente entre deux essais d'envoi            | 1 min, 5 min, 30 min, 2 h                                 | SS §9          |
+| Conservation d'une alerte de budget          | 2 mois après son mois                                     | SS §7          |
+| Conservation d'une alerte de suggestion      | 2 mois après son mois                                     | SS §7          |
+| Conservation d'une demande de support        | 1 an après son envoi                                      | GR Admin       |
+| Durée d'une période de graphique             | 10 ans au plus                                            | SS §6          |
+| Délai avant effacement d'un compte           | 30 jours                                                  | GR Suppression |
+| Passage de l'effacement des comptes          | Toutes les heures                                         | GR Suppression |
+| Effacement d'un compte non confirmé          | À l'expiration de son lien                                | GR Auth        |
+| Conservation des sauvegardes                 | 30 jours                                                  | SS §7          |
+| Conservation du journal de sécurité          | 1 an                                                      | SS §11         |
 
 
 ## 13. Données volontairement non collectées

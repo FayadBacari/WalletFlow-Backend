@@ -8,32 +8,45 @@ public class Bag
     private int? targetAmountInCents = null;
     private DateOnly? targetDate = null;
 
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée un sac par le constructeur public, qui vérifie chaque règle.
+    internal Bag()
+    {
+    }
+
+    // Crée un sac vide de ce compte, sans objectif : ReplaceGoal lui en donne un.
+    public Bag(string name, Guid userId)
+    {
+        UserId = EntityChecks.RequireId(userId, nameof(userId));
+        Rename(name);
+    }
+
     // id_sac
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid Id { get; internal init; } = Guid.NewGuid();
 
     // nom_sac
     public string Name
     {
         get => name;
-        init => name = value;
+        internal init => name = value;
     }
 
     // montant_objectif : en centimes, facultatif.
     public int? TargetAmountInCents
     {
         get => targetAmountInCents;
-        init => targetAmountInCents = value;
+        internal init => targetAmountInCents = value;
     }
 
     // date_objectif : facultative, seulement si un montant à atteindre est fixé.
     public DateOnly? TargetDate
     {
         get => targetDate;
-        init => targetDate = value;
+        internal init => targetDate = value;
     }
 
     // id_utilisateur
-    public Guid UserId { get; init; }
+    public Guid UserId { get; internal init; }
 
     // Donne un nouveau nom au sac (GR Sacs). Le nom arrive déjà sous sa forme enregistrée : une autre forme est refusée.
     public void Rename(string newName)

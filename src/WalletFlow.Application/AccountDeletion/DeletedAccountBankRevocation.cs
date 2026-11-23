@@ -64,6 +64,9 @@ public class DeletedAccountBankRevocation
     // Révoque cette connexion chez le prestataire, puis la marque expirée. Renvoie faux si elle n'est plus à révoquer : déjà
     // expirée, ou son compte n'est plus en suppression, parce qu'une connexion vient de l'annuler et que l'utilisateur garde sa
     // banque. Renvoie faux aussi si le prestataire ne confirme pas : elle reste alors à révoquer.
+    // La suppression est relue juste avant l'appel au prestataire, qui ne se défait pas : une connexion qui l'annule pendant cet
+    // appel arrive trop tard pour cette connexion bancaire. Elle reste révoquée, et l'utilisateur renouvelle son autorisation,
+    // comme après toute révocation ; ses comptes et ses opérations, eux, sont toujours là.
     public async Task<bool> TryRevokeAsync(Guid connectionId, IPAddress? ipAddress, CancellationToken cancellationToken = default)
     {
         var connection = await connectionRepository.FindConnectionByIdAsync(connectionId, cancellationToken);

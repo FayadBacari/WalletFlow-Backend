@@ -4,11 +4,13 @@ using WalletFlow.Domain.AccountsAndCategories;
 namespace WalletFlow.Application.Transactions;
 
 // Cas d'utilisation : l'utilisateur connecté cherche une opération par libellé, montant ou date (GR Comptes),
-// et peut aussi filtrer par compte et par catégorie. Les plus récentes viennent d'abord, 50 par page.
+// et peut aussi filtrer par compte et par catégorie. Les plus récentes viennent d'abord, 50 par page, sur 200 pages au plus : une
+// page plus loin ferait sauter à la base des centaines de milliers de lignes à chaque lecture. Les opérations plus anciennes se
+// retrouvent par leurs dates.
 public class TransactionSearchService
 {
     public const int PageSize = 50;
-    public const int MaximumPage = 10_000;
+    public const int MaximumPage = 200;
 
     private readonly ITransactionRepository transactionRepository;
 

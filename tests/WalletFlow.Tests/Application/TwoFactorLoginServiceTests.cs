@@ -257,7 +257,7 @@ public class TwoFactorLoginServiceTests
     }
 
     // Un texte sans la forme d'un code est refusé sans calcul : le secret illisible de ce compte ferait échouer tout déchiffrement,
-    // et aucun Argon2 ne tourne.
+    // et aucun Argon2 ne tourne. Le U n'est pas dans l'alphabet des codes de secours ; I, L et O s'y lisent 1, 1 et 0.
     [Theory]
     [InlineData("")]
     [InlineData(" ")]
@@ -268,7 +268,7 @@ public class TwoFactorLoginServiceTests
     [InlineData("١٢٣٤٥٦")]
     [InlineData("１２３４５６")]
     [InlineData("12345\0")]
-    [InlineData("ABCDEFGHI0")]
+    [InlineData("ABCDEFGHU0")]
     [InlineData("<script>alert(1)</script>")]
     [InlineData("' OR 1=1 --")]
     public async Task TextWithoutTheFormatOfACodeIsRefusedWithoutAnyCalculation(string text)
@@ -388,7 +388,7 @@ public class TwoFactorLoginServiceTests
         // GR Notif : l'alerte de l'utilisation d'un code de secours part avec la session.
         var alert = Assert.Single(services.EmailRequests.SavedRequests, request => request.Type == EmailRequestType.BackupCodeUse);
         Assert.Equal(activatedAccount.UserAccount.Id, alert.UserId);
-        Assert.Equal(IpAddress, alert.IpAddress);
+        Assert.Null(alert.IpAddress);
         Assert.Equal(services.Clock.GetUtcNow().UtcDateTime, alert.RequestedAt);
     }
 

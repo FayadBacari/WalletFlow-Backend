@@ -15,21 +15,19 @@ public class BankConnectionFinishService
     private readonly IBankDataProvider bankProvider;
     private readonly IBankConnectionRepository connectionRepository;
     private readonly IAlertRepository alertRepository;
-    private readonly IBankAuthorizationStore authorizationStore;
-    private readonly ISecureTokenGenerator tokenGenerator;
+    private readonly BankAuthorizationStates authorizationStates;
     private readonly BankFirstTransactionsReading firstTransactionsReading;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
     private readonly TimeProvider clock;
 
-    // Reçoit le prestataire, l'accès aux connexions et aux alertes, la mémoire des autorisations commencées, le créateur de jetons,
-    // la première lecture des opérations, l'enregistrement avec réessai, le journal de sécurité et l'horloge.
+    // Reçoit le prestataire, l'accès aux connexions et aux alertes, les states des autorisations commencées, la première lecture
+    // des opérations, l'enregistrement avec réessai, le journal de sécurité et l'horloge.
     public BankConnectionFinishService(
         IBankDataProvider bankProvider,
         IBankConnectionRepository connectionRepository,
         IAlertRepository alertRepository,
-        IBankAuthorizationStore authorizationStore,
-        ISecureTokenGenerator tokenGenerator,
+        BankAuthorizationStates authorizationStates,
         BankFirstTransactionsReading firstTransactionsReading,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
@@ -38,8 +36,7 @@ public class BankConnectionFinishService
         this.bankProvider = bankProvider;
         this.connectionRepository = connectionRepository;
         this.alertRepository = alertRepository;
-        this.authorizationStore = authorizationStore;
-        this.tokenGenerator = tokenGenerator;
+        this.authorizationStates = authorizationStates;
         this.firstTransactionsReading = firstTransactionsReading;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
@@ -54,7 +51,7 @@ public class BankConnectionFinishService
             return new BankConnectionFinishResult.LinkNoLongerValid();
         }
 
-        var authorization = authorizationStore.TryTake(tokenGenerator.HashToken(state), userId);
+        var authorization = await authorizationStates.TryTakeAsync(state, userId);
 
         // SS §7 : un state inconnu, expiré, déjà utilisé ou donné à un autre compte peut venir d'un lien piégé.
         if (authorization == null)
@@ -79,7 +76,20 @@ public class BankConnectionFinishService
         }
 
         // La session existe déjà chez le prestataire : la suite ne s'annule plus, sinon elle y resterait sans connexion dans WalletFlow.
-        var result = await KeepSessionAsync(userId, authorization, session, presence, CancellationToken.None);
+        // Une panne imprévue, comme une base qui ne répond plus, la fait révoquer avant de remonter : sinon, elle donnerait accès aux
+        // comptes pendant 180 jours sans que WalletFlow la garde nulle part. Si la base a gardé la connexion juste avant de tomber,
+        // elle expire à sa prochaine lecture, et l'utilisateur la reconnecte.
+        BankConnectionFinishResult result;
+
+        try
+        {
+            result = await KeepSessionAsync(userId, authorization, session, presence, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            await RevokeQuietlyAsync(session.SessionId, CancellationToken.None);
+            throw;
+        }
 
         if (result is BankConnectionFinishResult.Connected connected)
         {
@@ -93,8 +103,9 @@ public class BankConnectionFinishService
             return result;
         }
 
-        // Une session qui n'a rien donné est révoquée tout de suite : WalletFlow ne garde aucun accès inutile.
-        await RevokeQuietlyAsync(session.SessionId, cancellationToken);
+        // Une session qui n'a rien donné est révoquée tout de suite, même si le client raccroche : WalletFlow ne garde aucun accès
+        // inutile.
+        await RevokeQuietlyAsync(session.SessionId, CancellationToken.None);
         return result;
     }
 
@@ -173,13 +184,11 @@ public class BankConnectionFinishService
                 new BankConnectionFinishResult.NoAccountAdded { SkippedAccountNames = skippedNames });
         }
 
-        var connection = new BankConnection
-        {
-            ExternalConnectionId = kept.SessionId,
-            BankName = BankConnectionRules.CleanReceivedName(bankName, BankConnectionRules.MaximumBankNameLength, BankConnectionRules.BankNameReplacement),
-            AuthorizationExpiresAt = kept.AuthorizationEnd,
-            UserId = kept.UserId
-        };
+        var connection = new BankConnection(
+            kept.SessionId,
+            BankConnectionRules.CleanReceivedName(bankName, BankConnectionRules.MaximumBankNameLength, BankConnectionRules.BankNameReplacement),
+            kept.AuthorizationEnd,
+            kept.UserId);
         connectionRepository.PrepareConnection(connection);
 
         foreach (var account in accountsToAdd)
@@ -311,14 +320,7 @@ public class BankConnectionFinishService
     // Crée un compte de la connexion, avec le solde que la banque vient de donner.
     private static BankAccount CreateAccount(ReceivedAccount account, Guid connectionId, DateTime now)
     {
-        return new BankAccount
-        {
-            ExternalAccountId = account.StableId,
-            Name = account.Name,
-            BalanceInCents = account.BalanceInCents,
-            BalanceUpdatedAt = now,
-            BankConnectionId = connectionId
-        };
+        return new BankAccount(account.StableId, account.Name, account.BalanceInCents, now, connectionId);
     }
 
     // Révoque une session sans faire échouer la requête : si le prestataire ne répond pas, elle finira seule à sa date.

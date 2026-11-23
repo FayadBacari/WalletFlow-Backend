@@ -13,25 +13,21 @@ public class BankAuthorizationStartService
 
     private readonly IBankDataProvider bankProvider;
     private readonly IBankConnectionRepository connectionRepository;
-    private readonly IBankAuthorizationStore authorizationStore;
-    private readonly ISecureTokenGenerator tokenGenerator;
+    private readonly BankAuthorizationStates authorizationStates;
     private readonly PublicWebsiteSettings websiteSettings;
     private readonly TimeProvider clock;
 
-    // Reçoit le prestataire, l'accès aux connexions, la mémoire des autorisations commencées, le créateur de jetons,
-    // l'adresse du site et l'horloge.
+    // Reçoit le prestataire, l'accès aux connexions, les states des autorisations commencées, l'adresse du site et l'horloge.
     public BankAuthorizationStartService(
         IBankDataProvider bankProvider,
         IBankConnectionRepository connectionRepository,
-        IBankAuthorizationStore authorizationStore,
-        ISecureTokenGenerator tokenGenerator,
+        BankAuthorizationStates authorizationStates,
         PublicWebsiteSettings websiteSettings,
         TimeProvider clock)
     {
         this.bankProvider = bankProvider;
         this.connectionRepository = connectionRepository;
-        this.authorizationStore = authorizationStore;
-        this.tokenGenerator = tokenGenerator;
+        this.authorizationStates = authorizationStates;
         this.websiteSettings = websiteSettings;
         this.clock = clock;
     }
@@ -74,13 +70,17 @@ public class BankAuthorizationStartService
             }
 
             var now = clock.GetUtcNow().UtcDateTime;
-            var state = tokenGenerator.GenerateToken();
-            authorizationStore.Save(state.Hash, new PendingBankAuthorization(userId, bank.Name, renewedConnectionId));
+            // La connexion à renouveler a pu être supprimée depuis sa lecture : il n'y a plus rien à renouveler.
+            var state = await authorizationStates.TryStartAsync(new PendingBankAuthorization(userId, bank.Name, renewedConnectionId), cancellationToken);
+            if (state == null)
+            {
+                return new BankAuthorizationStartResult.NotFound();
+            }
 
             var bankAddress = await bankProvider.StartAuthorizationAsync(new BankAuthorizationRequest(
                 bank.Name,
                 BankConnectionRules.ChooseAuthorizationEnd(now, bank.MaximumAuthorization),
-                state.Token,
+                state,
                 websiteSettings.BuildPageAddress(ReturnPagePath)),
                 cancellationToken);
 

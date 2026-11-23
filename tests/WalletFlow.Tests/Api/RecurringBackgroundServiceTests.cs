@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using WalletFlow.Api.BackgroundTasks;
+using WalletFlow.Tests.Fakes;
 using static WalletFlow.Tests.Api.RecoveryRequestTestValues;
 
 namespace WalletFlow.Tests.Api;
@@ -21,18 +22,33 @@ public class RecurringBackgroundServiceTests
         }
     }
 
-    // Une tâche de test, sur l'horloge réelle : elle compte ses passages, et lance une étape à la demande.
-    private sealed class CountingTask(IServiceScopeFactory scopeFactory, TimeSpan interval, BackgroundTaskHealth? health = null)
-        : RecurringBackgroundService(scopeFactory, TimeProvider.System, interval, health ?? new BackgroundTaskHealth())
+    // Une tâche de test, sur l'horloge réelle : elle compte ses passages, note si elle tenait son verrou pendant chacun, et lance
+    // une étape à la demande.
+    private sealed class CountingTask(
+        IServiceScopeFactory scopeFactory,
+        TimeSpan interval,
+        BackgroundTaskHealth? health = null,
+        IBackgroundTaskLocks? locks = null)
+        : RecurringBackgroundService(scopeFactory, locks ?? new FakeBackgroundTaskLocks(), TimeProvider.System, interval, health ?? new BackgroundTaskHealth())
     {
+        private readonly IBackgroundTaskLocks? locks = locks;
         private int passCount = 0;
+        private int passesWithoutLock = 0;
 
         public int PassCount => Volatile.Read(ref passCount);
 
-        // Compte le passage.
+        public int PassesWithoutLock => Volatile.Read(ref passesWithoutLock);
+
+        // Compte le passage, et ceux qui ne tenaient pas le verrou de la tâche.
         public override Task RunPassAsync(CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref passCount);
+
+            if (locks is FakeBackgroundTaskLocks fakeLocks && !fakeLocks.IsHeld(Name))
+            {
+                Interlocked.Increment(ref passesWithoutLock);
+            }
+
             return Task.CompletedTask;
         }
 
@@ -45,7 +61,7 @@ public class RecurringBackgroundServiceTests
 
     // Une tâche de test dont chaque passage fait une étape, qui échoue sur demande, ou signale lui-même un échec.
     private sealed class StepTask(IServiceScopeFactory scopeFactory, BackgroundTaskHealth health)
-        : RecurringBackgroundService(scopeFactory, TimeProvider.System, TimeSpan.FromMilliseconds(20), health)
+        : RecurringBackgroundService(scopeFactory, new FakeBackgroundTaskLocks(), TimeProvider.System, TimeSpan.FromMilliseconds(20), health)
     {
         public volatile bool StepFails = false;
         public volatile bool ReportsFailure = false;
@@ -215,6 +231,7 @@ public class RecurringBackgroundServiceTests
     [InlineData(typeof(SupportRequestsCleanupBackgroundService), 24 * 60 * 60)]
     [InlineData(typeof(TotpSecretReEncryptionBackgroundService), 24 * 60 * 60)]
     [InlineData(typeof(UnconfirmedAccountsCleanupBackgroundService), 24 * 60 * 60)]
+    [InlineData(typeof(WaitingStateCleanupBackgroundService), 60 * 60)]
     public void EveryTaskWaitsItsOwnInterval(Type taskType, int expectedSeconds)
     {
         using var api = new ApiFactoryWithFakes();
@@ -233,6 +250,84 @@ public class RecurringBackgroundServiceTests
             .ToList();
 
         Assert.All(taskTypes, type => Assert.True(type.IsSubclassOf(typeof(RecurringBackgroundService)), type.Name));
-        Assert.Equal(10, taskTypes.Count);
+        Assert.Equal(11, taskTypes.Count);
+    }
+
+    // --- Verrou de la tâche, partagé entre les instances de l'API
+
+    // Des verrous que la base ne peut pas donner.
+    private sealed class UnreachableLocks : IBackgroundTaskLocks
+    {
+        // Lève l'erreur d'une base qui ne répond pas.
+        public Task<IAsyncDisposable?> TryTakeAsync(string taskName, CancellationToken cancellationToken = default)
+        {
+            throw new InvalidOperationException("Base injoignable pour ce test.");
+        }
+    }
+
+    // Chaque passage tient le verrou de sa tâche, et le rend après : le passage suivant le reprend.
+    [Fact]
+    public async Task EachPassHoldsTheLockOfItsTaskAndGivesItBack()
+    {
+        using var services = CreateServices();
+        var locks = new FakeBackgroundTaskLocks();
+        var task = new CountingTask(services.GetRequiredService<IServiceScopeFactory>(), TimeSpan.FromMilliseconds(20), locks: locks);
+
+        await task.StartAsync(CancellationToken.None);
+        try
+        {
+            await WaitUntilAsync(() => task.PassCount >= 3);
+        }
+        finally
+        {
+            await task.StopAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(0, task.PassesWithoutLock);
+        Assert.True(locks.TakenLocks.Count >= 3);
+        Assert.All(locks.TakenLocks, name => Assert.Equal(nameof(CountingTask), name));
+        Assert.False(locks.IsHeld(nameof(CountingTask)));
+    }
+
+    // Une autre instance fait déjà ce passage : celui-ci n'a pas lieu, et compte comme un passage à vide, jamais comme une panne.
+    [Fact]
+    public async Task PassIsLeftToTheInstanceThatHoldsTheLock()
+    {
+        using var services = CreateServices();
+        var locks = new FakeBackgroundTaskLocks();
+        locks.HeldElsewhere.Add(nameof(CountingTask));
+        var health = new BackgroundTaskHealth();
+        var task = new CountingTask(services.GetRequiredService<IServiceScopeFactory>(), TimeSpan.FromMilliseconds(20), health, locks);
+
+        await task.StartAsync(CancellationToken.None);
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        var failingTasks = health.FindFailingTasks(DateTimeOffset.UtcNow);
+        await task.StopAsync(CancellationToken.None);
+
+        Assert.Equal(0, task.PassCount);
+        Assert.Empty(failingTasks);
+    }
+
+    // Sans verrou, le passage n'a pas lieu : il pourrait doubler celui d'une autre instance. Il échoue, et des échecs de suite
+    // mettent la tâche en panne dans le bilan de santé.
+    [Fact]
+    public async Task PassWithoutReachableLockFailsWithoutRunning()
+    {
+        using var services = CreateServices();
+        var health = new BackgroundTaskHealth();
+        var task = new CountingTask(services.GetRequiredService<IServiceScopeFactory>(), TimeSpan.FromMilliseconds(20), health, new UnreachableLocks());
+
+        await task.StartAsync(CancellationToken.None);
+        try
+        {
+            await WaitUntilAsync(() => health.FindFailingTasks(DateTimeOffset.UtcNow).Count == 1);
+        }
+        finally
+        {
+            await task.StopAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(0, task.PassCount);
+        Assert.True(task.ExecuteTask!.IsCompletedSuccessfully);
     }
 }

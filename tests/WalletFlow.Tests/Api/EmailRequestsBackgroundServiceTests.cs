@@ -71,6 +71,7 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
         return new EmailRequestsBackgroundService(
             wakeUp,
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             clock,
             tasksHealth,
             new Logger<EmailRequestsBackgroundService>(loggerFactory));
@@ -96,8 +97,8 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     {
         var account = AddAccount();
         emailRequests.SavedRequests.Add(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
-        emailRequests.SavedRequests.Add(EmailRequest.ForNewDevice(account.Id, IpAddress, Now));
-        emailRequests.SavedRequests.Add(EmailRequest.ForPasswordChange(account.Id, IpAddress, Now));
+        emailRequests.SavedRequests.Add(EmailRequest.ForNewDevice(account.Id, Now));
+        emailRequests.SavedRequests.Add(EmailRequest.ForPasswordChange(account.Id, Now));
 
         await CreateBackgroundTask().RunPassAsync();
 
@@ -124,7 +125,7 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     public async Task RequestWhoseTryIsLaterWaits()
     {
         var account = AddAccount();
-        emailRequests.SavedRequests.Add(EmailRequest.ForNewDevice(account.Id, IpAddress, Now + TimeSpan.FromSeconds(1)));
+        emailRequests.SavedRequests.Add(EmailRequest.ForNewDevice(account.Id, Now + TimeSpan.FromSeconds(1)));
 
         await CreateBackgroundTask().RunPassAsync();
 
@@ -186,7 +187,7 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
         accountRepository.IsDown = true;
         var failingRequest = EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now - TimeSpan.FromSeconds(1));
         emailRequests.SavedRequests.Add(failingRequest);
-        emailRequests.SavedRequests.Add(EmailRequest.ForEmailChangedNotice(account.Id, "ancienne@exemple.test", IpAddress, Now));
+        emailRequests.SavedRequests.Add(EmailRequest.ForEmailChangedNotice(account.Id, "ancienne@exemple.test", Now));
         var backgroundTask = CreateBackgroundTask();
 
         await backgroundTask.RunPassAsync();

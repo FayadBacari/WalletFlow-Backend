@@ -22,6 +22,7 @@ using WalletFlow.Infrastructure.BankData;
 using WalletFlow.Infrastructure.Emails;
 using WalletFlow.Infrastructure.Persistence;
 using WalletFlow.Infrastructure.Persistence.Repositories;
+using WalletFlow.Infrastructure.Persistence.Waiting;
 using WalletFlow.Infrastructure.Security;
 
 namespace WalletFlow.Infrastructure;
@@ -57,11 +58,18 @@ public static class InfrastructureServicesRegistration
         services.AddScoped<IAdministrationRepository, AdministrationRepository>();
         services.AddScoped<IDataExportRepository, DataExportRepository>();
 
+        // Ce qui attendait en mémoire vit en base, pour toutes les instances de l'API : connexions en attente de leur code, secrets
+        // d'activation, autorisations bancaires commencées, et essais comptés par les limites (SS §2, §6 et §7).
+        services.AddScoped<IWaitingLoginStore, DatabaseWaitingLoginStore>();
+        services.AddScoped<IWaitingSecretStore, DatabaseWaitingSecretStore>();
+        services.AddScoped<IBankAuthorizationStore, DatabaseBankAuthorizationStore>();
+        services.AddScoped<IAttemptCounter, DatabaseAttemptCounter>();
+
         return services;
     }
 
-    // Ajoute le hachage des mots de passe et des codes de secours, la création des jetons, les limites par adresse e-mail,
-    // les outils de la double authentification et la recherche des mots de passe des fuites connues.
+    // Ajoute le hachage des mots de passe et des codes de secours, la création des jetons, les outils de la double
+    // authentification et la recherche des mots de passe des fuites connues.
     public static IServiceCollection AddWalletFlowSecurityTools(this IServiceCollection services, int argonConcurrentComputations)
     {
         // Un seul limiteur pour tous les calculs Argon2id, avec ce nombre de calculs à la fois, pas plus. Le conteneur le crée
@@ -70,13 +78,7 @@ public static class InfrastructureServicesRegistration
         services.AddSingleton<IPasswordHasher, LibsodiumPasswordHasher>();
         services.AddSingleton<IBackupCodeHasher, LibsodiumBackupCodeHasher>();
         services.AddSingleton<ISecureTokenGenerator, RandomSecureTokenGenerator>();
-        services.AddSingleton<IEmailAddressRequestLimiter, InMemoryEmailAddressRequestLimiter>();
-        services.AddSingleton<IPasswordRecoveryRequestLimiter, InMemoryPasswordRecoveryRequestLimiter>();
-        services.AddSingleton<IEmailChangeRequestLimiter, InMemoryEmailChangeRequestLimiter>();
-        services.AddSingleton<IDataExportLimiter, InMemoryDataExportLimiter>();
         services.AddSingleton<IAuthenticatorCodeTool, OtpNetAuthenticatorCodeTool>();
-        services.AddSingleton<IWaitingLoginStore, InMemoryWaitingLoginStore>();
-        services.AddSingleton<IWaitingSecretStore, InMemoryWaitingSecretStore>();
 
         // Les mots de passe des fuites connues sont refusés (SS §2). Un seul client HTTP pour toute l'API, renouvelé toutes les
         // 5 minutes pour suivre les changements d'adresse du service.
@@ -163,7 +165,8 @@ public static class InfrastructureServicesRegistration
         var httpClient = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
         {
             BaseAddress = EnableBankingClient.ApiAddress,
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = TimeSpan.FromSeconds(30),
+            MaxResponseContentBufferSize = EnableBankingClient.MaximumResponseBytes
         };
 
         services.AddSingleton(serviceProvider => new EnableBankingTokenSigner(
@@ -187,14 +190,4 @@ public static class InfrastructureServicesRegistration
         return services;
     }
 
-    // Ajoute la mémoire des autorisations bancaires commencées, la limite des mises à jour par utilisateur,
-    // et l'horaire des mises à jour en arrière-plan.
-    public static IServiceCollection AddBankConnectionTools(this IServiceCollection services)
-    {
-        services.AddSingleton<IBankAuthorizationStore, InMemoryBankAuthorizationStore>();
-        services.AddSingleton<IBankUpdateLimiter, InMemoryBankUpdateLimiter>();
-        services.AddSingleton<IBankUpdateSchedule, InMemoryBankUpdateSchedule>();
-
-        return services;
-    }
 }

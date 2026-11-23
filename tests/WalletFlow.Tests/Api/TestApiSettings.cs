@@ -94,27 +94,21 @@ public static class TestApiSettings
             RemoveBackgroundTask(services, typeof(AccountDeletionBackgroundService));
             RemoveBackgroundTask(services, typeof(TotpSecretReEncryptionBackgroundService));
 
-            // La garde de l'instance unique ne tourne pas non plus : les tests lancent plusieurs API à la fois sur la même base,
-            // et ses propres tests la créent avec leur verrou.
-            RemoveSingleInstanceGuard(services);
+            // Les tâches qui restent prennent des verrous toujours libres : les tests lancent plusieurs API à la fois sur la même
+            // base, et chacune envoie ses e-mails sans attendre les autres. Les vrais verrous ont leurs propres tests.
+            ReplaceBackgroundTaskLocks(services);
         });
     }
 
-    // Retire la garde de l'instance unique, après avoir vérifié qu'elle est branchée avant toutes les tâches de fond : branchée
-    // après, une deuxième instance lancerait ses tâches avant d'être refusée.
-    private static void RemoveSingleInstanceGuard(IServiceCollection services)
+    // Remplace les verrous des tâches de fond. Program.cs doit les brancher : sans eux, aucune tâche ne démarrerait, et aucun autre
+    // test ne le verrait.
+    private static void ReplaceBackgroundTaskLocks(IServiceCollection services)
     {
-        var hostedServices = services.Where(service => service.ServiceType == typeof(IHostedService)).ToList();
-        var guard = hostedServices.FirstOrDefault(service => service.ImplementationType == typeof(SingleInstanceGuard))
-            ?? throw new InvalidOperationException("Program.cs ne branche plus la garde de l'instance unique.");
-        var firstTaskIndex = hostedServices.FindIndex(service => service.ImplementationType?.IsSubclassOf(typeof(RecurringBackgroundService)) == true);
+        var locks = services.FirstOrDefault(service => service.ServiceType == typeof(IBackgroundTaskLocks))
+            ?? throw new InvalidOperationException("Program.cs ne branche plus les verrous des tâches de fond.");
 
-        if (firstTaskIndex >= 0 && hostedServices.IndexOf(guard) > firstTaskIndex)
-        {
-            throw new InvalidOperationException("Program.cs doit brancher la garde de l'instance unique avant les tâches de fond.");
-        }
-
-        services.Remove(guard);
+        services.Remove(locks);
+        services.AddSingleton<IBackgroundTaskLocks>(new FakeBackgroundTaskLocks());
     }
 
     // Retire cette tâche de fond des services de l'API. Elle doit y être : une tâche que Program.cs ne branche plus ne tournerait

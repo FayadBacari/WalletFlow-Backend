@@ -12,6 +12,12 @@ namespace WalletFlow.Api.Configuration;
 // (SS §10) : la tâche en panne se lit dans le journal technique.
 public static class HealthConfiguration
 {
+    // Le réglage du port des points de santé (voir HealthPortMiddleware). Sans lui, ils répondent sur le port de l'API.
+    public const string HealthPortSetting = "HealthPort";
+
+    // Le début du chemin de tous les points de santé.
+    public const string PathPrefix = "/health";
+
     public const string LivePath = "/health/live";
     public const string ReadyPath = "/health/ready";
     public const string TasksPath = "/health/tasks";
@@ -21,6 +27,26 @@ public static class HealthConfiguration
 
     private const string ReadinessTag = "pret";
     private const string TasksTag = "taches";
+
+    // Lit le port des points de santé, ou null sans réglage. Un port illisible empêche l'API de démarrer.
+    public static int? ReadHealthPort(IConfiguration configuration)
+    {
+        var setting = configuration[HealthPortSetting];
+
+        if (string.IsNullOrWhiteSpace(setting))
+        {
+            return null;
+        }
+
+        if (!int.TryParse(setting, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var port)
+            || port < 1
+            || port > 65535)
+        {
+            throw new InvalidOperationException("Le réglage « " + HealthPortSetting + " » doit être un numéro de port, de 1 à 65535.");
+        }
+
+        return port;
+    }
 
     // Ajoute la vérification de la base, qui ne compte que pour « ready », et celle des tâches de fond, qui ne compte que pour « tasks ».
     public static IServiceCollection AddWalletFlowHealthChecks(this IServiceCollection services)

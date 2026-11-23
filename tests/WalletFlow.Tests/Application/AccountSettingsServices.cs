@@ -2,6 +2,9 @@ using WalletFlow.Application.AccountDeletion;
 using WalletFlow.Application.AccountSettings;
 using WalletFlow.Application.DataExport;
 using WalletFlow.Tests.Fakes;
+using WalletFlow.Application.Security;
+using WalletFlow.Application.UserAccounts;
+using WalletFlow.Application.TwoFactorAuthentication;
 
 namespace WalletFlow.Tests.Application;
 
@@ -13,10 +16,11 @@ public static class AccountSettingsServices
     public static AccountIdentityCheckingService CreateIdentityChecking(TwoFactorServicesWithFakeTools tools)
     {
         return new AccountIdentityCheckingService(
-            tools.TwoFactorRepository,
-            tools.PasswordHasher,
+            tools.AccountRepository,
+            tools.CreateSessionPasswordCheck(),
             tools.CreateCodeCheckingService(),
-            tools.EmailRequests,
+            new TwoFactorRecheck(tools.TwoFactorRepository, tools.EmailRequests, tools.SecretProtector),
+            tools.CreateSecurityJournal(),
             tools.Clock);
     }
 
@@ -24,25 +28,21 @@ public static class AccountSettingsServices
     public static PasswordChangeService CreatePasswordChange(TwoFactorServicesWithFakeTools tools)
     {
         return new PasswordChangeService(
-            tools.AccountRepository,
             tools.SessionRepository,
             tools.EmailRequests,
             tools.CreateSavingService(),
             tools.CreateSecurityJournal(),
             CreateIdentityChecking(tools),
-            tools.PasswordHasher,
-            tools.BreachedPasswordChecker,
+            new NewPasswordPolicy(tools.PasswordHasher, tools.BreachedPasswordChecker),
             tools.TokenGenerator,
             tools.Clock);
     }
 
     // Crée le service qui reçoit les demandes de changement d'adresse.
-    public static EmailChangeRequestService CreateEmailChangeRequest(TwoFactorServicesWithFakeTools tools, FakeEmailChangeRequestLimiter limiter)
+    public static EmailChangeRequestService CreateEmailChangeRequest(TwoFactorServicesWithFakeTools tools, IAttemptCounter limiter)
     {
         return new EmailChangeRequestService(
-            tools.AccountRepository,
             tools.CreateSavingService(),
-            tools.CreateSecurityJournal(),
             CreateIdentityChecking(tools),
             limiter,
             tools.EmailRequests,
@@ -75,10 +75,9 @@ public static class AccountSettingsServices
     }
 
     // Crée le service qui donne le fichier des données, avec la vraie limite de 3 essais par heure, sur l'horloge des outils.
-    public static DataExportService CreateDataExport(TwoFactorServicesWithFakeTools tools, FakeDataExportRepository exportRepository, IDataExportLimiter limiter)
+    public static DataExportService CreateDataExport(TwoFactorServicesWithFakeTools tools, FakeDataExportRepository exportRepository, IAttemptCounter limiter)
     {
         return new DataExportService(
-            tools.AccountRepository,
             exportRepository,
             limiter,
             tools.CreateSavingService(),

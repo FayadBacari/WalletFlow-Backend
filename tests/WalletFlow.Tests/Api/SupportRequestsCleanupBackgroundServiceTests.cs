@@ -25,6 +25,7 @@ public class SupportRequestsCleanupBackgroundServiceTests
 
         return new SupportRequestsCleanupBackgroundService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             clock,
             new BackgroundTaskHealth(),
             logger ?? NullLogger<SupportRequestsCleanupBackgroundService>.Instance);

@@ -17,8 +17,7 @@ public class AccountLoginService
     private readonly SecurityJournalService securityJournal;
     private readonly IEmailRequestRepository emailRequests;
     private readonly IPasswordHasher passwordHasher;
-    private readonly ISecureTokenGenerator tokenGenerator;
-    private readonly IWaitingLoginStore waitingLoginStore;
+    private readonly WaitingLogins waitingLogins;
     private readonly UserSessionOpeningService sessionOpeningService;
     private readonly TimeProvider clock;
 
@@ -29,8 +28,7 @@ public class AccountLoginService
         SecurityJournalService securityJournal,
         IEmailRequestRepository emailRequests,
         IPasswordHasher passwordHasher,
-        ISecureTokenGenerator tokenGenerator,
-        IWaitingLoginStore waitingLoginStore,
+        WaitingLogins waitingLogins,
         UserSessionOpeningService sessionOpeningService,
         TimeProvider clock)
     {
@@ -39,8 +37,7 @@ public class AccountLoginService
         this.securityJournal = securityJournal;
         this.emailRequests = emailRequests;
         this.passwordHasher = passwordHasher;
-        this.tokenGenerator = tokenGenerator;
-        this.waitingLoginStore = waitingLoginStore;
+        this.waitingLogins = waitingLogins;
         this.sessionOpeningService = sessionOpeningService;
         this.clock = clock;
     }
@@ -203,7 +200,7 @@ public class AccountLoginService
         }
 
         securityJournal.PrepareEvent(SecurityEventType.Lockout, SecurityEventResult.Success, accountId, attempt.IpAddress);
-        emailRequests.PrepareRequest(EmailRequest.ForAccountUnlock(accountId, attempt.IpAddress, now));
+        emailRequests.PrepareRequest(EmailRequest.ForAccountUnlock(accountId, now));
 
         return PreparedChanges<bool>.SaveThenReturn(true);
     }
@@ -220,10 +217,10 @@ public class AccountLoginService
     {
         await NotifyLockoutAsync(accountId, countResult, attempt);
 
-        var waitingLoginToken = tokenGenerator.GenerateToken();
-        waitingLoginStore.Save(waitingLoginToken.Hash, accountId, passwordHash);
+        // La connexion en attente est gardée même si le client raccroche : son essai est déjà compté.
+        var waitingLoginToken = await waitingLogins.StartAsync(accountId, passwordHash);
 
-        return new AccountLoginResult.WaitingForTwoFactorCode { WaitingLoginToken = waitingLoginToken.Token };
+        return new AccountLoginResult.WaitingForTwoFactorCode { WaitingLoginToken = waitingLoginToken };
     }
 
     // Ouvre la session d'un compte sans double authentification. Si elle vient d'être activée, la connexion est refusée.
@@ -236,7 +233,7 @@ public class AccountLoginService
         var session = await sessionOpeningService.TryOpenSessionAsync(new SuccessfulLogin
         {
             AccountId = accountId,
-            PasswordHash = passwordHash,
+            PasswordFingerprint = PasswordHashFingerprint.Of(passwordHash),
             IpAddress = attempt.IpAddress,
             DeviceToken = attempt.DeviceToken,
             SessionToken = attempt.SessionToken

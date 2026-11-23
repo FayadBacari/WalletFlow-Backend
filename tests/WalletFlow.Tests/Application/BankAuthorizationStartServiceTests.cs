@@ -22,7 +22,7 @@ public class BankAuthorizationStartServiceTests
         Assert.Equal(services.Now + TimeSpan.FromDays(180) - BankConnectionRules.ClockMargin, request.ValidUntil);
         Assert.Equal(BankServices.WebsiteAddress + "/bank-callback", request.ReturnAddress);
         Assert.True(request.State.Length >= 32);
-        Assert.NotNull(services.AuthorizationStore.TryTake(services.TokenGenerator.HashToken(request.State), services.UserId));
+        Assert.NotNull(await services.AuthorizationStore.TryTakeAsync(services.TokenGenerator.HashToken(request.State), services.UserId));
     }
 
     // DD §5.1 : une banque qui n'accepte pas 180 jours reçoit son maximum.
@@ -78,7 +78,7 @@ public class BankAuthorizationStartServiceTests
 
         Assert.IsType<BankAuthorizationStartResult.Started>(result);
         var request = services.Provider.AuthorizationRequests.Last();
-        var authorization = services.AuthorizationStore.TryTake(services.TokenGenerator.HashToken(request.State), services.UserId);
+        var authorization = await services.AuthorizationStore.TryTakeAsync(services.TokenGenerator.HashToken(request.State), services.UserId);
         Assert.Equal(connection.BankName, request.BankName);
         Assert.Equal(connection.Id, authorization!.RenewedConnectionId);
     }

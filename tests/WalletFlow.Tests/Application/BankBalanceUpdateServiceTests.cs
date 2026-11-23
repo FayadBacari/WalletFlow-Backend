@@ -34,6 +34,37 @@ public class BankBalanceUpdateServiceTests
         Assert.Equal(BankConnectionStatus.Active, connection.Status);
     }
 
+    // L'horloge des tests, dont chaque délai passe tout de suite : le délai des lectures se vérifie sans l'attendre.
+    private sealed class ClockWithShortDelays : FakeTimeProvider
+    {
+        // Crée un minuteur qui part après 20 millisecondes, quel que soit le délai demandé (nom imposé par le framework).
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            return System.CreateTimer(callback, state, dueTime == Timeout.InfiniteTimeSpan ? dueTime : TimeSpan.FromMilliseconds(20), period);
+        }
+    }
+
+    // Une banque qui ne répond jamais ne fait pas attendre la page au-delà du délai des lectures : la connexion garde son dernier
+    // solde, avec sa date, n'est pas notée en panne, et la tâche de fond la mettra à jour.
+    [Fact]
+    public async Task SlowBankDoesNotHoldTheUserUpdateBeyondTheReadingDeadline()
+    {
+        var connection = await ConnectAsync();
+        var lastUpdate = services.AccountsOf(connection).Single().BalanceUpdatedAt;
+        services.Provider.ChangeBalance("stable-1", 25_000);
+        services.Provider.SlowSessions.Add(connection.ExternalConnectionId);
+
+        var update = services.CreateUpdate(new ClockWithShortDelays()).UpdateForUserAsync(services.UserId, services.Presence);
+        var finished = await Task.WhenAny(update, Task.Delay(TimeSpan.FromSeconds(10)));
+
+        Assert.Same(update, finished);
+        Assert.IsType<BankUpdateResult.Updated>(await update);
+        var account = services.AccountsOf(connection).Single();
+        Assert.Equal((10_000, lastUpdate), (account.BalanceInCents, account.BalanceUpdatedAt));
+        Assert.Equal(BankConnectionStatus.Active, connection.Status);
+        Assert.Equal(TimeSpan.FromSeconds(40), BankBalanceUpdateService.UserReadingDeadline);
+    }
+
     // SS §6 : une mise à jour par minute et par utilisateur.
     [Fact]
     public async Task UserCanUpdateOnlyOncePerMinute()
@@ -164,15 +195,14 @@ public class BankBalanceUpdateServiceTests
     public async Task BackgroundUpdatesEachConnectionEverySixHoursWithoutTheUser()
     {
         var connection = await ConnectAsync();
-        var background = services.CreateBackgroundUpdate();
         services.Provider.ChangeBalance("stable-1", 30_000);
         services.Provider.BalanceReadPresences.Clear();
 
-        Assert.Equal(1, await background.UpdateDueConnectionsAsync());
+        Assert.Equal(1, await services.RunBackgroundPassAsync());
         services.Clock.Advance(TimeSpan.FromHours(5));
-        Assert.Equal(0, await background.UpdateDueConnectionsAsync());
+        Assert.Equal(0, await services.RunBackgroundPassAsync());
         services.Clock.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(1, await background.UpdateDueConnectionsAsync());
+        Assert.Equal(1, await services.RunBackgroundPassAsync());
 
         Assert.Equal(30_000, services.AccountsOf(connection).Single().BalanceInCents);
         Assert.Equal(2, services.Provider.BalanceReadPresences.Count);
@@ -186,6 +216,6 @@ public class BankBalanceUpdateServiceTests
         var connection = await ConnectAsync();
         connection.MarkExpired();
 
-        Assert.Equal(0, await services.CreateBackgroundUpdate().UpdateDueConnectionsAsync());
+        Assert.Equal(0, await services.RunBackgroundPassAsync());
     }
 }

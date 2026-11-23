@@ -113,6 +113,7 @@ public class AccountDeletionJourneyTests
 
             await new AccountDeletionBackgroundService(
                 api.Services.GetRequiredService<IServiceScopeFactory>(),
+                new FakeBackgroundTaskLocks(),
                 api.Services.GetRequiredService<TimeProvider>(),
                 new BackgroundTaskHealth(),
                 NullLogger<AccountDeletionBackgroundService>.Instance).RunPassAsync();

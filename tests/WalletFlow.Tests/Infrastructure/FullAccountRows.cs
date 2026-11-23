@@ -62,7 +62,7 @@ public sealed record FullAccountRows(
         var response = SupportResponse.Create(request.Id, "Dans la liste des sacs.", Now.AddDays(-2));
 
         databaseContext.BankTransactions.AddRange(transactions);
-        databaseContext.CategorizationRules.Add(new CategorizationRule { Label = "CB CARREFOUR", CategoryId = leisure.Id });
+        databaseContext.CategorizationRules.Add(new CategorizationRule { Label = "CB CARREFOUR", CategoryId = leisure.Id, UserId = leisure.UserId });
         databaseContext.Bags.AddRange(holidays, car);
         databaseContext.SavingsSuggestions.Add(suggestion);
         databaseContext.BagMovements.AddRange(movements);

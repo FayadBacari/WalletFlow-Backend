@@ -7,28 +7,48 @@ public class Category
     private string name = string.Empty;
     private int? monthlyBudgetInCents = null;
 
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée une catégorie par le constructeur public, qui vérifie chaque règle.
+    internal Category()
+    {
+    }
+
+    // Crée une catégorie de ce compte, sans budget. « Autres » est la catégorie qui reçoit tout ce qu'aucune autre ne prend.
+    public Category(string name, Guid userId, bool isOtherCategory = false)
+    {
+        UserId = EntityChecks.RequireId(userId, nameof(userId));
+        IsOtherCategory = isOtherCategory;
+
+        if (!CategoryRules.IsNameValid(name))
+        {
+            throw new ArgumentException("Le nom de la catégorie ne respecte pas les règles.", nameof(name));
+        }
+
+        this.name = name;
+    }
+
     // id_categorie
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid Id { get; internal init; } = Guid.NewGuid();
 
     // nom_categorie
     public string Name
     {
         get => name;
-        init => name = value;
+        internal init => name = value;
     }
 
     // budget_mensuel : en centimes, facultatif.
     public int? MonthlyBudgetInCents
     {
         get => monthlyBudgetInCents;
-        init => monthlyBudgetInCents = value;
+        internal init => monthlyBudgetInCents = value;
     }
 
     // est_categorie_autres : vrai seulement pour « Autres », qui ne se renomme ni ne se supprime.
-    public bool IsOtherCategory { get; init; } = false;
+    public bool IsOtherCategory { get; internal init; } = false;
 
     // id_utilisateur
-    public Guid UserId { get; init; }
+    public Guid UserId { get; internal init; }
 
     // Donne un nouveau nom à la catégorie (GR Dépenses). « Autres » ne se renomme pas.
     // Le nom arrive déjà sous sa forme enregistrée : une autre forme est refusée (voir CategoryRules).

@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
 using WalletFlow.Api.Filters;
@@ -32,7 +31,7 @@ public class AccountLoginController : ControllerBase
     // Si la double authentification est activée, aucune session ne s'ouvre : la réponse demande le code.
     [HttpPost("login")]
     [ServiceFilter(typeof(MinimumAnswerDurationFilter))]
-    [EnableRateLimiting(RateLimitingConfiguration.LoginPolicy)]
+    [RouteLimit(RateLimitingConfiguration.LoginPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<LoginResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized, Description = OpenApiConfiguration.WrongCredentialsDescription)]

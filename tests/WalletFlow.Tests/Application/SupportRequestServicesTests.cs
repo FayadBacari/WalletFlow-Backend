@@ -66,7 +66,7 @@ public class SupportRequestServicesTests
             (saved.Id, Now, SupportRequestStatus.Sent, saved.Message),
             (sent.Request.Id, sent.Request.SentAt, sent.Request.Status, sent.Request.Message));
         Assert.Empty(sent.Request.Responses);
-        Assert.Equal(user.Id, Assert.Single(repository.CommittedUserChecks).Id);
+        Assert.Equal(user.Id, Assert.Single(repository.CommittedLockChecks));
     }
 
     // Un message vide, fait seulement d'espaces, ou qui contient un caractère invisible, est refusé.
@@ -204,7 +204,7 @@ public class SupportRequestServicesTests
         var saved = Assert.Single(repository.SavedRequests);
         Assert.Equal(((Guid?)null, "visiteur@exemple.test", "Mon compte est bloqué.", Now, SupportRequestStatus.Sent),
             (saved.UserId, saved.ContactEmail, saved.Message, saved.SentAt, saved.Status));
-        Assert.Empty(repository.CommittedUserChecks);
+        Assert.Empty(repository.CommittedLockChecks);
     }
 
     // Les deux champs sont vérifiés avant de répondre : le visiteur apprend en une fois tout ce qui ne va pas.

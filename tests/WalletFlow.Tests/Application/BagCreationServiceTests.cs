@@ -21,7 +21,7 @@ public class BagCreationServiceTests
         Assert.Equal(savedBag.Id, created.Bag.Id);
         Assert.Equal(0, created.Bag.BalanceInCents);
         Assert.Null(created.Bag.ProgressPercent);
-        Assert.Contains(services.User, services.Repository.CommittedUserChecks);
+        Assert.Contains(services.User.Id, services.Repository.CommittedLockChecks);
     }
 
     [Fact]

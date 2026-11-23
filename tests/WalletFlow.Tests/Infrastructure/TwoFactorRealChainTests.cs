@@ -9,6 +9,7 @@ using WalletFlow.Application.Configuration;
 using WalletFlow.Application.TwoFactorAuthentication;
 using WalletFlow.Application.UserAccounts;
 using WalletFlow.Application.UserSessions;
+using WalletFlow.Application.Security;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Emails;
 using WalletFlow.Infrastructure.Persistence;
@@ -17,6 +18,7 @@ using WalletFlow.Infrastructure.Security;
 using WalletFlow.Tests.Fakes;
 using static WalletFlow.Tests.Api.RegistrationRequestTestValues;
 using static WalletFlow.Tests.Infrastructure.LocalTestDatabase;
+using WalletFlow.Infrastructure.Persistence.Waiting;
 
 namespace WalletFlow.Tests.Infrastructure;
 
@@ -35,15 +37,6 @@ public class TwoFactorRealChainTests
     private readonly AesGcmTotpSecretProtector secretProtector = new AesGcmTotpSecretProtector(TwoFactorTestTools.CreateEncryptionKey());
     private readonly FakeEmailSender emailSender = new FakeEmailSender();
     private readonly FakeTimeProvider clock = new FakeTimeProvider();
-    private readonly InMemoryWaitingLoginStore waitingLoginStore;
-    private readonly InMemoryWaitingSecretStore waitingSecretStore;
-
-    // Donne aux outils en mémoire la fausse horloge. Ils survivent aux requêtes, comme dans la vraie API.
-    public TwoFactorRealChainTests()
-    {
-        waitingLoginStore = new InMemoryWaitingLoginStore(clock);
-        waitingSecretStore = new InMemoryWaitingSecretStore(clock);
-    }
 
     // Inscrit puis confirme un compte, comme le feraient deux requêtes, et renvoie son identifiant.
     private async Task<Guid> RegisterThenConfirmAsync(WalletFlowDatabaseContext databaseContext)
@@ -51,20 +44,17 @@ public class TwoFactorRealChainTests
         var registrationService = new AccountRegistrationService(
             new UserAccountRepository(databaseContext),
             new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-            passwordHasher,
-            new FakeBreachedPasswordChecker(),
+            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
             tokenGenerator,
-            emailSender,
-            new FrenchAccountRegistrationEmails(),
-            new PublicWebsiteSettings("https://walletflow.test"),
-            new InMemoryEmailAddressRequestLimiter(clock),
+            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test")),
+            new DatabaseAttemptCounter(databaseContext, clock),
             clock);
-        await registrationService.RegisterAsync(AccountEmail, ValidPassword);
+        await registrationService.RegisterAsync(TestRegistrations.Accepting(AccountEmail, ValidPassword));
         databaseContext.ChangeTracker.Clear();
 
         var confirmationService = new AccountConfirmationService(
             new UserAccountRepository(databaseContext),
-            new EntityFrameworkDatabaseUnitOfWork(databaseContext),
+            CreateSavingService(databaseContext),
             passwordHasher,
             tokenGenerator,
             clock);
@@ -97,11 +87,11 @@ public class TwoFactorRealChainTests
         return new UserSessionOpeningService(
             new UserAccountRepository(databaseContext),
             new UserSessionRepository(databaseContext),
-            new TwoFactorAuthenticationRepository(databaseContext),
             new EmailRequestRepository(databaseContext, new EmailRequestWakeUp()),
             CreateSavingService(databaseContext),
             CreateSecurityJournal(databaseContext, clock),
             tokenGenerator,
+            new TwoFactorRecheck(new TwoFactorAuthenticationRepository(databaseContext), new EmailRequestRepository(databaseContext, new EmailRequestWakeUp()), secretProtector),
             clock);
     }
 
@@ -127,12 +117,9 @@ public class TwoFactorRealChainTests
             new TwoFactorAuthenticationRepository(databaseContext),
             CreateSavingService(databaseContext),
             CreateSecurityJournal(databaseContext, clock),
-            passwordHasher,
-            backupCodeHasher,
-            tokenGenerator,
-            authenticatorCodeTool,
-            secretProtector,
-            waitingSecretStore,
+            new SessionPasswordCheck(passwordHasher, new DatabaseAttemptCounter(databaseContext, clock)),
+            new ActivationSecrets(authenticatorCodeTool, new DatabaseWaitingSecretStore(databaseContext, secretProtector, clock), secretProtector),
+            new BackupCodeIssuing(tokenGenerator, backupCodeHasher),
             CreateCodeCheckingService(databaseContext));
     }
 
@@ -141,12 +128,11 @@ public class TwoFactorRealChainTests
     {
         var deactivationService = new TwoFactorDeactivationService(
             new UserAccountRepository(databaseContext),
-            new TwoFactorAuthenticationRepository(databaseContext),
             CreateSavingService(databaseContext),
             CreateSecurityJournal(databaseContext, clock),
-            passwordHasher,
+            new SessionPasswordCheck(passwordHasher, new DatabaseAttemptCounter(databaseContext, clock)),
             CreateCodeCheckingService(databaseContext),
-            new EmailRequestRepository(databaseContext, new EmailRequestWakeUp()),
+            new TwoFactorRemoval(new TwoFactorAuthenticationRepository(databaseContext), new EmailRequestRepository(databaseContext, new EmailRequestWakeUp())),
             clock);
         var result = await deactivationService.DeactivateAsync(accountId, ValidPassword, code, IpAddress);
         databaseContext.ChangeTracker.Clear();
@@ -163,8 +149,7 @@ public class TwoFactorRealChainTests
             CreateSecurityJournal(databaseContext, clock),
             new EmailRequestRepository(databaseContext, new EmailRequestWakeUp()),
             passwordHasher,
-            tokenGenerator,
-            waitingLoginStore,
+            new WaitingLogins(new DatabaseWaitingLoginStore(databaseContext, clock), tokenGenerator),
             CreateSessionOpeningService(databaseContext),
             clock);
         var result = await loginService.LogInAsync(new LoginAttempt
@@ -184,8 +169,7 @@ public class TwoFactorRealChainTests
         var twoFactorLoginService = new TwoFactorLoginService(
             new UserAccountRepository(databaseContext),
             CreateSecurityJournal(databaseContext, clock),
-            tokenGenerator,
-            waitingLoginStore,
+            new WaitingLogins(new DatabaseWaitingLoginStore(databaseContext, clock), tokenGenerator),
             CreateCodeCheckingService(databaseContext),
             CreateSessionOpeningService(databaseContext));
         var result = await twoFactorLoginService.FinishAsync(new TwoFactorCodeAttempt
@@ -438,8 +422,7 @@ public class TwoFactorRealChainTests
             new EmailRequestRepository(databaseContext, new EmailRequestWakeUp()),
             CreateSavingService(databaseContext),
             CreateSecurityJournal(databaseContext, clock),
-            passwordHasher,
-            new FakeBreachedPasswordChecker(),
+            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
             tokenGenerator,
             clock);
         var recoveryResult = await passwordResetService.ResetAsync(recoveryToken.Token, "Nouveau-Mot-De-Passe-3", IpAddress);

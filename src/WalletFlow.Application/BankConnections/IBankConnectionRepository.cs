@@ -27,6 +27,11 @@ public interface IBankConnectionRepository
     // Donne les connexions qui ne sont pas expirées, sauf celles des comptes en suppression : la tâche de fond les met à jour.
     Task<List<Guid>> FindConnectionIdsToUpdateAsync(CancellationToken cancellationToken = default);
 
+    // Note le départ d'une mise à jour en arrière-plan de cette connexion, si la précédente date d'au moins 6 heures
+    // (BankConnectionRules.BackgroundUpdateInterval), en une seule écriture immédiate. Renvoie faux si une autre mise à jour, d'une
+    // autre instance par exemple, est passée depuis moins longtemps.
+    Task<bool> TryStartBackgroundUpdateAsync(Guid connectionId, DateTime now, CancellationToken cancellationToken = default);
+
     // Donne les connexions pas encore expirées des comptes en suppression : leur autorisation reste à révoquer (SS §7). Rien
     // n'est suivi.
     Task<List<Guid>> FindConnectionIdsToRevokeAsync(CancellationToken cancellationToken = default);

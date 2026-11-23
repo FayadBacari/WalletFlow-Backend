@@ -50,7 +50,7 @@ public class SuggestionAcceptanceService
             cancellationToken);
     }
 
-    // Un passage. La ligne de l'utilisateur est lue d'abord, puis réécrite avec le mouvement et la réponse : une autre réponse
+    // Un passage. Le verrou des sacs de l'utilisateur est lu d'abord, puis écrit avec le mouvement et la réponse : une autre réponse
     // ou un autre déplacement enregistré entre-temps fait échouer cet enregistrement, et le passage suivant relit tout.
     // Deux clics sur « accepter », ou « accepter » et « ignorer » au même instant, ne donnent donc qu'une seule réponse.
     private async Task<PreparedChanges<SuggestionAcceptanceResult>> PrepareAcceptanceAsync(
@@ -60,9 +60,7 @@ public class SuggestionAcceptanceService
         int amountInCents,
         CancellationToken cancellationToken = default)
     {
-        var user = await bagRepository.FindUserAsync(userId, cancellationToken);
-
-        if (user == null)
+        if (!await bagRepository.ReadBagsLockAsync(userId, cancellationToken))
         {
             return PreparedChanges<SuggestionAcceptanceResult>.NothingToSave(new SuggestionAcceptanceResult.NotSaved());
         }
@@ -92,20 +90,14 @@ public class SuggestionAcceptanceService
             return PreparedChanges<SuggestionAcceptanceResult>.NothingToSave(Translate(problem));
         }
 
-        var movement = new BagMovement
-        {
-            AmountInCents = amountInCents,
-            MovedAt = now,
-            DestinationBagId = bagId,
-            SavingsSuggestionId = suggestion.Id
-        };
+        var movement = new BagMovement(amountInCents, now, null, bagId, suggestion.Id);
 
         bagRepository.PrepareMovement(movement);
         await goalAlerts.PrepareAfterArrivalAsync(userId, bagId, amountInCents, now, cancellationToken);
         suggestion.Accept(now);
-        bagRepository.PrepareUserCheck(user);
+        bagRepository.PrepareBagsLockCheck(userId);
 
-        return PreparedChanges<SuggestionAcceptanceResult>.SaveThenReturn(new SuggestionAcceptanceResult.Accepted { Movement = movement });
+        return PreparedChanges<SuggestionAcceptanceResult>.SaveThenReturn(new SuggestionAcceptanceResult.Accepted { Movement = BagMovementView.Of(movement) });
     }
 
     // Donne le refus d'un déplacement depuis l'argent disponible sous la forme d'une acceptation. Un sac de départ trop vide

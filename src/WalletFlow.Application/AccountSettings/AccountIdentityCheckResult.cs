@@ -1,13 +1,14 @@
 namespace WalletFlow.Application.AccountSettings;
 
-// Résultat de la vérification de l'identité avant une action sensible.
-public class AccountIdentityCheckResult
+// Ce que la vérification de l'identité a donné, avant une action sensible.
+public sealed class AccountIdentityCheckResult
 {
-    public required bool IsConfirmed { get; init; }
+    // L'identité vérifiée, ou null si le mot de passe ou le code est faux, ou si le compte a fait ses vérifications de l'heure.
+    public CheckedIdentity? Identity { get; init; }
 
-    // Le code de secours reconnu, s'il y en a un : il ne sera marqué utilisé qu'avec les autres changements.
-    public Guid? BackupCodeId { get; init; }
+    // Vrai si le compte a déjà fait ses vérifications du mot de passe de l'heure : rien n'a été vérifié (voir SessionPasswordCheck).
+    public bool IsLimitReached { get; init; }
 
-    // Le pas de temps du code de l'application reconnu, s'il y en a un : il ne sera noté utilisé qu'avec les autres changements.
-    public long? AuthenticatorStep { get; init; }
+    // Vrai si le compte a activé la double authentification : un refus ne dit alors pas si c'est le mot de passe ou le code.
+    public bool IsTwoFactorEnabled { get; init; }
 }

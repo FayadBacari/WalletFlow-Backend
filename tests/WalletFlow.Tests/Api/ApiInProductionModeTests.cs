@@ -21,7 +21,7 @@ public class ApiInProductionModeTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword });
+            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         var responseText = await response.Content.ReadAsStringAsync();
@@ -45,7 +45,7 @@ public class ApiInProductionModeTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword });
+            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         SecurityHeadersAssertions.AssertHeaderValue(
@@ -66,7 +66,7 @@ public class ApiInProductionModeTests
 
         var answers = new[]
         {
-            await client.PostAsJsonAsync(RegistrationEndpoint, new { email = "visiteur@exemple.test", password = ValidPassword }),
+            await client.PostAsJsonAsync(RegistrationEndpoint, new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true }),
             await client.GetAsync("/api/account/profile"),
             await client.GetAsync("/api/adresse-inconnue")
         };
@@ -91,7 +91,7 @@ public class ApiInProductionModeTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword });
+            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(productionApi.AccountRepository.SavedUsers);
@@ -150,7 +150,7 @@ public class ApiInProductionModeTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword });
+            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.TemporaryRedirect, response.StatusCode);
         Assert.Equal("https://walletflow.test" + RegistrationEndpoint, response.Headers.Location!.ToString());

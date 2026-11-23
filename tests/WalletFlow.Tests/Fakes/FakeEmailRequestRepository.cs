@@ -105,7 +105,8 @@ public class FakeEmailRequestRepository : IEmailRequestRepository, ITransactiona
         {
             var nextRequest = SavedRequests
                 .Where(request => request.NextTryAt <= now)
-                .OrderBy(request => request.NextTryAt)
+                .OrderBy(request => request.Type == EmailRequestType.Alert || request.Type == EmailRequestType.SupportResponse)
+                .ThenBy(request => request.NextTryAt)
                 .FirstOrDefault();
 
             return Task.FromResult(nextRequest?.Id);

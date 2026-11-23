@@ -10,8 +10,7 @@ public class TwoFactorLoginService
 {
     private readonly IUserAccountRepository accountRepository;
     private readonly SecurityJournalService securityJournal;
-    private readonly ISecureTokenGenerator tokenGenerator;
-    private readonly IWaitingLoginStore waitingLoginStore;
+    private readonly WaitingLogins waitingLogins;
     private readonly TwoFactorCodeCheckingService codeCheckingService;
     private readonly UserSessionOpeningService sessionOpeningService;
 
@@ -19,15 +18,13 @@ public class TwoFactorLoginService
     public TwoFactorLoginService(
         IUserAccountRepository accountRepository,
         SecurityJournalService securityJournal,
-        ISecureTokenGenerator tokenGenerator,
-        IWaitingLoginStore waitingLoginStore,
+        WaitingLogins waitingLogins,
         TwoFactorCodeCheckingService codeCheckingService,
         UserSessionOpeningService sessionOpeningService)
     {
         this.accountRepository = accountRepository;
         this.securityJournal = securityJournal;
-        this.tokenGenerator = tokenGenerator;
-        this.waitingLoginStore = waitingLoginStore;
+        this.waitingLogins = waitingLogins;
         this.codeCheckingService = codeCheckingService;
         this.sessionOpeningService = sessionOpeningService;
     }
@@ -40,8 +37,9 @@ public class TwoFactorLoginService
             return new TwoFactorLoginResult.LoginMustRestart();
         }
 
-        var tokenHash = tokenGenerator.HashToken(attempt.WaitingLoginToken);
-        var waitingLogin = waitingLoginStore.TryCountCodeAttempt(tokenHash);
+        var waitingLoginToken = attempt.WaitingLoginToken;
+        // L'essai est compté même si le client raccroche : il ne peut pas essayer plus de 5 codes en abandonnant ses requêtes.
+        var waitingLogin = await waitingLogins.TryCountCodeAttemptAsync(waitingLoginToken);
 
         if (waitingLogin == null)
         {
@@ -52,7 +50,7 @@ public class TwoFactorLoginService
 
         if (account == null || !IsStillValid(waitingLogin, account))
         {
-            return await AbandonAsync(tokenHash, account?.Id, attempt, cancellationToken);
+            return await AbandonAsync(waitingLoginToken, account?.Id, attempt, cancellationToken);
         }
 
         // Lu avant la vérification, pas après : l'enregistrement contrôlera que ce secret, celui qui a servi au contrôle, est toujours le bon.
@@ -61,29 +59,29 @@ public class TwoFactorLoginService
 
         if (!codeCheck.IsCodeValid)
         {
-            return await RefuseWrongCodeAsync(tokenHash, waitingLogin, attempt, cancellationToken);
+            return await RefuseWrongCodeAsync(waitingLoginToken, waitingLogin, attempt, cancellationToken);
         }
 
-        return await OpenSessionAsync(tokenHash, waitingLogin, encryptedTotpSecret, codeCheck, attempt, cancellationToken);
+        return await OpenSessionAsync(waitingLoginToken, waitingLogin, encryptedTotpSecret, codeCheck, attempt, cancellationToken);
     }
 
     // Une récupération du mot de passe ou une désactivation a pu passer pendant l'attente.
     private static bool IsStillValid(WaitingLogin waitingLogin, User account)
     {
         return account.IsTwoFactorEnabled
-            && account.PasswordHash == waitingLogin.PasswordHash;
+            && PasswordHashFingerprint.Matches(waitingLogin.PasswordFingerprint, account.PasswordHash);
     }
 
     // Note l'échec dans le journal. Au 5e mauvais code, la connexion doit recommencer, ce qui compte un essai de plus sur le compte (SS §6).
     private async Task<TwoFactorLoginResult> RefuseWrongCodeAsync(
-        string tokenHash,
+        string waitingLoginToken,
         WaitingLogin waitingLogin,
         TwoFactorCodeAttempt attempt,
         CancellationToken cancellationToken = default)
     {
         if (waitingLogin.TriedCodeCount >= TwoFactorAuthenticationRules.MaximumCodesPerLogin)
         {
-            return await AbandonAsync(tokenHash, waitingLogin.AccountId, attempt, cancellationToken);
+            return await AbandonAsync(waitingLoginToken, waitingLogin.AccountId, attempt, cancellationToken);
         }
 
         await securityJournal.SaveEventNowAsync(SecurityEventType.Login, SecurityEventResult.Failure, waitingLogin.AccountId, attempt.IpAddress);
@@ -93,7 +91,7 @@ public class TwoFactorLoginService
 
     // Ouvre la session, note le code comme utilisé, puis oublie la connexion en attente.
     private async Task<TwoFactorLoginResult> OpenSessionAsync(
-        string tokenHash,
+        string waitingLoginToken,
         WaitingLogin waitingLogin,
         string? encryptedTotpSecret,
         TwoFactorCodeCheckResult codeCheck,
@@ -103,7 +101,7 @@ public class TwoFactorLoginService
         var session = await sessionOpeningService.TryOpenSessionAsync(new SuccessfulLogin
         {
             AccountId = waitingLogin.AccountId,
-            PasswordHash = waitingLogin.PasswordHash,
+            PasswordFingerprint = waitingLogin.PasswordFingerprint,
             EncryptedTotpSecret = encryptedTotpSecret,
             BackupCodeId = codeCheck.BackupCodeId,
             AuthenticatorStep = codeCheck.AuthenticatorStep,
@@ -115,10 +113,10 @@ public class TwoFactorLoginService
 
         if (session == null)
         {
-            return await AbandonAsync(tokenHash, waitingLogin.AccountId, attempt, cancellationToken);
+            return await AbandonAsync(waitingLoginToken, waitingLogin.AccountId, attempt, cancellationToken);
         }
 
-        waitingLoginStore.Remove(tokenHash);
+        await waitingLogins.ForgetAsync(waitingLoginToken);
 
         return new TwoFactorLoginResult.LoggedIn
         {
@@ -129,9 +127,9 @@ public class TwoFactorLoginService
     }
 
     // Oublie la connexion en attente, note l'échec dans le journal, et demande de recommencer.
-    private async Task<TwoFactorLoginResult> AbandonAsync(string tokenHash, Guid? accountId, TwoFactorCodeAttempt attempt, CancellationToken cancellationToken = default)
+    private async Task<TwoFactorLoginResult> AbandonAsync(string waitingLoginToken, Guid? accountId, TwoFactorCodeAttempt attempt, CancellationToken cancellationToken = default)
     {
-        waitingLoginStore.Remove(tokenHash);
+        await waitingLogins.ForgetAsync(waitingLoginToken);
 
         await securityJournal.SaveEventNowAsync(SecurityEventType.Login, SecurityEventResult.Failure, accountId, attempt.IpAddress);
 

@@ -1,107 +1,179 @@
 using System.Net;
-using WalletFlow.Application.Emails;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.TwoFactorAuthentication;
+using WalletFlow.Application.UserAccounts;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Application.AccountSettings;
 
-// Vérifie que la personne connectée est bien le propriétaire du compte, avant une action sensible (GR Compte, SS §2) :
-// le mot de passe actuel, puis un code si la double authentification est activée. Une session volée ne suffit donc pas.
+// La séquence commune des actions sensibles (GR Compte, SS §2) : changer de mot de passe ou d'adresse, télécharger ses données,
+// supprimer son compte. Elle vérifie que la personne connectée est bien le propriétaire du compte : le mot de passe actuel, puis
+// un code si la double authentification est activée. Une session volée ne suffit donc pas. Elle note chaque refus au journal.
+// Puis, dans le passage qui enregistre l'action, elle relit le compte, vérifie qu'il n'a changé ni de mot de passe ni de secret
+// depuis la vérification, et prépare l'usage du code : le code n'est dépensé que si l'action est enregistrée.
 public class AccountIdentityCheckingService
 {
-    private readonly ITwoFactorAuthenticationRepository twoFactorRepository;
-    private readonly IPasswordHasher passwordHasher;
+    private readonly IUserAccountRepository accountRepository;
+    private readonly SessionPasswordCheck passwordCheck;
     private readonly TwoFactorCodeCheckingService codeCheckingService;
-    private readonly IEmailRequestRepository emailRequests;
+    private readonly TwoFactorRecheck twoFactorRecheck;
+    private readonly SecurityJournalService securityJournal;
     private readonly TimeProvider clock;
 
     // Reçoit les outils dont la vérification a besoin.
     public AccountIdentityCheckingService(
-        ITwoFactorAuthenticationRepository twoFactorRepository,
-        IPasswordHasher passwordHasher,
+        IUserAccountRepository accountRepository,
+        SessionPasswordCheck passwordCheck,
         TwoFactorCodeCheckingService codeCheckingService,
-        IEmailRequestRepository emailRequests,
+        TwoFactorRecheck twoFactorRecheck,
+        SecurityJournalService securityJournal,
         TimeProvider clock)
     {
-        this.twoFactorRepository = twoFactorRepository;
-        this.passwordHasher = passwordHasher;
+        this.accountRepository = accountRepository;
+        this.passwordCheck = passwordCheck;
         this.codeCheckingService = codeCheckingService;
-        this.emailRequests = emailRequests;
+        this.twoFactorRecheck = twoFactorRecheck;
+        this.securityJournal = securityJournal;
         this.clock = clock;
     }
 
-    // Le mot de passe passe d'abord : un mauvais mot de passe ne consomme donc pas le code.
-    // Les mauvais mots de passe saisis ici ne comptent pas pour le blocage du compte (SS §2).
-    public async Task<AccountIdentityCheckResult> CheckAsync(User account, string password, string? code, CancellationToken cancellationToken = default)
+    // Lit le compte de la personne connectée. Renvoie null s'il n'existe plus.
+    public async Task<User?> FindAccountAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        var normalizedPassword = PasswordRules.Normalize(password);
+        return await accountRepository.FindByIdAsync(userId, cancellationToken);
+    }
 
-        if (!await passwordHasher.VerifyAsync(normalizedPassword, account.PasswordHash, cancellationToken))
+    // Vérifie le mot de passe, puis le code : un mauvais mot de passe ne consomme donc pas le code. Les mauvais mots de passe saisis
+    // ici ne comptent pas pour le blocage du compte (SS §2), mais ont leur plafond par compte (voir SessionPasswordCheck). Chaque
+    // refus est noté au journal, sous l'événement de l'action ; un compte qui a fait ses vérifications de l'heure n'est pas noté,
+    // puisque rien n'a été vérifié.
+    public async Task<AccountIdentityCheckResult> CheckAsync(
+        User account,
+        string password,
+        string? code,
+        SecurityEventType journaledAs,
+        IPAddress? ipAddress,
+        CancellationToken cancellationToken = default)
+    {
+        // Lus avant la vérification : l'enregistrement contrôlera que le mot de passe et le secret vérifiés sont toujours les bons,
+        // même si une autre requête les change pendant le calcul.
+        var identity = new CheckedIdentity
         {
-            return new AccountIdentityCheckResult { IsConfirmed = false };
+            UserId = account.Id,
+            CheckedPasswordHash = account.PasswordHash,
+            CheckedTotpSecret = account.EncryptedTotpSecret,
+            IsTwoFactorEnabled = account.IsTwoFactorEnabled,
+            IpAddress = ipAddress
+        };
+
+        var passwordOutcome = await passwordCheck.CheckAsync(account.Id, password, identity.CheckedPasswordHash, cancellationToken);
+
+        if (passwordOutcome == SessionPasswordCheckOutcome.TooManyChecks)
+        {
+            return new AccountIdentityCheckResult { IsLimitReached = true, IsTwoFactorEnabled = identity.IsTwoFactorEnabled };
         }
 
-        if (!account.IsTwoFactorEnabled)
+        if (passwordOutcome == SessionPasswordCheckOutcome.Wrong)
         {
-            return new AccountIdentityCheckResult { IsConfirmed = true };
+            return await RefuseAsync(identity, journaledAs);
+        }
+
+        if (!identity.IsTwoFactorEnabled)
+        {
+            return new AccountIdentityCheckResult { Identity = identity };
         }
 
         if (string.IsNullOrEmpty(code))
         {
-            return new AccountIdentityCheckResult { IsConfirmed = false };
+            return await RefuseAsync(identity, journaledAs);
         }
 
         var codeCheck = await codeCheckingService.CheckAsync(account, code, cancellationToken);
 
+        if (!codeCheck.IsCodeValid)
+        {
+            return await RefuseAsync(identity, journaledAs);
+        }
+
         return new AccountIdentityCheckResult
         {
-            IsConfirmed = codeCheck.IsCodeValid,
-            BackupCodeId = codeCheck.BackupCodeId,
-            AuthenticatorStep = codeCheck.AuthenticatorStep
+            Identity = new CheckedIdentity
+            {
+                UserId = identity.UserId,
+                CheckedPasswordHash = identity.CheckedPasswordHash,
+                CheckedTotpSecret = identity.CheckedTotpSecret,
+                IsTwoFactorEnabled = true,
+                IpAddress = ipAddress,
+                BackupCodeId = codeCheck.BackupCodeId,
+                AuthenticatorStep = codeCheck.AuthenticatorStep
+            },
+            IsTwoFactorEnabled = true
         };
     }
 
-    // Prépare l'usage du code reconnu, s'il y en a un, sur le compte relu par le passage : le pas de temps d'un code de
-    // l'application, ou le code de secours avec l'alerte qui l'annonce (GR Notif). Renvoie faux si le code ne peut plus servir :
-    // un code de l'application déjà utilisé entre-temps, un code de secours effacé ou déjà utilisé. Rien n'est alors préparé.
-    // L'enregistrement refusera tout si une autre requête se sert du même code au même instant : le compte et le code de
-    // secours sont contrôlés à l'écriture.
-    public async Task<bool> TryPrepareCodeUseAsync(
-        User account,
-        Guid? backupCodeId,
-        long? authenticatorStep,
-        IPAddress? ipAddress,
-        CancellationToken cancellationToken = default)
+    // Relit le compte dans le passage qui enregistre l'action, s'il n'a changé ni de mot de passe ni de secret depuis la
+    // vérification. Renvoie null sinon : une récupération, un changement de mot de passe ou une désactivation est passé entre-temps.
+    // Un secret seulement rechiffré par la tâche de rotation reste le même (voir TwoFactorRecheck.IsSameSecret).
+    public async Task<User?> FindUnchangedAccountAsync(CheckedIdentity identity, CancellationToken cancellationToken = default)
     {
-        if (authenticatorStep is long step && !account.CanUseAuthenticatorStep(step))
+        var account = await accountRepository.FindByIdAsync(identity.UserId, cancellationToken);
+
+        if (account == null
+            || account.PasswordHash != identity.CheckedPasswordHash
+            || !twoFactorRecheck.IsSameSecret(account.Id, identity.CheckedTotpSecret, account.EncryptedTotpSecret))
+        {
+            return null;
+        }
+
+        return account;
+    }
+
+    // Prépare l'usage du code reconnu, s'il y en a un, sur le compte relu par le passage (voir TwoFactorRecheck). Renvoie faux si
+    // le code ne peut plus servir : rien n'est alors préparé.
+    public async Task<bool> TryPrepareCodeUseAsync(User account, CheckedIdentity identity, CancellationToken cancellationToken = default)
+    {
+        return await twoFactorRecheck.TryPrepareCodeUseAsync(
+            account,
+            identity.BackupCodeId,
+            identity.AuthenticatorStep,
+            clock.GetUtcNow().UtcDateTime,
+            cancellationToken);
+    }
+
+    // Pour une action qui n'écrit rien dans le compte : si un code a servi, relit le compte, vérifie qu'il n'a pas changé, prépare
+    // l'usage du code, et fait contrôler le compte à l'enregistrement, même s'il ne change pas. Sans code, ne fait rien. Renvoie
+    // faux si le compte a changé ou si le code ne peut plus servir.
+    public async Task<bool> TryPrepareCodeUseAloneAsync(CheckedIdentity identity, CancellationToken cancellationToken = default)
+    {
+        if (!identity.UsesCode)
+        {
+            return true;
+        }
+
+        var account = await FindUnchangedAccountAsync(identity, cancellationToken);
+
+        if (account == null || !await TryPrepareCodeUseAsync(account, identity, cancellationToken))
         {
             return false;
         }
 
-        BackupCode? backupCode = null;
-        if (backupCodeId != null)
-        {
-            backupCode = await twoFactorRepository.FindBackupCodeAsync(backupCodeId.Value, cancellationToken);
-            if (backupCode == null || backupCode.UsedAt != null || backupCode.UserId != account.Id)
-            {
-                return false;
-            }
-        }
-
-        if (authenticatorStep is long usedStep)
-        {
-            account.UseAuthenticatorStep(usedStep);
-        }
-
-        if (backupCode != null)
-        {
-            var now = clock.GetUtcNow().UtcDateTime;
-            backupCode.MarkAsUsed(now);
-            emailRequests.PrepareRequest(EmailRequest.ForBackupCodeUse(backupCode.UserId, ipAddress, now));
-        }
-
+        accountRepository.PrepareUnchangedCheck(account);
         return true;
+    }
+
+    // Note au journal le refus d'une action vérifiée dont l'enregistrement n'a pas pu se faire : le compte a changé, ou le code ne
+    // sert plus.
+    public async Task RecordRefusalAsync(CheckedIdentity identity, SecurityEventType journaledAs)
+    {
+        await securityJournal.SaveEventNowAsync(journaledAs, SecurityEventResult.Failure, identity.UserId, identity.IpAddress);
+    }
+
+    // Note le refus au journal, et le rend.
+    private async Task<AccountIdentityCheckResult> RefuseAsync(CheckedIdentity identity, SecurityEventType journaledAs)
+    {
+        await RecordRefusalAsync(identity, journaledAs);
+
+        return new AccountIdentityCheckResult { IsTwoFactorEnabled = identity.IsTwoFactorEnabled };
     }
 }

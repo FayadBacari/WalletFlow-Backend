@@ -21,7 +21,7 @@ public static class RealAccountSteps
     // Inscrit puis confirme un compte avec cette adresse et le mot de passe des tests.
     public static async Task RegisterThenConfirmAsync(ApiFactoryWithRealDatabase api, HttpClient client, string email)
     {
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(RegistrationEndpoint, new { email = email, password = ValidPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(RegistrationEndpoint, new { email = email, password = ValidPassword, acceptsTerms = true, confirmsAdult = true })).StatusCode);
 
         var confirmationEmail = api.EmailSender.SentEmails.Single(sentEmail => sentEmail.RecipientAddress == email);
         var confirmationResponse = await client.PostAsJsonAsync(

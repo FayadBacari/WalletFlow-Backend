@@ -3,35 +3,41 @@ using WalletFlow.Infrastructure.Persistence;
 
 namespace WalletFlow.Tests.Infrastructure;
 
-// Outils des tests du verrou de l'instance unique, sur la vraie base. Chaque test prend sa propre clé : les tests ne se gênent
-// pas entre eux, ni une API qui tournerait sur la même base.
+// Outils des tests des verrous consultatifs, sur la vraie base. Chaque test prend sa propre clé : les tests ne se gênent pas entre
+// eux, ni une API qui tournerait sur la même base.
 public static class AdvisoryLockTestTools
 {
-    // Tire une clé de verrou au hasard, jamais celle de l'API.
+    // Tire une clé de verrou au hasard.
     public static long NewKey()
     {
-        long key;
-
-        do
-        {
-            key = Random.Shared.NextInt64();
-        }
-        while (key == SingleInstanceLock.ApiInstanceKey);
-
-        return key;
+        return Random.Shared.NextInt64();
     }
 
     // Crée un verrou sur la base des tests.
-    public static SingleInstanceLock CreateLock(long key)
+    public static AdvisoryLock CreateLock(long key)
     {
-        return new SingleInstanceLock(LocalTestDatabase.ReadConnectionString(), key);
+        return new AdvisoryLock(LocalTestDatabase.ReadConnectionString(), key);
+    }
+
+    // Donne le processus de la base qui tient ce verrou en ce moment, ou null s'il est libre.
+    public static async Task<int?> FindHolderAsync(long key)
+    {
+        await using var connection = new NpgsqlConnection(LocalTestDatabase.ReadConnectionString());
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 "
+                + "AND classid = (@high)::oid AND objid = (@low)::oid",
+            connection);
+        command.Parameters.AddWithValue("high", (key >> 32) & 0xFFFFFFFF);
+        command.Parameters.AddWithValue("low", key & 0xFFFFFFFF);
+
+        return await command.ExecuteScalarAsync() as int?;
     }
 
     // Coupe la session de la base qui tient ce verrou, comme une connexion perdue. Le verrou part avec elle.
     public static async Task TerminateHolderAsync(long key)
     {
-        await using var lookup = CreateLock(key);
-        var holder = await lookup.FindHolderAsync() ?? throw new InvalidOperationException("Personne ne tient ce verrou.");
+        var holder = await FindHolderAsync(key) ?? throw new InvalidOperationException("Personne ne tient ce verrou.");
         await using var connection = new NpgsqlConnection(LocalTestDatabase.ReadConnectionString());
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand("SELECT pg_terminate_backend(@pid)", connection);

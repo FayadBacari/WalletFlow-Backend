@@ -7,7 +7,7 @@ Dernière mise à jour : [À COMPLÉTER à la mise en ligne : date]
 
 ## 1. Objet
 
-Ces conditions encadrent l'utilisation de WalletFlow, édité par un particulier, à titre non professionnel, nommé dans les mentions légales. En créant un compte, tu les acceptes, et tu confirmes avoir au moins 18 ans. La politique de confidentialité dit comment tes données sont traitées.
+Ces conditions encadrent l'utilisation de WalletFlow, édité par un particulier, à titre non professionnel, nommé dans les mentions légales. En créant un compte, tu les acceptes, et tu confirmes avoir au moins 18 ans : l'inscription te demande de cocher ces deux points, et WalletFlow garde la version des conditions acceptées et sa date. La politique de confidentialité dit comment tes données sont traitées.
 
 
 ## 2. Le service

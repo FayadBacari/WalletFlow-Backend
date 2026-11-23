@@ -105,9 +105,9 @@ public class EmailRequestProcessingServiceTests
     [Fact]
     public async Task NextRequestIsTheDueOneWaitingTheLongest()
     {
-        var later = EmailRequest.ForNewDevice(Guid.NewGuid(), IpAddress, Now + TimeSpan.FromMinutes(1));
-        var newer = EmailRequest.ForNewDevice(Guid.NewGuid(), IpAddress, Now - TimeSpan.FromMinutes(1));
-        var older = EmailRequest.ForNewDevice(Guid.NewGuid(), IpAddress, Now - TimeSpan.FromMinutes(2));
+        var later = EmailRequest.ForNewDevice(Guid.NewGuid(), Now + TimeSpan.FromMinutes(1));
+        var newer = EmailRequest.ForNewDevice(Guid.NewGuid(), Now - TimeSpan.FromMinutes(1));
+        var older = EmailRequest.ForNewDevice(Guid.NewGuid(), Now - TimeSpan.FromMinutes(2));
         emailRequests.SavedRequests.AddRange(new[] { later, newer, older });
 
         Assert.Equal(older.Id, await CreateProcessingService().FindNextDueRequestIdAsync());
@@ -132,7 +132,7 @@ public class EmailRequestProcessingServiceTests
     {
         AddAccount();
 
-        var outcome = await QueueThenProcessAsync(EmailRequest.ForNewDevice(accountRepository.SavedUsers[0].Id, IpAddress, Now));
+        var outcome = await QueueThenProcessAsync(EmailRequest.ForNewDevice(accountRepository.SavedUsers[0].Id, Now));
 
         Assert.IsType<EmailRequestOutcome.Finished>(outcome);
         Assert.Single(emailSender.SentEmails);
@@ -147,7 +147,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddAccount();
         emailSender.AlwaysFails = true;
-        var request = EmailRequest.ForPasswordChange(account.Id, IpAddress, Now);
+        var request = EmailRequest.ForPasswordChange(account.Id, Now);
         emailRequests.SavedRequests.Add(request);
         var waits = new[] { TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(30), TimeSpan.FromHours(2) };
 
@@ -179,7 +179,7 @@ public class EmailRequestProcessingServiceTests
     public async Task EmailSentOnALaterTryLeavesTheQueue()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, IpAddress, Now);
+        var request = EmailRequest.ForPasswordChange(account.Id, Now);
         emailSender.AlwaysFails = true;
         await QueueThenProcessAsync(request);
         emailSender.AlwaysFails = false;
@@ -197,7 +197,7 @@ public class EmailRequestProcessingServiceTests
     public async Task RequestRemovedDuringTheTryStaysRemoved()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, IpAddress, Now);
+        var request = EmailRequest.ForPasswordChange(account.Id, Now);
         emailSender.AlwaysFails = true;
         emailRequests.RemovedBeforeSave = request.Id;
 
@@ -212,7 +212,7 @@ public class EmailRequestProcessingServiceTests
     public async Task UnexpectedFailureCountsAsAFailedTry()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, IpAddress, Now);
+        var request = EmailRequest.ForPasswordChange(account.Id, Now);
         emailRequests.SavedRequests.Add(request);
 
         var outcome = await CreateProcessingService().RecordUnexpectedFailureAsync(request.Id);
@@ -407,7 +407,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddLockedAccount();
 
-        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, Now));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(AccountEmail, email.RecipientAddress);
@@ -431,7 +431,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddLockedAccount(lockoutCount);
 
-        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, Now));
 
         Assert.Contains(text, emailSender.SentEmails[0].Body);
     }
@@ -442,7 +442,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddLockedAccount();
 
-        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, Now));
 
         var body = emailSender.SentEmails[0].Body;
         Assert.Contains("Si ce n'est pas toi", body);
@@ -456,7 +456,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddLockedAccount();
 
-        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, Now));
 
         Assert.Empty(securityEventRepository.SavedSecurityEvents);
     }
@@ -464,7 +464,7 @@ public class EmailRequestProcessingServiceTests
     [Fact]
     public async Task ErasedAccountReceivesNoUnlockEmailAndLeavesTheQueue()
     {
-        var outcome = await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(Guid.NewGuid(), IpAddress, Now));
+        var outcome = await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(Guid.NewGuid(), Now));
 
         Assert.IsType<EmailRequestOutcome.Finished>(outcome);
         Assert.Empty(emailSender.SentEmails);
@@ -477,7 +477,7 @@ public class EmailRequestProcessingServiceTests
     public async Task AccountNoLongerLockedReceivesNoUnlockEmail()
     {
         var account = AddLockedAccount();
-        var request = EmailRequest.ForAccountUnlock(account.Id, IpAddress, Now);
+        var request = EmailRequest.ForAccountUnlock(account.Id, Now);
         clock.Advance(TimeSpan.FromMinutes(15));
 
         await QueueThenProcessAsync(request);
@@ -495,7 +495,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddAccount();
 
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, Now));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(NewEmail, email.RecipientAddress);
@@ -515,7 +515,7 @@ public class EmailRequestProcessingServiceTests
         var account = AddAccount();
         AddAccount(NewEmail);
 
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, Now));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(NewEmail, email.RecipientAddress);
@@ -530,8 +530,8 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddAccount();
 
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, "premiere@exemple.test", IpAddress, Now));
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, "premiere@exemple.test", Now));
+        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, Now));
 
         Assert.Equal(NewEmail, Assert.Single(accountRepository.SavedEmailTokens).NewEmail);
     }
@@ -540,7 +540,7 @@ public class EmailRequestProcessingServiceTests
     [Fact]
     public async Task ErasedAccountReceivesNoEmailChangeLink()
     {
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(Guid.NewGuid(), NewEmail, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForEmailChange(Guid.NewGuid(), NewEmail, Now));
 
         Assert.Empty(emailSender.SentEmails);
         Assert.Empty(accountRepository.SavedEmailTokens);
@@ -552,7 +552,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddAccount(NewEmail);
 
-        await QueueThenProcessAsync(EmailRequest.ForEmailChangedNotice(account.Id, AccountEmail, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForEmailChangedNotice(account.Id, AccountEmail, Now));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(AccountEmail, email.RecipientAddress);
@@ -568,7 +568,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddAccount();
 
-        await QueueThenProcessAsync(EmailRequest.ForNewDevice(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForNewDevice(account.Id, Now));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(AccountEmail, email.RecipientAddress);
@@ -584,7 +584,7 @@ public class EmailRequestProcessingServiceTests
     public async Task PasswordChangeAlertGivesTheTimeOfTheChangeEvenOnALaterTry()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, IpAddress, Now);
+        var request = EmailRequest.ForPasswordChange(account.Id, Now);
         clock.Advance(TimeSpan.FromHours(3));
 
         await QueueThenProcessAsync(request);
@@ -601,7 +601,7 @@ public class EmailRequestProcessingServiceTests
     public async Task SecurityAlertGoesToTheCurrentAddressOfTheAccount()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, IpAddress, Now);
+        var request = EmailRequest.ForPasswordChange(account.Id, Now);
         account.ReplaceEmail(NewEmail);
 
         await QueueThenProcessAsync(request);
@@ -649,10 +649,10 @@ public class EmailRequestProcessingServiceTests
     {
         return type switch
         {
-            EmailRequestType.NewDevice => EmailRequest.ForNewDevice(accountId, IpAddress, Now),
-            EmailRequestType.PasswordChange => EmailRequest.ForPasswordChange(accountId, IpAddress, Now),
-            EmailRequestType.TwoFactorDeactivation => EmailRequest.ForTwoFactorDeactivation(accountId, IpAddress, Now),
-            EmailRequestType.BackupCodeUse => EmailRequest.ForBackupCodeUse(accountId, IpAddress, Now),
+            EmailRequestType.NewDevice => EmailRequest.ForNewDevice(accountId, Now),
+            EmailRequestType.PasswordChange => EmailRequest.ForPasswordChange(accountId, Now),
+            EmailRequestType.TwoFactorDeactivation => EmailRequest.ForTwoFactorDeactivation(accountId, Now),
+            EmailRequestType.BackupCodeUse => EmailRequest.ForBackupCodeUse(accountId, Now),
             _ => throw new ArgumentOutOfRangeException(nameof(type))
         };
     }
@@ -663,8 +663,8 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddAccount();
 
-        await QueueThenProcessAsync(EmailRequest.ForNewDevice(account.Id, IpAddress, Now));
-        await QueueThenProcessAsync(EmailRequest.ForPasswordChange(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForNewDevice(account.Id, Now));
+        await QueueThenProcessAsync(EmailRequest.ForPasswordChange(account.Id, Now));
 
         Assert.Equal(2, emailSender.SentEmails.Count);
         Assert.Empty(securityEventRepository.SavedSecurityEvents);
@@ -820,7 +820,7 @@ public class EmailRequestProcessingServiceTests
             UserId = account.Id
         });
 
-        await QueueThenProcessAsync(EmailRequest.ForTwoFactorDeactivationLink(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForTwoFactorDeactivationLink(account.Id, Now));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(AccountEmail, email.RecipientAddress);
@@ -838,8 +838,8 @@ public class EmailRequestProcessingServiceTests
     {
         var accountWithoutTwoFactor = AddAccount();
 
-        var withoutTwoFactor = await QueueThenProcessAsync(EmailRequest.ForTwoFactorDeactivationLink(accountWithoutTwoFactor.Id, IpAddress, Now));
-        var erased = await QueueThenProcessAsync(EmailRequest.ForTwoFactorDeactivationLink(Guid.NewGuid(), IpAddress, Now));
+        var withoutTwoFactor = await QueueThenProcessAsync(EmailRequest.ForTwoFactorDeactivationLink(accountWithoutTwoFactor.Id, Now));
+        var erased = await QueueThenProcessAsync(EmailRequest.ForTwoFactorDeactivationLink(Guid.NewGuid(), Now));
 
         Assert.IsType<EmailRequestOutcome.Finished>(withoutTwoFactor);
         Assert.IsType<EmailRequestOutcome.Finished>(erased);
@@ -860,7 +860,7 @@ public class EmailRequestProcessingServiceTests
         supportRepository.SavedResponses.Add(response);
         account.ReplaceEmail(NewEmail);
 
-        await QueueThenProcessAsync(EmailRequest.ForSupportResponse(response, IpAddress));
+        await QueueThenProcessAsync(EmailRequest.ForSupportResponse(response));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(NewEmail, email.RecipientAddress);
@@ -878,7 +878,7 @@ public class EmailRequestProcessingServiceTests
         supportRepository.SavedRequests.Add(request);
         supportRepository.SavedResponses.Add(response);
 
-        await QueueThenProcessAsync(EmailRequest.ForSupportResponse(response, IpAddress));
+        await QueueThenProcessAsync(EmailRequest.ForSupportResponse(response));
 
         Assert.Contains("ta demande du 15 novembre 2026 :", Assert.Single(emailSender.SentEmails).Body);
     }
@@ -892,7 +892,7 @@ public class EmailRequestProcessingServiceTests
         supportRepository.SavedRequests.Add(request);
         supportRepository.SavedResponses.Add(response);
 
-        await QueueThenProcessAsync(EmailRequest.ForSupportResponse(response, IpAddress));
+        await QueueThenProcessAsync(EmailRequest.ForSupportResponse(response));
 
         Assert.Equal("visiteur@exemple.test", Assert.Single(emailSender.SentEmails).RecipientAddress);
     }
@@ -903,7 +903,7 @@ public class EmailRequestProcessingServiceTests
     {
         var response = SupportResponse.Create(Guid.NewGuid(), "Réponse", Now);
 
-        var outcome = await QueueThenProcessAsync(EmailRequest.ForSupportResponse(response, IpAddress));
+        var outcome = await QueueThenProcessAsync(EmailRequest.ForSupportResponse(response));
 
         Assert.IsType<EmailRequestOutcome.Finished>(outcome);
         Assert.Empty(emailSender.SentEmails);
@@ -919,7 +919,7 @@ public class EmailRequestProcessingServiceTests
         var account = AddAccount();
         account.RequestDeletion(new DateTime(2026, 11, 16, 23, 30, 0, DateTimeKind.Utc));
 
-        await QueueThenProcessAsync(EmailRequest.ForDeletionRequest(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForDeletionRequest(account.Id, Now));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal((AccountEmail, "La suppression de ton compte WalletFlow est demandée"), (email.RecipientAddress, email.Subject));
@@ -933,8 +933,8 @@ public class EmailRequestProcessingServiceTests
     {
         var cancelled = AddAccount();
 
-        var cancelledOutcome = await QueueThenProcessAsync(EmailRequest.ForDeletionRequest(cancelled.Id, IpAddress, Now));
-        var erasedOutcome = await QueueThenProcessAsync(EmailRequest.ForDeletionRequest(Guid.NewGuid(), IpAddress, Now));
+        var cancelledOutcome = await QueueThenProcessAsync(EmailRequest.ForDeletionRequest(cancelled.Id, Now));
+        var erasedOutcome = await QueueThenProcessAsync(EmailRequest.ForDeletionRequest(Guid.NewGuid(), Now));
 
         Assert.IsType<EmailRequestOutcome.Finished>(cancelledOutcome);
         Assert.IsType<EmailRequestOutcome.Finished>(erasedOutcome);
@@ -947,7 +947,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddAccount();
 
-        await QueueThenProcessAsync(EmailRequest.ForDeletionCancellation(account.Id, IpAddress, Now));
+        await QueueThenProcessAsync(EmailRequest.ForDeletionCancellation(account.Id, Now));
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal((AccountEmail, "La suppression de ton compte WalletFlow est annulée"), (email.RecipientAddress, email.Subject));

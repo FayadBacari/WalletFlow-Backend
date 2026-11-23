@@ -254,9 +254,9 @@ public class AccountLoginEndpointTests
     [Fact]
     public void LoginLimitLastsExactlyOneMinute()
     {
-        var loginLimit = RateLimitingConfiguration.CreateLoginLimit();
+        var loginLimit = RateLimitingConfiguration.LoginLimit;
 
-        Assert.Equal(10, loginLimit.PermitLimit);
+        Assert.Equal(10, loginLimit.Maximum);
         Assert.Equal(TimeSpan.FromMinutes(1), loginLimit.Window);
     }
 

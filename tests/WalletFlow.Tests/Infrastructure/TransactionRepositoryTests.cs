@@ -186,8 +186,8 @@ public class TransactionRepositoryTests
         var ownerLeisure = await FindCategoryAsync(databaseContext, owner.Id, "Loisirs");
         var strangerLeisure = await FindCategoryAsync(databaseContext, stranger.Id, "Loisirs");
         databaseContext.CategorizationRules.AddRange(
-            new CategorizationRule { Label = "CB CARREFOUR", CategoryId = ownerLeisure.Id },
-            new CategorizationRule { Label = "CB SNCF", CategoryId = strangerLeisure.Id });
+            new CategorizationRule { Label = "CB CARREFOUR", CategoryId = ownerLeisure.Id, UserId = ownerLeisure.UserId },
+            new CategorizationRule { Label = "CB SNCF", CategoryId = strangerLeisure.Id, UserId = strangerLeisure.UserId });
         await databaseContext.SaveChangesAsync();
         databaseContext.ChangeTracker.Clear();
         var repository = new TransactionRepository(databaseContext);
@@ -360,7 +360,7 @@ public class TransactionRepositoryTests
             var user = await SaveAccountAsync(setupContext, email);
             var leisure = await FindCategoryAsync(setupContext, user.Id, "Loisirs");
             await using var ruleContext = CreateDatabaseContext();
-            new TransactionRepository(ruleContext).PrepareRule(new CategorizationRule { Label = "CB CARREFOUR", CategoryId = leisure.Id });
+            new TransactionRepository(ruleContext).PrepareRule(new CategorizationRule { Label = "CB CARREFOUR", CategoryId = leisure.Id, UserId = leisure.UserId });
 
             await using var deletionContext = CreateDatabaseContext();
             Assert.True(await new CategoryRepository(deletionContext).DeleteAsync(user.Id, leisure.Id));

@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.Support;
 
@@ -67,8 +67,7 @@ public class SupportRequestsController : ControllerBase
                 SessionClaims.ReadUserId(User),
                 HttpContext.Connection.RemoteIpAddress,
                 OwnedResource.SupportRequest,
-                requestId,
-                cancellationToken);
+                requestId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -109,7 +108,7 @@ public class SupportRequestsController : ControllerBase
     [HttpPost("visitor")]
     [AllowAnonymous]
     [IgnoreAntiforgeryToken]
-    [EnableRateLimiting(RateLimitingConfiguration.VisitorSupportPolicy)]
+    [RouteLimit(RateLimitingConfiguration.VisitorSupportPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumSupportRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]

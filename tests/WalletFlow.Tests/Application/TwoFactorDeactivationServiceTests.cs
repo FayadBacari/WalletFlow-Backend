@@ -55,7 +55,7 @@ public class TwoFactorDeactivationServiceTests
         var alert = Assert.Single(services.EmailRequests.SavedRequests);
         Assert.Equal(EmailRequestType.TwoFactorDeactivation, alert.Type);
         Assert.Equal(activatedAccount.UserAccount.Id, alert.UserId);
-        Assert.Equal(IpAddress, alert.IpAddress);
+        Assert.Null(alert.IpAddress);
         Assert.Null(alert.EmailAddress);
         Assert.Equal(services.Clock.GetUtcNow().UtcDateTime, alert.RequestedAt);
     }

@@ -35,13 +35,11 @@ public class SuggestionDismissalService
             cancellationToken);
     }
 
-    // Un passage. Comme pour l'acceptation, la ligne de l'utilisateur est lue d'abord puis réécrite : « ignorer » et « accepter »
+    // Un passage. Comme pour l'acceptation, le verrou des sacs est lu d'abord puis écrit : « ignorer » et « accepter »
     // au même instant ne donnent qu'une seule réponse, et le second trouve la suggestion déjà répondue.
     private async Task<PreparedChanges<SuggestionDismissalResult>> PrepareDismissalAsync(Guid userId, Guid suggestionId, CancellationToken cancellationToken = default)
     {
-        var user = await bagRepository.FindUserAsync(userId, cancellationToken);
-
-        if (user == null)
+        if (!await bagRepository.ReadBagsLockAsync(userId, cancellationToken))
         {
             return PreparedChanges<SuggestionDismissalResult>.NothingToSave(new SuggestionDismissalResult.NotSaved());
         }
@@ -59,7 +57,7 @@ public class SuggestionDismissalService
         }
 
         suggestion.Ignore(clock.GetUtcNow().UtcDateTime);
-        bagRepository.PrepareUserCheck(user);
+        bagRepository.PrepareBagsLockCheck(userId);
 
         return PreparedChanges<SuggestionDismissalResult>.SaveThenReturn(new SuggestionDismissalResult.Dismissed());
     }

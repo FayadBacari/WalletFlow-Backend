@@ -38,14 +38,12 @@ public class SupportRequestSendingService
             cancellationToken);
     }
 
-    // Un passage : lit d'abord la ligne de l'utilisateur, compte ses demandes des dernières 24 heures, puis prépare la nouvelle.
-    // La ligne de l'utilisateur est réécrite en même temps : de deux demandes simultanées, la seconde échoue et recompte.
+    // Un passage : lit d'abord le verrou du support de l'utilisateur, compte ses demandes des dernières 24 heures, puis prépare la
+    // nouvelle. Le verrou est écrit en même temps : de deux demandes simultanées, la seconde échoue et recompte.
     // Deux demandes ne peuvent donc pas passer ensemble le contrôle du nombre maximum.
     private async Task<PreparedChanges<SupportRequestSendingResult>> PrepareRequestAsync(Guid userId, string message, CancellationToken cancellationToken = default)
     {
-        var user = await supportRepository.FindUserAsync(userId, cancellationToken);
-
-        if (user == null)
+        if (!await supportRepository.ReadSupportLockAsync(userId, cancellationToken))
         {
             return PreparedChanges<SupportRequestSendingResult>.NothingToSave(new SupportRequestSendingResult.NotSaved());
         }
@@ -59,7 +57,7 @@ public class SupportRequestSendingService
 
         var request = SupportRequest.FromUser(userId, message, now);
         supportRepository.PrepareRequest(request);
-        supportRepository.PrepareUserCheck(user);
+        supportRepository.PrepareSupportLockCheck(userId);
 
         var details = new SupportRequestDetails(request.Id, request.SentAt, request.Status, request.Message, new List<SupportResponseView>());
 

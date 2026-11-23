@@ -150,15 +150,9 @@ public class LinkEmailPreparation
     {
         var linkToken = tokenGenerator.GenerateToken();
 
-        await accountRepository.ReplaceTokenAsync(new EmailToken
-        {
-            Type = linkType,
-            TokenHash = linkToken.Hash,
-            ExpiresAt = clock.GetUtcNow().UtcDateTime + validity,
-            NewEmail = newEmail,
-            UserId = accountId
-        },
-        cancellationToken);
+        await accountRepository.ReplaceTokenAsync(
+            new EmailToken(linkType, linkToken.Hash, clock.GetUtcNow().UtcDateTime + validity, accountId, newEmail),
+            cancellationToken);
 
         return linkToken;
     }

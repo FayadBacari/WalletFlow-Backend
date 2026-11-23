@@ -2,9 +2,11 @@
 # Restaure une sauvegarde chiffrée de WalletFlow dans une base neuve (SS §7). Jamais par-dessus une base existante : on vérifie
 # la base restaurée, puis on y branche l'API.
 #
-# Le fichier est d'abord déchiffré dans un dossier privé : AES-256-GCM ne dit qu'à la fin de la lecture si le fichier a été
-# modifié, et rien ne doit être restauré avant cette vérification. La copie en clair est effacée à la fin, quoi qu'il arrive.
-# La restauration se fait en une seule transaction : une erreur ne laisse jamais une base à moitié restaurée.
+# AES-256-GCM ne dit qu'à la fin de la lecture si le fichier a été modifié, et rien ne doit être restauré avant cette
+# vérification. Le fichier est donc déchiffré deux fois, sans jamais être écrit en clair sur le disque : une première fois vers
+# /dev/null, seulement pour vérifier son sceau, puis au fil de l'eau vers pg_restore. Une erreur du second déchiffrement fait
+# effacer la base créée. La restauration se fait en une seule transaction : une erreur ne laisse jamais une base à moitié
+# restaurée.
 #
 # Réglages, par variables d'environnement :
 #   PGHOST, PGPORT, PGUSER  Le serveur cible et un compte administrateur de PostgreSQL. Le mot de passe passe par PGPASSWORD
@@ -46,26 +48,34 @@ if [ "$(count_rows "SELECT count(*) FROM pg_roles WHERE rolname = 'walletflow_ap
     exit 1
 fi
 
-umask 077
-work="$(mktemp -d)"
 created=0
 restored=0
 
-# Efface la copie en clair, et la base créée si la restauration n'est pas allée au bout.
+# Efface la base créée si la restauration n'est pas allée au bout.
 cleanup() {
-    rm -rf "$work"
     if [ "$created" = 1 ] && [ "$restored" = 0 ]; then
         dropdb --if-exists "$TARGET_DATABASE"
     fi
 }
 trap cleanup EXIT
 
-openssl cms -decrypt -binary -inform DER -in "$BACKUP_FILE" \
-    -recip "$BACKUP_CERTIFICATE" -inkey "$BACKUP_PRIVATE_KEY" -out "$work/walletflow.dump"
+# Déchiffre la sauvegarde vers la sortie standard, sans rien écrire sur le disque.
+decrypt() {
+    openssl cms -decrypt -binary -inform DER -in "$BACKUP_FILE" \
+        -recip "$BACKUP_CERTIFICATE" -inkey "$BACKUP_PRIVATE_KEY"
+}
+
+# Première lecture : seulement le sceau. Un fichier modifié est refusé avant la création de la base.
+if ! decrypt > /dev/null; then
+    echo "La sauvegarde ne se déchiffre pas, ou elle a été modifiée : rien n'est restauré." >&2
+    exit 1
+fi
 
 createdb "$TARGET_DATABASE"
 created=1
-pg_restore --exit-on-error --single-transaction --no-owner --dbname="$TARGET_DATABASE" "$work/walletflow.dump"
+# Seconde lecture, au fil de l'eau : pg_restore lit l'archive sur son entrée. Avec pipefail, l'échec de l'un ou de l'autre
+# arrête le script, et la base créée est effacée.
+decrypt | pg_restore --exit-on-error --single-transaction --no-owner --dbname="$TARGET_DATABASE"
 restored=1
 
 echo "La sauvegarde est restaurée dans la base « $TARGET_DATABASE »."

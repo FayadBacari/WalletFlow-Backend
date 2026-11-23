@@ -14,11 +14,14 @@ public abstract class AccountRegistrationResult
     {
     }
 
-    // La demande ne respecte pas les règles. Les deux refus peuvent arriver ensemble.
+    // La demande ne respecte pas les règles : adresse, mot de passe, ou CGU non acceptées. Plusieurs refus peuvent arriver ensemble.
     public sealed class RefusedByRules : AccountRegistrationResult
     {
         public required bool IsEmailInvalid { get; init; }
         public required bool IsPasswordInvalid { get; init; }
+
+        // Le visiteur n'a pas accepté les CGU, ou n'a pas confirmé avoir au moins 18 ans.
+        public required bool AreTermsRefused { get; init; }
     }
 
     // Le mot de passe figure dans une fuite de données connue (SS §2) : rien n'est écrit ni envoyé. Le refus ne dépend que du

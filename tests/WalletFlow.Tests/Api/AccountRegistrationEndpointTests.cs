@@ -29,7 +29,7 @@ public class AccountRegistrationEndpointTests
     {
         using var api = new ApiFactoryWithFakes();
         var client = api.CreateClient();
-        var request = new { email = "visiteur@exemple.test", password = ValidPassword };
+        var request = new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true };
 
         var freeAddressResponse = await client.PostAsJsonAsync(RegistrationEndpoint, request);
         var unconfirmedResponse = await client.PostAsJsonAsync(RegistrationEndpoint, request);
@@ -57,7 +57,7 @@ public class AccountRegistrationEndpointTests
     public async Task FourthRegistrationOfTheSameAddressIsRefusedEvenFromAnotherIpAddress()
     {
         using var api = new ApiFactoryWithFakes();
-        var request = new { email = "victime@exemple.test", password = ValidPassword };
+        var request = new { email = "victime@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true };
 
         for (var registrationNumber = 1; registrationNumber <= 3; registrationNumber++)
         {
@@ -87,7 +87,7 @@ public class AccountRegistrationEndpointTests
     {
         using var productionApi = new ApiFactoryInProduction();
         var client = productionApi.CreateClient();
-        var request = new { email = "visiteur@exemple.test", password = ValidPassword };
+        var request = new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true };
         productionApi.EmailSender.AlwaysFails = true;
 
         var failureResponse = await client.PostAsJsonAsync(RegistrationEndpoint, request);
@@ -118,7 +118,7 @@ public class AccountRegistrationEndpointTests
     {
         using var api = new ApiFactoryLoggingEverything();
         var client = api.CreateClient();
-        var request = new { email = "visiteur-du-journal@exemple.test", password = ValidPassword };
+        var request = new { email = "visiteur-du-journal@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true };
 
         await client.PostAsJsonAsync(RegistrationEndpoint, request);
         var confirmationToken = ReadConfirmationToken(api.EmailSender.SentEmails[0].Body);
@@ -145,7 +145,7 @@ public class AccountRegistrationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = "trop-court" });
+            new { email = "visiteur@exemple.test", password = "trop-court", acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var jsonDocument = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -165,7 +165,7 @@ public class AccountRegistrationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword });
+            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var errors = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("errors");
@@ -209,6 +209,8 @@ public class AccountRegistrationEndpointTests
             {
                 email = "visiteur@exemple.test",
                 password = ValidPassword,
+                acceptsTerms = true,
+                confirmsAdult = true,
                 role = "Administrator",
                 isEmailConfirmed = true
             });
@@ -230,13 +232,13 @@ public class AccountRegistrationEndpointTests
         {
             var allowedResponse = await client.PostAsJsonAsync(
                 RegistrationEndpoint,
-                new { email = "visiteur" + registrationNumber + "@exemple.test", password = ValidPassword });
+                new { email = "visiteur" + registrationNumber + "@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
             Assert.Equal(HttpStatusCode.OK, allowedResponse.StatusCode);
         }
 
         var sixthResponse = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur6@exemple.test", password = ValidPassword });
+            new { email = "visiteur6@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.TooManyRequests, sixthResponse.StatusCode);
         Assert.Equal(5, api.AccountRepository.SavedUsers.Count);
@@ -255,15 +257,15 @@ public class AccountRegistrationEndpointTests
         {
             await firstClient.PostAsJsonAsync(
                 RegistrationEndpoint,
-                new { email = "visiteur" + registrationNumber + "@exemple.test", password = ValidPassword });
+                new { email = "visiteur" + registrationNumber + "@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
         }
 
         var sixthResponse = await firstClient.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur6@exemple.test", password = ValidPassword });
+            new { email = "visiteur6@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
         var firstResponse = await secondClient.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur7@exemple.test", password = ValidPassword });
+            new { email = "visiteur7@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.TooManyRequests, sixthResponse.StatusCode);
         Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
@@ -273,9 +275,9 @@ public class AccountRegistrationEndpointTests
     [Fact]
     public void SignupLimitFollowsTheValuesOfTheSecurityStrategy()
     {
-        var signupLimit = RateLimitingConfiguration.CreateSignupLimit();
+        var signupLimit = RateLimitingConfiguration.SignupLimit;
 
-        Assert.Equal(5, signupLimit.PermitLimit);
+        Assert.Equal(5, signupLimit.Maximum);
         Assert.Equal(TimeSpan.FromHours(1), signupLimit.Window);
     }
 
@@ -300,7 +302,7 @@ public class AccountRegistrationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword });
+            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         SecurityHeadersAssertions.AssertExactSecurityHeaders(response);
@@ -315,7 +317,7 @@ public class AccountRegistrationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = "trop-court" });
+            new { email = "visiteur@exemple.test", password = "trop-court", acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         SecurityHeadersAssertions.AssertExactSecurityHeaders(response);
@@ -330,7 +332,7 @@ public class AccountRegistrationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "\"a\\\u0000\"@exemple.fr", password = ValidPassword });
+            new { email = "\"a\\\u0000\"@exemple.fr", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var jsonDocument = JsonDocument.Parse(await response.Content.ReadAsStringAsync());

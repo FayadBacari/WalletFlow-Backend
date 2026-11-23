@@ -21,7 +21,7 @@ public class CategoryRenameServiceTests
         var result = await RenameAsync(category.Id, " Sorties  ");
 
         var renamed = Assert.IsType<CategoryRenameResult.Renamed>(result);
-        Assert.Same(category, renamed.Category);
+        Assert.Equal(CategoryView.Of(category), renamed.Category);
         Assert.Equal("Sorties", category.Name);
         Assert.Equal(1, services.UnitOfWork.CommittedTransactionCount);
     }

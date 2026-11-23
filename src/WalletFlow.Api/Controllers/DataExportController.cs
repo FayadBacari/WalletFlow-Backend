@@ -62,6 +62,11 @@ public class DataExportController : ControllerBase
             return this.AnswerTooManyRequests(RetryDelays.DataExport);
         }
 
+        if (result is DataExportResult.TooManyPasswordChecks)
+        {
+            return this.AnswerTooManyRequests(RetryDelays.PasswordChecks);
+        }
+
         if (result is DataExportResult.AccountGone)
         {
             return Problem(statusCode: StatusCodes.Status401Unauthorized, title: UserSessionAuthenticationHandler.LoginRequiredMessage);

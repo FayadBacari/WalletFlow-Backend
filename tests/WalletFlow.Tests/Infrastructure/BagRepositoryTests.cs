@@ -8,6 +8,7 @@ using WalletFlow.Infrastructure.Persistence.Repositories;
 using WalletFlow.Tests.EndToEnd;
 using static WalletFlow.Tests.Infrastructure.LocalTestDatabase;
 using static WalletFlow.Tests.Infrastructure.RealDeadlocks;
+using WalletFlow.Infrastructure.Persistence.Rows;
 
 namespace WalletFlow.Tests.Infrastructure;
 
@@ -235,50 +236,115 @@ public class BagRepositoryTests
         Assert.Equal(0, page.TotalCount);
     }
 
-    // --- Contrôle de la ligne de l'utilisateur (SS §5)
+    // --- Verrou des sacs de l'utilisateur (SS §5)
 
-    // Une autre requête écrit la ligne de l'utilisateur entre sa lecture et l'enregistrement : rien n'est enregistré.
+    // Une autre écriture des sacs de cet utilisateur passe entre la lecture du verrou et l'enregistrement : rien n'est enregistré.
     [Fact]
-    public async Task UserCheckFailsWhenAnotherRequestWroteTheUserRow()
+    public async Task BagsLockCheckFailsWhenAnotherBagWritePassedMeanwhile()
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await SaveConfirmedAccountAsync(databaseContext, "test-sacs-controle@exemple.test");
+        var account = await SaveConfirmedAccountAsync(databaseContext, "test-sacs-verrou@exemple.test");
         var holidays = new Bag { Name = "Vacances", UserId = account.Id };
         await SaveBagsAsync(databaseContext, holidays);
+        await SaveLockOnceAsync(databaseContext, account.Id);
         var repository = new BagRepository(databaseContext);
-        var user = await repository.FindUserAsync(account.Id);
+        Assert.True(await repository.ReadBagsLockAsync(account.Id));
 
         await WriteAsAnotherRequestAsync(databaseContext, async () =>
             await databaseContext.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE utilisateur SET nb_tentatives_echouees = 1 WHERE id_utilisateur = {account.Id}"));
+                $"UPDATE verrou_utilisateur SET version_verrou = version_verrou + 1 WHERE id_utilisateur = {account.Id} AND domaine_verrou = 'sacs'"));
         repository.PrepareMovement(new BagMovement { AmountInCents = 1000, MovedAt = Now, DestinationBagId = holidays.Id });
-        repository.PrepareUserCheck(user!);
+        repository.PrepareBagsLockCheck(account.Id);
 
         Assert.False(await TrySaveChangesAsync(databaseContext));
         Assert.False(await databaseContext.BagMovements.AnyAsync(row => row.DestinationBagId == holidays.Id));
     }
 
-    // Sans autre requête, le contrôle passe, et il réécrit la ligne avec ses propres valeurs.
+    // Une connexion, qui écrit la ligne de l'utilisateur, ne fait plus échouer un déplacement d'argent : seules les écritures des
+    // sacs se gênent. Le verrou passe, et la ligne de l'utilisateur garde ce que la connexion y a écrit.
     [Fact]
-    public async Task UserCheckPassesAndChangesNothingInTheUserRow()
+    public async Task WriteToTheUserRowDoesNotStopABagMovement()
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await SaveConfirmedAccountAsync(databaseContext, "test-sacs-controle-ok@exemple.test");
+        var account = await SaveConfirmedAccountAsync(databaseContext, "test-sacs-verrou-ok@exemple.test");
         var holidays = new Bag { Name = "Vacances", UserId = account.Id };
         await SaveBagsAsync(databaseContext, holidays);
         var repository = new BagRepository(databaseContext);
-        var user = await repository.FindUserAsync(account.Id);
+        Assert.True(await repository.ReadBagsLockAsync(account.Id));
 
+        await WriteAsAnotherRequestAsync(databaseContext, async () =>
+            await databaseContext.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE utilisateur SET nb_tentatives_echouees = 1 WHERE id_utilisateur = {account.Id}"));
         repository.PrepareMovement(new BagMovement { AmountInCents = 1000, MovedAt = Now, DestinationBagId = holidays.Id });
-        repository.PrepareUserCheck(user!);
+        repository.PrepareBagsLockCheck(account.Id);
 
         Assert.True(await TrySaveChangesAsync(databaseContext));
         databaseContext.ChangeTracker.Clear();
         var savedUser = await databaseContext.Users.AsNoTracking().SingleAsync(row => row.Id == account.Id);
-        Assert.Equal(0, savedUser.FailedLoginAttemptCount);
+        Assert.Equal(1, savedUser.FailedLoginAttemptCount);
         Assert.True(await databaseContext.BagMovements.AnyAsync(row => row.DestinationBagId == holidays.Id));
+        Assert.Equal(1, await databaseContext.UserLocks.CountAsync(row => row.UserId == account.Id && row.Domain == UserLockRow.BagsDomain));
+    }
+
+    // Le premier usage crée le verrou : de deux premiers usages simultanés, le second bute sur sa clé primaire, et c'est un
+    // conflit à rejouer, pas une panne.
+    [Fact]
+    public async Task SecondOfTwoFirstUsesOfTheLockIsAConflict()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
+        var account = await SaveConfirmedAccountAsync(databaseContext, "test-sacs-verrou-premier@exemple.test");
+        var repository = new BagRepository(databaseContext);
+        Assert.True(await repository.ReadBagsLockAsync(account.Id));
+
+        await WriteAsAnotherRequestAsync(databaseContext, async () =>
+            await databaseContext.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES ({account.Id}, 'sacs')"));
+        repository.PrepareBag(new Bag { Name = "Vacances", UserId = account.Id });
+        repository.PrepareBagsLockCheck(account.Id);
+
+        Assert.False(await TrySaveChangesAsync(databaseContext));
+    }
+
+    // Un compte effacé entre la lecture et l'enregistrement : son verrou bute sur la clé étrangère, et c'est un conflit. Le
+    // passage suivant ne trouve plus le compte.
+    [Fact]
+    public async Task LockOfAnAccountErasedMeanwhileIsAConflict()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
+        var account = await SaveConfirmedAccountAsync(databaseContext, "test-sacs-verrou-efface@exemple.test");
+        var repository = new BagRepository(databaseContext);
+        Assert.True(await repository.ReadBagsLockAsync(account.Id));
+
+        await WriteAsAnotherRequestAsync(databaseContext, async () =>
+            await databaseContext.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM utilisateur WHERE id_utilisateur = {account.Id}"));
+        repository.PrepareBagsLockCheck(account.Id);
+
+        Assert.False(await TrySaveChangesAsync(databaseContext));
+        Assert.False(await new BagRepository(databaseContext).ReadBagsLockAsync(account.Id));
+    }
+
+    // Un verrou qui n'a pas été lu ne peut pas être contrôlé : le contrôle ne protégerait rien.
+    [Fact]
+    public async Task LockThatWasNotReadCannotBeChecked()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        var repository = new BagRepository(databaseContext);
+
+        Assert.Throws<InvalidOperationException>(() => repository.PrepareBagsLockCheck(Guid.NewGuid()));
+    }
+
+    // Crée le verrou des sacs de cet utilisateur, comme une première écriture déjà passée.
+    private static async Task SaveLockOnceAsync(WalletFlowDatabaseContext databaseContext, Guid userId)
+    {
+        var repository = new BagRepository(databaseContext);
+        Assert.True(await repository.ReadBagsLockAsync(userId));
+        repository.PrepareBagsLockCheck(userId);
+        Assert.True(await TrySaveChangesAsync(databaseContext));
+        databaseContext.ChangeTracker.Clear();
     }
 
     // --- Requêtes simultanées

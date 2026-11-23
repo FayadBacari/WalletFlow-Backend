@@ -11,6 +11,7 @@ using WalletFlow.Infrastructure.Security;
 using WalletFlow.Tests.Fakes;
 using static WalletFlow.Tests.Api.RegistrationRequestTestValues;
 using static WalletFlow.Tests.Infrastructure.LocalTestDatabase;
+using WalletFlow.Infrastructure.Persistence.Waiting;
 
 namespace WalletFlow.Tests.Infrastructure;
 
@@ -34,18 +35,14 @@ public class AccountRegistrationRealChainTests
         var registrationService = new AccountRegistrationService(
             new UserAccountRepository(databaseContext),
             new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-            passwordHasher,
-            new FakeBreachedPasswordChecker(),
+            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
             tokenGenerator,
-            emailSender,
-            new FrenchAccountRegistrationEmails(),
-            new PublicWebsiteSettings("https://walletflow.test"),
-            new InMemoryEmailAddressRequestLimiter(clock),
+            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test")),
+            new DatabaseAttemptCounter(databaseContext, clock),
             clock);
 
         var result = await registrationService.RegisterAsync(
-            emailAddress,
-            password);
+            TestRegistrations.Accepting(emailAddress, password));
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
 
@@ -63,7 +60,7 @@ public class AccountRegistrationRealChainTests
     {
         var confirmationService = new AccountConfirmationService(
             new UserAccountRepository(databaseContext),
-            new EntityFrameworkDatabaseUnitOfWork(databaseContext),
+            CreateSavingService(databaseContext),
             passwordHasher,
             tokenGenerator,
             clock);
@@ -209,18 +206,14 @@ public class AccountRegistrationRealChainTests
         var registrationService = new AccountRegistrationService(
             new UserAccountRepository(databaseContext),
             new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-            passwordHasher,
-            new FakeBreachedPasswordChecker(),
+            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
             tokenGenerator,
-            emailSender,
-            new FrenchAccountRegistrationEmails(),
-            new PublicWebsiteSettings("https://walletflow.test"),
-            new InMemoryEmailAddressRequestLimiter(clock),
+            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test")),
+            new DatabaseAttemptCounter(databaseContext, clock),
             clock);
 
         var result = await registrationService.RegisterAsync(
-            emailAddress,
-            password);
+            TestRegistrations.Accepting(emailAddress, password));
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         databaseContext.ChangeTracker.Clear();

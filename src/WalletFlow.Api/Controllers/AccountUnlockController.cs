@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.AccountRecovery;
 
 namespace WalletFlow.Api.Controllers;
@@ -27,7 +27,7 @@ public class AccountUnlockController : ControllerBase
 
     // POST api/account/unlock : débloque le compte, avec le jeton du lien. Ne connecte personne.
     [HttpPost("unlock")]
-    [EnableRateLimiting(RateLimitingConfiguration.AccountUnlockPolicy)]
+    [RouteLimit(RateLimitingConfiguration.AccountUnlockPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Unlock(UnlockAccountRequest request, CancellationToken cancellationToken = default)

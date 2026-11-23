@@ -38,5 +38,13 @@ public class EntityFrameworkDatabaseUnitOfWork : IDatabaseUnitOfWork
             databaseContext.ChangeTracker.Clear();
             return false;
         }
+        catch (Exception)
+        {
+            // Une panne, comme une base qui ne répond plus ou un enregistrement annulé : rien n'est écrit, et les changements en
+            // attente sont oubliés aussi. Un appelant qui rattrape la panne et réutilise cet accès à la base n'enverra donc jamais
+            // ces changements avec les siens.
+            databaseContext.ChangeTracker.Clear();
+            throw;
+        }
     }
 }

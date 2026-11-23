@@ -50,6 +50,6 @@ public class CategoryListServiceTests
 
         Assert.Equal(8, categories.Count);
         Assert.DoesNotContain(categories, category => category.Id == otherUserCategory.Id);
-        Assert.All(categories, category => Assert.Equal(services.UserId, category.UserId));
+        Assert.All(categories, category => Assert.Equal(services.UserId, services.Repository.SavedCategories.Single(saved => saved.Id == category.Id).UserId));
     }
 }

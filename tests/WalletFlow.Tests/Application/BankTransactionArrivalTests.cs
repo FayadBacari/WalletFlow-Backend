@@ -152,7 +152,7 @@ public class BankTransactionArrivalTests
         services.Provider.AddTransaction(StableId, services.Today, -3000, "CB NETFLIX");
         services.Clock.Advance(TimeSpan.FromHours(1));
 
-        await services.CreateBackgroundUpdate().UpdateDueConnectionsAsync();
+        await services.RunBackgroundPassAsync();
 
         Assert.Null(services.Provider.TransactionReadings.Last().Presence);
         Assert.Single(services.TransactionsOf(account));

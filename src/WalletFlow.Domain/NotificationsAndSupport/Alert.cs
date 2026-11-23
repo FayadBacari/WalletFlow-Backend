@@ -6,32 +6,38 @@ namespace WalletFlow.Domain.NotificationsAndSupport;
 // pour le budget, un mois pour les suggestions, un sac, ou une connexion bancaire.
 public class Alert
 {
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée une alerte par ses méthodes de création, qui vérifient chaque règle.
+    internal Alert()
+    {
+    }
+
     // id_alerte
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid Id { get; internal init; } = Guid.NewGuid();
 
     // date_alerte : donnée par l'horloge de l'application.
-    public required DateTime CreatedAt { get; init; }
+    public DateTime CreatedAt { get; internal init; }
 
     // mois_alerte : le premier jour du mois des dépenses ou des suggestions, seulement pour ces deux types.
-    public DateOnly? Month { get; init; }
+    public DateOnly? Month { get; internal init; }
 
     // seuil_alerte : 80 ou 100, seulement pour une alerte de budget.
-    public short? Threshold { get; init; }
+    public short? Threshold { get; internal init; }
 
     // id_utilisateur
-    public Guid UserId { get; init; }
+    public Guid UserId { get; internal init; }
 
     // code_type_alerte : un des quatre types qu'on peut désactiver.
-    public AlertKind Kind { get; init; }
+    public AlertKind Kind { get; internal init; }
 
     // id_categorie : seulement pour une alerte de budget.
-    public Guid? CategoryId { get; init; }
+    public Guid? CategoryId { get; internal init; }
 
     // id_sac : seulement pour une alerte d'objectif de sac.
-    public Guid? BagId { get; init; }
+    public Guid? BagId { get; internal init; }
 
     // id_connexion : seulement pour une alerte d'autorisation bancaire à renouveler.
-    public Guid? ConnectionId { get; init; }
+    public Guid? ConnectionId { get; internal init; }
 
     // Les dépenses du mois dans cette catégorie atteignent ce seuil de son budget (GR Dépenses).
     public static Alert ForBudget(Guid userId, Guid categoryId, DateOnly month, short threshold, DateTime now)

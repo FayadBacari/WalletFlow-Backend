@@ -18,6 +18,7 @@ public class AccountDeletionBackgroundServiceTests
     {
         return new AccountDeletionBackgroundService(
             api.Services.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             api.Clock,
             new BackgroundTaskHealth(),
             logger ?? NullLogger<AccountDeletionBackgroundService>.Instance);

@@ -203,11 +203,20 @@ jobs:
             image --input /scan/image.tar --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
             --exit-code 1 --no-progress
 
+      # Les failles hautes ou critiques sans correctif publié n'arrêtent pas la vérification : personne ne peut encore les
+      # corriger. Elles sont quand même listées dans le journal de la vérification, pour être suivies jusqu'à leur correctif.
+      - name: Lister les failles connues sans correctif (Trivy 0.76.2)
+        run: |
+          docker run --rm --volume "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" \
+            ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --input /scan/image.tar --scanners vuln --severity HIGH,CRITICAL \
+            --exit-code 0 --no-progress
+
       # ZAP attaque l'API route par route : il en lit la liste dans la description OpenAPI, que l'API ne publie qu'en
       # développement. La même image démarre donc un instant en développement pour la donner, et pour créer le compte
       # d'administrateur de l'attaque (voir .zap/session-admin.py) : ses e-mails vont dans un dossier, d'où le script lit le
-      # lien de confirmation, et le rôle se donne par fn_changer_role. Elle s'arrête avant le démarrage en production : la garde
-      # de l'instance unique refuserait deux instances sur la même base. Les deux reçoivent la même clé jetable de chiffrement
+      # lien de confirmation, et le rôle se donne par fn_changer_role. Elle sert le port 8081, sans port de santé à part, et
+      # s'arrête avant le démarrage en production, qui prend ce port pour ses points de santé. Les deux reçoivent la même clé jetable de chiffrement
       # des secrets de double authentification : la production doit relire celui que le développement a enregistré. ZAP ne
       # reçoit pas la déconnexion : elle fermerait la session de l'attaque au premier passage.
       - name: Lire la description OpenAPI et créer le compte de l'attaque
@@ -219,6 +228,7 @@ jobs:
             --volume "$RUNNER_TEMP/courriels:/tmp/courriels" \
             --env ASPNETCORE_ENVIRONMENT=Development \
             --env ASPNETCORE_HTTP_PORTS=8081 \
+            --env HealthPort= \
             --env ConnectionStrings__WalletFlowDatabase="Host=localhost;Port=5432;Database=walletflow;Username=walletflow_app" \
             --env TwoFactorSecretEncryptionKey="$(cat "$RUNNER_TEMP/secrets/totp.key")" \
             --env LocalEmailsFolder=/tmp/courriels \
@@ -267,7 +277,8 @@ jobs:
             --mount type=tmpfs,destination=/cles,tmpfs-mode=1777 \
             --volume "$RUNNER_TEMP/banque:/banque:ro" \
             --volume "$RUNNER_TEMP/certificat:/certificat:ro" \
-            --env ASPNETCORE_HTTP_PORTS=8080 \
+            --env "ASPNETCORE_HTTP_PORTS=8080;8081" \
+            --env HealthPort=8081 \
             --env ConnectionStrings__WalletFlowDatabase="Host=localhost;Port=5432;Database=walletflow;Username=walletflow_app" \
             --env TwoFactorSecretEncryptionKey="$(cat "$RUNNER_TEMP/secrets/totp.key")" \
             --env PublicWebsiteAddress=https://walletflow.test \
@@ -283,29 +294,33 @@ jobs:
             --env DataProtection__CertificateKeyPath=/certificat/cle.pem \
             walletflow-backend:ci
 
-      # L'API doit se dire vivante, puis prête : la base répond. Elle ne tourne pas avec les droits de l'administrateur du
-      # conteneur, ne nomme pas son serveur web, et refuse un autre nom que celui du site.
+      # L'API doit se dire vivante, puis prête : la base répond. Ses points de santé ne répondent que sur le port 8081, que le
+      # proxy ne publie pas, et ce port ne sert rien d'autre. La sonde de l'image (HEALTHCHECK) répond aussi. L'API ne tourne pas
+      # avec les droits de l'administrateur du conteneur, ne nomme pas son serveur web, et refuse un autre nom que celui du site.
       - name: Sonder les points de santé
         run: |
           for attempt in $(seq 1 30); do
-            if curl --silent --fail --header "Host: walletflow.test" http://localhost:8080/health/live > /dev/null; then
+            if curl --silent --fail --header "Host: walletflow.test" http://localhost:8081/health/live > /dev/null; then
               break
             fi
             sleep 2
           done
-          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8080/health/live
+          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8081/health/live
           echo
-          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8080/health/ready
+          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8081/health/ready
           echo
-          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8080/health/tasks
+          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8081/health/tasks
           echo
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: walletflow.test' http://localhost:8080/health/ready)" = "404"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: walletflow.test' http://localhost:8081/api/account/csrf-token)" = "404"
+          docker exec walletflow dotnet WalletFlow.Api.dll --sonde-sante
           test "$(docker exec walletflow id -u)" != "0"
           # Sous « set -e », une ligne qui commence par « ! » ne fait jamais échouer l'étape : d'où ce « if ».
-          if curl --silent --head --header "Host: walletflow.test" http://localhost:8080/health/live | grep --quiet --ignore-case "^server:"; then
+          if curl --silent --head --header "Host: walletflow.test" http://localhost:8081/health/live | grep --quiet --ignore-case "^server:"; then
             echo "La réponse nomme le serveur web."
             exit 1
           fi
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: site-piege.example' http://localhost:8080/health/live)" = "400"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: site-piege.example' http://localhost:8081/health/live)" = "400"
 
       # Le compte de l'attaque se connecte avec sa double authentification : sa session, ses cookies et son jeton anti-CSRF vont
       # dans un fichier que lit le crochet de ZAP. Le script vérifie d'abord que la session atteint l'administration.

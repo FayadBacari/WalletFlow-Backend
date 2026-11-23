@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.UserAccounts;
 
 namespace WalletFlow.Api.Controllers;
@@ -27,7 +27,7 @@ public class AccountConfirmationController : ControllerBase
 
     // POST api/account/confirm-email : active le compte, avec le jeton du lien et le mot de passe.
     [HttpPost("confirm-email")]
-    [EnableRateLimiting(RateLimitingConfiguration.ConfirmationPolicy)]
+    [RouteLimit(RateLimitingConfiguration.ConfirmationPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.ServerBusyDescription)]

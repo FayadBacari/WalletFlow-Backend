@@ -42,8 +42,9 @@ public static class ApplicationServicesRegistration
     // les événements du journal de sécurité de plus d'un an (SS §11) et les demandes de support de plus d'un an (GR Admin),
     // envoient les e-mails de la file (SS §9), mettent à jour les soldes jusqu'à 4 fois par jour (GR Comptes),
     // toutes les heures, calculent les suggestions du mois (GR Sacs), préviennent 7 jours avant la fin d'une autorisation
-    // bancaire (GR Comptes) et effacent les vieilles alertes (SS §7), et rechiffrent chaque jour avec la clé actuelle les
-    // secrets de double authentification (SS §7).
+    // bancaire (GR Comptes) et effacent les vieilles alertes (SS §7), rechiffrent chaque jour avec la clé actuelle les
+    // secrets de double authentification (SS §7), et effacent toutes les heures les attentes expirées et les vieux essais des
+    // limites de débit (SS §6).
     public static IServiceCollection AddWalletFlowBackgroundTasks(this IServiceCollection services)
     {
         // Le bilan des passages de chaque tâche, que lit le point de santé des tâches (voir HealthConfiguration).
@@ -59,26 +60,32 @@ public static class ApplicationServicesRegistration
         services.AddHostedService<AlertsBackgroundService>();
         services.AddHostedService<AccountDeletionBackgroundService>();
         services.AddHostedService<TotpSecretReEncryptionBackgroundService>();
+        services.AddHostedService<WaitingStateCleanupBackgroundService>();
 
         return services;
     }
 
-    // Outils communs : enregistrement avec réessai, et journal de sécurité.
+    // Outils communs : enregistrement avec réessai, journal de sécurité, et effacement des attentes expirées.
     private static void AddCommonTools(IServiceCollection services)
     {
         services.AddScoped<DatabaseChangesSavingService>();
         services.AddScoped<SecurityJournalService>();
         services.AddScoped<ForeignAccessJournalService>();
         services.AddScoped<SecurityJournalCleanupService>();
+        services.AddScoped<WaitingStateCleanupService>();
+        services.AddScoped<SessionPasswordCheck>();
     }
 
     // Comptes : inscription, connexion et sessions, récupération et déblocage, file d'e-mails, double authentification,
     // réglages du compte, export des données et suppression (GR Auth, GR Compte, GR Suppression).
     private static void AddAccountUseCases(IServiceCollection services)
     {
+        services.AddScoped<NewPasswordPolicy>();
+        services.AddScoped<RegistrationEmailSending>();
         services.AddScoped<AccountRegistrationService>();
         services.AddScoped<AccountConfirmationService>();
         services.AddScoped<UnconfirmedAccountsCleanupService>();
+        services.AddScoped<WaitingLogins>();
         services.AddScoped<UserSessionOpeningService>();
         services.AddScoped<AccountLoginService>();
         services.AddScoped<UserSessionService>();
@@ -91,6 +98,10 @@ public static class ApplicationServicesRegistration
         services.AddScoped<PasswordResetService>();
         services.AddScoped<AccountUnlockService>();
         services.AddScoped<TwoFactorCodeCheckingService>();
+        services.AddScoped<TwoFactorRecheck>();
+        services.AddScoped<TwoFactorRemoval>();
+        services.AddScoped<ActivationSecrets>();
+        services.AddScoped<BackupCodeIssuing>();
         services.AddScoped<TotpSecretReEncryptionService>();
         services.AddScoped<TwoFactorLoginService>();
         services.AddScoped<TwoFactorActivationService>();
@@ -116,6 +127,7 @@ public static class ApplicationServicesRegistration
         services.AddScoped<CategoryBudgetService>();
         services.AddScoped<CategoryDeletionService>();
         services.AddScoped<BankListService>();
+        services.AddScoped<BankAuthorizationStates>();
         services.AddScoped<BankAuthorizationStartService>();
         services.AddScoped<BankFirstTransactionsReading>();
         services.AddScoped<BankConnectionFinishService>();

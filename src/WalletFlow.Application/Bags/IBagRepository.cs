@@ -28,14 +28,19 @@ public interface IBagRepository
     // et le nombre de tous ses mouvements. La page est vide si le sac n'est pas à lui.
     Task<BagHistoryPage> FindHistoryAsync(Guid userId, Guid bagId, int page, int pageSize, CancellationToken cancellationToken = default);
 
-    // Lit la ligne de l'utilisateur et la suit. Elle doit être lue avant tout ce que les contrôles lisent (voir PrepareUserCheck).
-    // Renvoie null si son compte n'existe plus.
-    Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken = default);
+    // Lit le verrou des sacs de l'utilisateur. Il doit être lu avant tout ce que les contrôles lisent (voir PrepareBagsLockCheck).
+    // Renvoie faux si son compte n'existe plus.
+    Task<bool> ReadBagsLockAsync(Guid userId, CancellationToken cancellationToken = default);
 
-    // La ligne de l'utilisateur sera écrite même si rien n'y a changé : l'enregistrement échoue alors si une autre requête
-    // l'a écrite depuis sa lecture. Les créations de sacs et les déplacements d'argent d'un même utilisateur passent ainsi
-    // un par un : deux requêtes ne peuvent pas passer ensemble le contrôle du nombre de sacs ou celui des montants (SS §5).
-    void PrepareUserCheck(User user);
+    // Le verrou des sacs lu sera écrit avec les changements : l'enregistrement échoue alors si une autre écriture des sacs de cet
+    // utilisateur est passée depuis sa lecture. Les créations de sacs, les déplacements d'argent et les calculs des suggestions
+    // d'un même utilisateur passent ainsi un par un : deux requêtes ne peuvent pas passer ensemble le contrôle du nombre de sacs ou
+    // celui des montants (SS §5). Les autres écritures de l'utilisateur, comme une connexion, ne les gênent pas.
+    void PrepareBagsLockCheck(Guid userId);
+
+    // Lit la ligne de l'utilisateur et la suit, pour le calcul des suggestions qui y note son mois : changée, elle est écrite avec
+    // le contrôle de sa version. Renvoie null si son compte n'existe plus.
+    Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken = default);
 
     // Garde de côté un nouveau sac : il ne sera enregistré qu'avec les autres changements.
     void PrepareBag(Bag bag);

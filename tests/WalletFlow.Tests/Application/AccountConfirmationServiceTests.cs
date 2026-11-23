@@ -1,6 +1,7 @@
 using WalletFlow.Application.UserAccounts;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
+using WalletFlow.Application.Persistence;
 
 namespace WalletFlow.Tests.Application;
 
@@ -18,7 +19,7 @@ public class AccountConfirmationServiceTests
     {
         return new AccountConfirmationService(
             accountRepository,
-            new FakeDatabaseUnitOfWork(accountRepository),
+            new DatabaseChangesSavingService(new FakeDatabaseUnitOfWork(accountRepository)),
             new FakePasswordHasher(),
             new FakeSecureTokenGenerator(),
             clock);
@@ -188,5 +189,39 @@ public class AccountConfirmationServiceTests
             LinkToken, RegistrationPassword);
 
         Assert.IsType<AccountConfirmationResult.LinkNoLongerValid>(result);
+    }
+
+    // DD §4.2 : un lien de confirmation permet 5 essais du mot de passe, comptés avant la vérification. Le 5e peut réussir.
+    [Fact]
+    public async Task LinkAllowsFivePasswordTriesAndTheFifthCanSucceed()
+    {
+        var service = CreateConfirmationService();
+        var unconfirmedAccount = AddUnconfirmedAccount();
+
+        for (var attempt = 1; attempt <= EmailToken.MaximumPasswordTries - 1; attempt++)
+        {
+            Assert.IsType<AccountConfirmationResult.WrongPassword>(await service.ConfirmAsync(LinkToken, "Mauvais-Mot-De-Passe-1"));
+        }
+
+        Assert.IsType<AccountConfirmationResult.AccountConfirmed>(await service.ConfirmAsync(LinkToken, RegistrationPassword));
+        Assert.True(unconfirmedAccount.IsEmailConfirmed);
+        Assert.Equal(EmailToken.MaximumPasswordTries, accountRepository.SavedEmailTokens[0].PasswordTryCount);
+    }
+
+    // Après 5 mauvais mots de passe, même le bon ne confirme plus rien : celui qui a reçu le lien par erreur ne peut pas essayer
+    // des mots de passe pendant toute sa validité.
+    [Fact]
+    public async Task AfterFiveWrongPasswordsTheLinkNoLongerConfirms()
+    {
+        var service = CreateConfirmationService();
+        var unconfirmedAccount = AddUnconfirmedAccount();
+
+        for (var attempt = 1; attempt <= EmailToken.MaximumPasswordTries; attempt++)
+        {
+            Assert.IsType<AccountConfirmationResult.WrongPassword>(await service.ConfirmAsync(LinkToken, "Mauvais-Mot-De-Passe-1"));
+        }
+
+        Assert.IsType<AccountConfirmationResult.LinkNoLongerValid>(await service.ConfirmAsync(LinkToken, RegistrationPassword));
+        Assert.False(unconfirmedAccount.IsEmailConfirmed);
     }
 }

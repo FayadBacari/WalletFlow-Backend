@@ -9,13 +9,15 @@ public class SecurityJournalCleanupBackgroundService : RecurringBackgroundServic
 
     private readonly ILogger<SecurityJournalCleanupBackgroundService> logger;
 
-    // Reçoit de quoi créer un accès à la base pour chaque passage, l'horloge, le bilan de santé des tâches et le journal technique.
+    // Reçoit de quoi créer un accès à la base pour chaque passage, les verrous des tâches, l'horloge, le bilan de santé des tâches
+    // et le journal technique.
     public SecurityJournalCleanupBackgroundService(
         IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
         TimeProvider clock,
         BackgroundTaskHealth health,
         ILogger<SecurityJournalCleanupBackgroundService> logger)
-        : base(scopeFactory, clock, CleanupInterval, health)
+        : base(scopeFactory, locks, clock, CleanupInterval, health)
     {
         this.logger = logger;
     }

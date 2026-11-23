@@ -13,7 +13,7 @@ public abstract class BagMovementResult
     // L'argent est déplacé.
     public sealed class Moved : BagMovementResult
     {
-        public required BagMovement Movement { get; init; }
+        public required BagMovementView Movement { get; init; }
     }
 
     // Aucun des deux côtés n'est un sac.

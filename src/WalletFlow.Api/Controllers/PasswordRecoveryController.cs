@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.AccountRecovery;
 
 namespace WalletFlow.Api.Controllers;
@@ -32,7 +32,7 @@ public class PasswordRecoveryController : ControllerBase
 
     // POST api/account/forgot-password : demande un lien de récupération. L'e-mail part en arrière-plan.
     [HttpPost("forgot-password")]
-    [EnableRateLimiting(RateLimitingConfiguration.PasswordRecoveryPolicy)]
+    [RouteLimit(RateLimitingConfiguration.PasswordRecoveryPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> RequestRecovery(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
@@ -58,7 +58,7 @@ public class PasswordRecoveryController : ControllerBase
 
     // POST api/account/reset-password : change le mot de passe, avec le jeton du lien.
     [HttpPost("reset-password")]
-    [EnableRateLimiting(RateLimitingConfiguration.PasswordResetPolicy)]
+    [RouteLimit(RateLimitingConfiguration.PasswordResetPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.ServerBusyDescription)]

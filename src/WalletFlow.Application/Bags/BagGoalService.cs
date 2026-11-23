@@ -45,7 +45,7 @@ public class BagGoalService
             cancellationToken);
     }
 
-    // Un passage. La ligne de l'utilisateur est lue d'abord, puis réécrite avec l'objectif, comme pour un déplacement :
+    // Un passage. Le verrou des sacs de l'utilisateur est lu d'abord, puis écrit avec l'objectif, comme pour un déplacement :
     // un déplacement enregistré entre-temps fait refaire le passage, et l'alerte se décide sur le solde à jour.
     // Le solde sert aussi à la progression de la réponse.
     private async Task<PreparedChanges<BagGoalResult>> PrepareGoalAsync(
@@ -56,9 +56,7 @@ public class BagGoalService
         DateOnly today,
         CancellationToken cancellationToken = default)
     {
-        var user = await bagRepository.FindUserAsync(userId, cancellationToken);
-
-        if (user == null)
+        if (!await bagRepository.ReadBagsLockAsync(userId, cancellationToken))
         {
             return PreparedChanges<BagGoalResult>.NothingToSave(new BagGoalResult.NotSaved());
         }
@@ -76,7 +74,7 @@ public class BagGoalService
         bag.ReplaceGoal(targetAmountInCents, targetDate, today);
 
         await goalAlerts.PrepareAfterGoalChangeAsync(bag, previousTargetInCents, balanceInCents, clock.GetUtcNow().UtcDateTime, cancellationToken);
-        bagRepository.PrepareUserCheck(user);
+        bagRepository.PrepareBagsLockCheck(userId);
 
         return PreparedChanges<BagGoalResult>.SaveThenReturn(
             new BagGoalResult.Changed { Bag = BagView.Create(bag, balanceInCents) });

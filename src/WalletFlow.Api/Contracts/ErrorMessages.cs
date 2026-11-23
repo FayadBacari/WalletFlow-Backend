@@ -15,6 +15,10 @@ public static class ErrorMessages
 
     public const string InvalidEmailAddress = "L'adresse e-mail n'est pas valide.";
 
+    // Les deux cases des CGU, obligatoires pour s'inscrire (CGU).
+    public const string TermsNotAccepted = "Accepte les conditions générales d'utilisation pour créer ton compte.";
+    public const string AdultNotConfirmed = "WalletFlow est réservé aux personnes d'au moins 18 ans : confirme-le pour créer ton compte.";
+
     public const string PasswordBreaksRules =
         "Le mot de passe doit contenir de 12 à 128 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial, sans caractère invisible.";
 
@@ -97,7 +101,7 @@ public static class ErrorMessages
     public const string DatesReversed = "La date de fin ne peut pas être avant la date de début.";
 
     // Le nombre écrit ici est TransactionSearchService.MaximumPage : un test vérifie qu'ils restent égaux.
-    public const string TransactionSearchPageBreaksRules = "Le numéro de page va de 1 à 10 000.";
+    public const string TransactionSearchPageBreaksRules = "Le numéro de page va de 1 à 200.";
 
     public const string TransactionLabelWithoutLetter = "Ce libellé ne contient aucune lettre : aucune règle ne peut le reconnaître.";
 
@@ -132,7 +136,7 @@ public static class ErrorMessages
     public const string AvailableMoneyTooLow = "Ton argent disponible ne suffit pas.";
 
     // Le nombre écrit ici est BagHistoryService.MaximumPage : un test vérifie qu'ils restent égaux.
-    public const string BagHistoryPageBreaksRules = "Le numéro de page va de 1 à 10 000.";
+    public const string BagHistoryPageBreaksRules = "Le numéro de page va de 1 à 200.";
 
     public const string BagsChangedMeanwhile = "Tes sacs viennent de changer. Réessaie.";
 

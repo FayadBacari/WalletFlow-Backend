@@ -30,7 +30,7 @@ public class AccountJourneyTests
         {
             var registrationResponse = await client.PostAsJsonAsync(
                 RegistrationEndpoint,
-                new { email = email, password = ValidPassword });
+                new { email = email, password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
             Assert.Equal(HttpStatusCode.OK, registrationResponse.StatusCode);
 
             var confirmationEmail = api.EmailSender.SentEmails.Single(sentEmail => sentEmail.RecipientAddress == email);

@@ -3,6 +3,7 @@ using WalletFlow.Application.AccountRecovery;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Tests.Fakes;
+using WalletFlow.Application.Security;
 
 namespace WalletFlow.Tests.Application;
 
@@ -12,7 +13,7 @@ public class PasswordRecoveryRequestServiceTests
 {
     private static readonly IPAddress IpAddress = IPAddress.Parse("203.0.113.7");
 
-    private readonly FakePasswordRecoveryRequestLimiter requestLimiter = new FakePasswordRecoveryRequestLimiter();
+    private readonly FakeAttemptCounter requestLimiter = new FakeAttemptCounter(new FakeTimeProvider());
     private readonly FakeEmailRequestRepository emailRequests = new FakeEmailRequestRepository();
     private readonly FakeTimeProvider clock = new FakeTimeProvider();
 
@@ -49,7 +50,7 @@ public class PasswordRecoveryRequestServiceTests
     {
         await CreateRecoveryRequestService().RequestAsync(" Visiteur@Exemple.TEST ", IpAddress);
 
-        Assert.Equal("visiteur@exemple.test", Assert.Single(requestLimiter.CountedAddresses));
+        Assert.Equal((AttemptLimits.RecoveryPerEmailAddress.Name, "visiteur@exemple.test"), Assert.Single(requestLimiter.CountedAttempts));
     }
 
     [Theory]
@@ -61,14 +62,14 @@ public class PasswordRecoveryRequestServiceTests
         var result = await CreateRecoveryRequestService().RequestAsync(malformedEmailAddress, IpAddress);
 
         Assert.IsType<PasswordRecoveryRequestResult.InvalidEmailAddressFormat>(result);
-        Assert.Empty(requestLimiter.CountedAddresses);
+        Assert.Empty(requestLimiter.CountedAttempts);
         Assert.Empty(emailRequests.SavedRequests);
     }
 
     [Fact]
     public async Task RequestOverTheLimitIsRefusedAndNeverQueued()
     {
-        requestLimiter.RefusesEveryRequest = true;
+        requestLimiter.RefusesEveryAttempt = true;
 
         var result = await CreateRecoveryRequestService().RequestAsync("visiteur@exemple.test", IpAddress);
 

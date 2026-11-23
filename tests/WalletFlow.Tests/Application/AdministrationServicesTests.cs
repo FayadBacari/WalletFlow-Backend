@@ -231,7 +231,7 @@ public class AdministrationServicesTests
         Assert.IsType<AdminTwoFactorLinkResult.Sent>(result);
         var request = Assert.Single(emailRequests.SavedRequests);
         Assert.Equal(
-            (EmailRequestType.TwoFactorDeactivationLink, (Guid?)account.Id, (string?)null, IpAddress),
+            (EmailRequestType.TwoFactorDeactivationLink, (Guid?)account.Id, (string?)null, (IPAddress?)null),
             (request.Type, request.UserId, request.EmailAddress, request.IpAddress));
         Assert.Empty(accounts.SavedEmailTokens);
         AssertSingleAdminAction(account.Id);
@@ -296,7 +296,7 @@ public class AdministrationServicesTests
 
     private AdminTwoFactorLinkService CreateLinkService()
     {
-        return new AdminTwoFactorLinkService(accounts, journal, emailRequests, CreateSaving(), CreateJournal(), clock);
+        return new AdminTwoFactorLinkService(accounts, emailRequests, CreateSaving(), CreateJournal(), clock);
     }
 
     // --- Réponses aux demandes

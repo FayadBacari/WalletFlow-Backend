@@ -24,7 +24,7 @@ public class AccountConfirmationEndpointTests
     {
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = RegisteredEmail, password = password });
+            new { email = RegisteredEmail, password = password, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return ReadConfirmationToken(api.EmailSender.SentEmails.Last().Body);
@@ -183,9 +183,9 @@ public class AccountConfirmationEndpointTests
     [Fact]
     public void ConfirmationLimitFollowsTheValuesOfTheSecurityStrategy()
     {
-        var confirmationLimit = RateLimitingConfiguration.CreateConfirmationLimit();
+        var confirmationLimit = RateLimitingConfiguration.ConfirmationLimit;
 
-        Assert.Equal(10, confirmationLimit.PermitLimit);
+        Assert.Equal(10, confirmationLimit.Maximum);
         Assert.Equal(TimeSpan.FromHours(1), confirmationLimit.Window);
     }
 
@@ -203,7 +203,7 @@ public class AccountConfirmationEndpointTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = RegisteredEmail, password = ValidPassword });
+            new { email = RegisteredEmail, password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }

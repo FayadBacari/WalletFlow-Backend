@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Security;
 
@@ -53,7 +53,7 @@ public class BankConnectionsController : ControllerBase
 
     // GET api/banks : les banques que l'utilisateur peut connecter, dans l'ordre alphabétique.
     [HttpGet("banks")]
-    [EnableRateLimiting(RateLimitingConfiguration.BankPolicy)]
+    [RouteLimit(RateLimitingConfiguration.BankPolicy)]
     [ProducesResponseType<List<BankResponse>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.BankUnavailableDescription)]
     public async Task<IActionResult> ListBanks(CancellationToken cancellationToken = default)
@@ -70,7 +70,7 @@ public class BankConnectionsController : ControllerBase
 
     // POST api/bank-connections : commence la connexion d'une banque, et donne l'adresse de sa page.
     [HttpPost("bank-connections")]
-    [EnableRateLimiting(RateLimitingConfiguration.BankPolicy)]
+    [RouteLimit(RateLimitingConfiguration.BankPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumBankRequestBytes)]
     [ProducesResponseType<BankAddressResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.BankUnavailableDescription)]
@@ -83,7 +83,7 @@ public class BankConnectionsController : ControllerBase
 
     // POST api/bank-connections/{id}/renew : commence le renouvellement de l'autorisation d'une connexion (GR Comptes).
     [HttpPost("bank-connections/{connectionId:guid}/renew")]
-    [EnableRateLimiting(RateLimitingConfiguration.BankPolicy)]
+    [RouteLimit(RateLimitingConfiguration.BankPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumBankRequestBytes)]
     [ProducesResponseType<BankAddressResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -94,7 +94,7 @@ public class BankConnectionsController : ControllerBase
 
         if (result is BankAuthorizationStartResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.BankConnection, connectionId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.BankConnection, connectionId);
         }
 
         return AnswerAuthorizationStart(result);
@@ -104,7 +104,7 @@ public class BankConnectionsController : ControllerBase
     // La banque renvoie l'utilisateur sur une page du site, qui envoie ici ce qu'elle a lu dans son adresse :
     // une requête GET ne doit jamais rien modifier (SS §6).
     [HttpPost("bank-connections/finish")]
-    [EnableRateLimiting(RateLimitingConfiguration.BankPolicy)]
+    [RouteLimit(RateLimitingConfiguration.BankPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumBankRequestBytes)]
     [ProducesResponseType<BankConnectionFinishResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -192,7 +192,7 @@ public class BankConnectionsController : ControllerBase
     // DELETE api/bank-connections/{id} : révoque l'autorisation, puis supprime la banque, ses comptes et leurs transactions.
     // Le site demande d'abord à l'utilisateur de confirmer (GR Comptes). Cette route ne lit aucun corps.
     [HttpDelete("bank-connections/{connectionId:guid}")]
-    [EnableRateLimiting(RateLimitingConfiguration.BankPolicy)]
+    [RouteLimit(RateLimitingConfiguration.BankPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumBankRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -213,7 +213,7 @@ public class BankConnectionsController : ControllerBase
 
         if (result is BankDisconnectionResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.BankConnection, connectionId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.BankConnection, connectionId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -247,14 +247,13 @@ public class BankConnectionsController : ControllerBase
     }
 
     // Note au journal si la ressource visée est à un autre utilisateur (SS §11). La réponse reste la même dans tous les cas.
-    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId, CancellationToken cancellationToken = default)
+    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
             SessionClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
-            resourceId,
-            cancellationToken);
+            resourceId);
     }
 
     // Donne le message d'un champ refusé.
@@ -290,10 +289,10 @@ public class BankConnectionsController : ControllerBase
                 .ToList();
 
             responses.Add(new BankConnectionResponse(
-                view.Connection.Id,
-                view.Connection.BankName,
+                view.Id,
+                view.BankName,
                 WebsiteNames.Of(view.Status),
-                view.Connection.AuthorizationExpiresAt,
+                view.AuthorizationExpiresAt,
                 view.IsEndingSoon,
                 accounts));
         }

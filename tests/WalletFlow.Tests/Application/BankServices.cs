@@ -29,9 +29,8 @@ public class BankServices
     public FakeAlertRepository Alerts { get; } = new FakeAlertRepository();
     public FakeEmailRequestRepository EmailRequests { get; } = new FakeEmailRequestRepository();
     public FakeDatabaseUnitOfWork UnitOfWork { get; }
-    public InMemoryBankAuthorizationStore AuthorizationStore { get; }
-    public InMemoryBankUpdateLimiter UpdateLimiter { get; }
-    public InMemoryBankUpdateSchedule UpdateSchedule { get; }
+    public FakeBankAuthorizationStore AuthorizationStore { get; }
+    public FakeAttemptCounter AttemptCounter { get; }
     public RandomSecureTokenGenerator TokenGenerator { get; } = new RandomSecureTokenGenerator();
     public UserPresence Presence { get; } = new UserPresence(IPAddress.Parse("203.0.113.7"), "Navigateur de test");
 
@@ -44,9 +43,8 @@ public class BankServices
         Alerts.Connections = Repository;
         UnitOfWork = new FakeDatabaseUnitOfWork(Repository, Journal, Categories, Transactions, Alerts, EmailRequests);
         Categories.SavedCategories.AddRange(DefaultCategories.CreateForUser(UserId));
-        AuthorizationStore = new InMemoryBankAuthorizationStore(Clock);
-        UpdateLimiter = new InMemoryBankUpdateLimiter(Clock);
-        UpdateSchedule = new InMemoryBankUpdateSchedule(Clock);
+        AuthorizationStore = new FakeBankAuthorizationStore(Clock, Repository.HasConnectionOf);
+        AttemptCounter = new FakeAttemptCounter(Clock);
         Provider.SessionValidUntil = Now + BankConnectionRules.MaximumAuthorizationDuration - BankConnectionRules.ClockMargin;
     }
 
@@ -56,7 +54,7 @@ public class BankServices
     // Crée le service qui commence une autorisation.
     public BankAuthorizationStartService CreateStart()
     {
-        return new BankAuthorizationStartService(Provider, Repository, AuthorizationStore, TokenGenerator, new PublicWebsiteSettings(WebsiteAddress), Clock);
+        return new BankAuthorizationStartService(Provider, Repository, new BankAuthorizationStates(AuthorizationStore, TokenGenerator), new PublicWebsiteSettings(WebsiteAddress), Clock);
     }
 
     // Crée le service qui termine une autorisation.
@@ -65,13 +63,20 @@ public class BankServices
         var firstReading = new BankFirstTransactionsReading(Provider, Repository, CreateArrival(), CreateBudgetAlerts(), CreateSavingService(), Clock);
 
         return new BankConnectionFinishService(
-            Provider, Repository, Alerts, AuthorizationStore, TokenGenerator, firstReading, CreateSavingService(), CreateJournal(), Clock);
+            Provider,
+            Repository,
+            Alerts,
+            new BankAuthorizationStates(AuthorizationStore, TokenGenerator),
+            firstReading,
+            CreateSavingService(),
+            CreateJournal(),
+            Clock);
     }
 
-    // Crée le service qui met à jour les soldes.
-    public BankBalanceUpdateService CreateUpdate()
+    // Crée le service qui met à jour les soldes, sur l'horloge des tests ou sur celle-ci.
+    public BankBalanceUpdateService CreateUpdate(TimeProvider? clock = null)
     {
-        return new BankBalanceUpdateService(Provider, Repository, UpdateLimiter, CreateArrival(), CreateBudgetAlerts(), CreateSavingService(), Clock);
+        return new BankBalanceUpdateService(Provider, Repository, AttemptCounter, CreateArrival(), CreateBudgetAlerts(), CreateSavingService(), clock ?? Clock);
     }
 
     // Crée le service qui change la catégorie d'une opération.
@@ -155,7 +160,24 @@ public class BankServices
     // Crée le service de la mise à jour en arrière-plan.
     public BankBackgroundUpdateService CreateBackgroundUpdate()
     {
-        return new BankBackgroundUpdateService(Repository, UpdateSchedule, CreateUpdate());
+        return new BankBackgroundUpdateService(Repository, CreateUpdate(), Clock);
+    }
+
+    // Fait un passage de la tâche de fond, une connexion après l'autre, et renvoie le nombre de connexions mises à jour.
+    public async Task<int> RunBackgroundPassAsync()
+    {
+        var background = CreateBackgroundUpdate();
+        var updatedCount = 0;
+
+        foreach (var connectionId in await background.FindConnectionsToUpdateAsync())
+        {
+            if (await background.TryUpdateAsync(connectionId))
+            {
+                updatedCount = updatedCount + 1;
+            }
+        }
+
+        return updatedCount;
     }
 
     // Crée le service qui déconnecte une banque.

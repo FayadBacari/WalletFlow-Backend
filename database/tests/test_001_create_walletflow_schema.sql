@@ -73,8 +73,9 @@ BEGIN
     VALUES ('Vacances', identifiant_de_l_utilisateur_des_contraintes)
     RETURNING id_sac INTO identifiant_du_sac_commun_aux_tests_contraintes;
 
-    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, id_utilisateur)
-    VALUES ('argent_disponible', DATE '2026-10-01', 3000, 'acceptee', identifiant_de_l_utilisateur_des_contraintes)
+    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
+                            id_utilisateur)
+    VALUES ('argent_disponible', DATE '2026-10-01', 3000, 'acceptee', now(), identifiant_de_l_utilisateur_des_contraintes)
     RETURNING id_suggestion INTO identifiant_de_la_suggestion_commune_aux_tests;
 
     INSERT INTO mouvement_sac (montant_mouvement, id_sac_arrivee, id_suggestion)
@@ -384,8 +385,8 @@ BEGIN
                              montant_transaction, id_compte, id_categorie)
     VALUES ('operation-cinema', current_date, 'CINEMA', -1200,
             identifiant_du_compte_des_categories_testees, identifiant_de_la_categorie_loisirs_supprimee);
-    INSERT INTO regle_classement (libelle_regle, id_categorie)
-    VALUES ('CINEMA', identifiant_de_la_categorie_loisirs_supprimee);
+    INSERT INTO regle_classement (libelle_regle, id_categorie, id_utilisateur)
+    VALUES ('CINEMA', identifiant_de_la_categorie_loisirs_supprimee, identifiant_de_l_utilisateur_des_categories);
     INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, id_utilisateur, id_categorie)
     VALUES ('depassement_categorie', DATE '2026-10-01', 1500, identifiant_de_l_utilisateur_des_categories,
             identifiant_de_la_categorie_loisirs_supprimee)
@@ -437,8 +438,9 @@ BEGIN
     RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_des_suggestions;
     INSERT INTO sac (nom_sac, id_utilisateur) VALUES ('Épargne', identifiant_de_l_utilisateur_des_suggestions)
     RETURNING id_sac INTO identifiant_du_sac_qui_recoit_l_economie;
-    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, id_utilisateur)
-    VALUES ('epargne_insuffisante', DATE '2026-10-01', 2000, 'acceptee', identifiant_de_l_utilisateur_des_suggestions)
+    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
+                            id_utilisateur)
+    VALUES ('epargne_insuffisante', DATE '2026-10-01', 2000, 'acceptee', now(), identifiant_de_l_utilisateur_des_suggestions)
     RETURNING id_suggestion INTO identifiant_de_la_suggestion_que_le_test_supprime;
     INSERT INTO mouvement_sac (montant_mouvement, id_sac_arrivee, id_suggestion)
     VALUES (2000, identifiant_du_sac_qui_recoit_l_economie, identifiant_de_la_suggestion_que_le_test_supprime)
@@ -500,8 +502,8 @@ BEGIN
     INSERT INTO categorie (nom_categorie, est_categorie_autres, id_utilisateur)
     VALUES ('Autres', TRUE, identifiant_de_l_utilisateur_a_effacer)
     RETURNING id_categorie INTO identifiant_de_la_categorie_autres_effacee;
-    INSERT INTO regle_classement (libelle_regle, id_categorie)
-    VALUES ('BOULANGERIE', identifiant_de_la_categorie_autres_effacee);
+    INSERT INTO regle_classement (libelle_regle, id_categorie, id_utilisateur)
+    VALUES ('BOULANGERIE', identifiant_de_la_categorie_autres_effacee, identifiant_de_l_utilisateur_a_effacer);
 
     INSERT INTO connexion_bancaire (id_connexion_externe, nom_banque, date_expiration_autorisation, id_utilisateur)
     VALUES ('connexion-effacement', 'Banque de test', now() + interval '180 days', identifiant_de_l_utilisateur_a_effacer)
@@ -689,12 +691,13 @@ BEGIN
         ('utilisateur_des_mois', utilisateur_id), ('alimentation_des_mois', alimentation_id);
 
     -- Une suggestion de chaque sorte pour octobre : toutes sont permises ensemble.
-    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, id_utilisateur, id_categorie)
-    VALUES ('depassement_categorie', DATE '2026-10-01', 1200, 'acceptee', utilisateur_id, alimentation_id),
-           ('depassement_categorie', DATE '2026-10-01', 800, 'acceptee', utilisateur_id, loisirs_id),
-           ('argent_disponible', DATE '2026-10-01', 5000, 'proposee', utilisateur_id, NULL),
-           ('epargne_insuffisante', DATE '2026-10-01', 3000, 'proposee', utilisateur_id, NULL),
-           ('argent_disponible', DATE '2026-11-01', 4000, 'proposee', utilisateur_id, NULL);
+    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
+                            id_utilisateur, id_categorie)
+    VALUES ('depassement_categorie', DATE '2026-10-01', 1200, 'acceptee', now(), utilisateur_id, alimentation_id),
+           ('depassement_categorie', DATE '2026-10-01', 800, 'acceptee', now(), utilisateur_id, loisirs_id),
+           ('argent_disponible', DATE '2026-10-01', 5000, 'proposee', NULL, utilisateur_id, NULL),
+           ('epargne_insuffisante', DATE '2026-10-01', 3000, 'proposee', NULL, utilisateur_id, NULL),
+           ('argent_disponible', DATE '2026-11-01', 4000, 'proposee', NULL, utilisateur_id, NULL);
     RAISE NOTICE 'OK : chaque règle, chaque catégorie et chaque mois a sa propre suggestion';
 
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -902,8 +905,9 @@ BEGIN
 END;
 $$;
 
--- 15. DD §4.2 et GR Auth : le lien qui désactive la double authentification compte les essais du mot de passe,
---     de 0 à 5. Aucun autre lien ne les compte.
+-- 15. DD §4.2 et GR Auth : les liens qui demandent le mot de passe (confirmation de l'inscription, changement d'adresse,
+--     désactivation de la double authentification) comptent ses essais, de 0 à 5. Les liens de récupération et de déblocage,
+--     qui ne demandent pas le mot de passe, ne les comptent pas.
 DO $$
 DECLARE
     utilisateur_id uuid;
@@ -924,10 +928,18 @@ BEGIN
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format('UPDATE jeton SET nb_essais_jeton = -1 WHERE id_jeton = %L', lien_id),
         '23514', 'un lien n''a jamais un nombre d''essais négatif');
+    INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, nb_essais_jeton, nouvel_email, id_utilisateur)
+    VALUES ('changement_email', repeat('1', 64), now() + interval '24 hours', 5, 'nouvelle@exemple.test', utilisateur_id),
+           ('confirmation_inscription', repeat('2', 64), now() + interval '24 hours', 5, NULL, utilisateur_id);
+    RAISE NOTICE 'OK : les liens de confirmation et de changement d''adresse comptent aussi jusqu''à 5 essais';
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format($sql$INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, nb_essais_jeton, id_utilisateur)
                     VALUES ('recuperation_mdp', repeat('f', 64), now(), 1, %L)$sql$, utilisateur_id),
-        '23514', 'seul le lien qui désactive la double authentification compte ses essais');
+        '23514', 'un lien de récupération ne compte aucun essai');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, nb_essais_jeton, id_utilisateur)
+                    VALUES ('deblocage', repeat('3', 64), now(), 1, %L)$sql$, utilisateur_id),
+        '23514', 'un lien de déblocage ne compte aucun essai');
 END;
 $$;
 
@@ -1193,7 +1205,181 @@ END;
 $$;
 
 
--- 24. SS §7 et MPD §3 : les fonctions SECURITY DEFINER cherchent les tables temporaires en dernier, et nomment le schéma
+-- 24. MPD §3 : les contraintes que la migration 002 ajoute. Une empreinte de mot de passe n'est jamais vide ; une suggestion
+--     n'a une date de réponse qu'une fois répondue ; seule une demande de récupération garde l'adresse IP de sa demande ;
+--     l'acceptation des CGU garde sa version et sa date ensemble.
+DO $$
+DECLARE
+    utilisateur_id uuid;
+BEGIN
+    SELECT identifiant INTO utilisateur_id FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur';
+
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('vide@exemple.test', '')$sql$,
+        '23514', 'une empreinte de mot de passe n''est jamais vide');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, id_utilisateur)
+                    VALUES ('argent_disponible', DATE '2025-01-01', 100, 'ignoree', %L)$sql$, utilisateur_id),
+        '23514', 'une suggestion répondue a toujours la date de sa réponse');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, date_statut_suggestion,
+                                            id_utilisateur)
+                    VALUES ('argent_disponible', DATE '2025-02-01', 100, now(), %L)$sql$, utilisateur_id),
+        '23514', 'une suggestion proposée n''a pas encore de date de réponse');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO demande_email (type_demande_email, adresse_ip_demande, id_utilisateur)
+                    VALUES ('deblocage', '192.0.2.30', %L)$sql$, utilisateur_id),
+        '23514', 'seule une demande de récupération garde l''adresse IP de sa demande');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, version_cgu_acceptee)
+             VALUES ('cgu-sans-date@exemple.test', 'empreinte', '2026-11-23')$sql$,
+        '23514', 'la version des CGU acceptée a toujours sa date d''acceptation');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, version_cgu_acceptee, date_acceptation_cgu)
+             VALUES ('cgu-vide@exemple.test', 'empreinte', '', now())$sql$,
+        '23514', 'la version des CGU acceptée n''est jamais vide');
+
+    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, version_cgu_acceptee, date_acceptation_cgu)
+    VALUES ('cgu-acceptees@exemple.test', 'empreinte', '2026-11-23', now());
+    RAISE NOTICE 'OK : un compte garde la version des CGU qu''il a acceptée, et sa date';
+END;
+$$;
+
+
+-- 25. DD §5.4 : une règle de classement appartient à l'utilisateur de sa catégorie, et un utilisateur n'a qu'une règle par
+--     libellé. Un autre utilisateur peut avoir une règle pour le même libellé.
+DO $$
+DECLARE
+    premier_id uuid;
+    second_id uuid;
+    categorie_du_premier uuid;
+    categorie_du_second uuid;
+BEGIN
+    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('regles-1@exemple.test', 'empreinte')
+    RETURNING id_utilisateur INTO premier_id;
+    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('regles-2@exemple.test', 'empreinte')
+    RETURNING id_utilisateur INTO second_id;
+    INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Courses', premier_id) RETURNING id_categorie INTO categorie_du_premier;
+    INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Courses', second_id) RETURNING id_categorie INTO categorie_du_second;
+
+    INSERT INTO regle_classement (libelle_regle, id_categorie, id_utilisateur) VALUES ('MARCHE', categorie_du_premier, premier_id);
+    INSERT INTO regle_classement (libelle_regle, id_categorie, id_utilisateur) VALUES ('MARCHE', categorie_du_second, second_id);
+    RAISE NOTICE 'OK : deux utilisateurs ont chacun leur règle pour le même libellé';
+
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO regle_classement (libelle_regle, id_categorie, id_utilisateur) VALUES ('MARCHE', %L, %L)$sql$,
+               categorie_du_premier, premier_id),
+        '23505', 'un utilisateur n''a qu''une règle par libellé');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO regle_classement (libelle_regle, id_categorie, id_utilisateur) VALUES ('PISCINE', %L, %L)$sql$,
+               categorie_du_second, premier_id),
+        '23503', 'une règle ne range jamais dans la catégorie d''un autre utilisateur');
+
+    DELETE FROM categorie WHERE id_categorie = categorie_du_premier;
+    ASSERT NOT EXISTS (SELECT 1 FROM regle_classement WHERE id_utilisateur = premier_id),
+        'ÉCHEC : la règle d''une catégorie supprimée est restée';
+    RAISE NOTICE 'OK : supprimer une catégorie supprime ses règles';
+END;
+$$;
+
+
+-- 26. SS §2, §6 et §7 : ce qui attend entre deux requêtes vit en base, pour toutes les instances de l'API. Une connexion attend
+--     5 codes au plus ; une autorisation bancaire ne renouvelle qu'une connexion de son utilisateur ; tout part avec le compte ;
+--     l'application ne modifie jamais un essai compté.
+DO $$
+DECLARE
+    utilisateur_id uuid;
+    autre_id uuid;
+    connexion_de_l_autre uuid;
+    connexion_a_renouveler uuid;
+BEGIN
+    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('attentes@exemple.test', 'empreinte')
+    RETURNING id_utilisateur INTO utilisateur_id;
+    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('attentes-autre@exemple.test', 'empreinte')
+    RETURNING id_utilisateur INTO autre_id;
+    INSERT INTO connexion_bancaire (id_connexion_externe, nom_banque, date_expiration_autorisation, id_utilisateur)
+    VALUES ('connexion-attentes', 'Banque de test', now() + interval '90 days', utilisateur_id)
+    RETURNING id_connexion INTO connexion_a_renouveler;
+    INSERT INTO connexion_bancaire (id_connexion_externe, nom_banque, date_expiration_autorisation, id_utilisateur)
+    VALUES ('connexion-autre', 'Banque de test', now() + interval '90 days', autre_id)
+    RETURNING id_connexion INTO connexion_de_l_autre;
+
+    INSERT INTO connexion_attente (empreinte_jeton_attente, empreinte_mdp_verifie, nb_codes_essayes, date_expiration_attente, id_utilisateur)
+    VALUES (repeat('4', 64), repeat('5', 64), 5, now() + interval '5 minutes', utilisateur_id);
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$UPDATE connexion_attente SET nb_codes_essayes = 6 WHERE empreinte_jeton_attente = repeat('4', 64)$sql$,
+        '23514', 'une connexion en attente essaie 5 codes au plus');
+
+    INSERT INTO secret_attente (id_utilisateur, secret_chiffre_attente, date_expiration_secret)
+    VALUES (utilisateur_id, 'k1$secret-chiffre', now() + interval '10 minutes');
+    INSERT INTO autorisation_attente (empreinte_state, nom_banque_attente, date_debut_attente, date_expiration_state,
+                                      id_connexion_renouvelee, id_utilisateur)
+    VALUES (repeat('6', 64), 'Banque de test', now(), now() + interval '15 minutes', connexion_a_renouveler, utilisateur_id);
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO autorisation_attente (empreinte_state, nom_banque_attente, date_debut_attente,
+                                                      date_expiration_state, id_connexion_renouvelee, id_utilisateur)
+                    VALUES (repeat('7', 64), 'Banque de test', now(), now() + interval '15 minutes', %L, %L)$sql$,
+               connexion_de_l_autre, utilisateur_id),
+        '23503', 'une autorisation ne renouvelle jamais la connexion d''un autre utilisateur');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO autorisation_attente (empreinte_state, nom_banque_attente, date_debut_attente,
+                                                      date_expiration_state, id_utilisateur)
+                    VALUES (repeat('8', 64), 'Banque de test', now(), now(), %L)$sql$, utilisateur_id),
+        '23514', 'une autorisation attend toujours après son début');
+
+    INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES (utilisateur_id, 'sacs'), (utilisateur_id, 'support');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES (%L, 'banque')$sql$, utilisateur_id),
+        '23514', 'un verrou porte sur un domaine connu');
+
+    INSERT INTO essai_limite (cle_limite, date_essai) VALUES (repeat('9', 64), now());
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$UPDATE essai_limite SET date_essai = now() - interval '2 hours'$sql$,
+        '42501', 'l''application ne modifie jamais un essai compté');
+
+    DELETE FROM connexion_bancaire WHERE id_connexion = connexion_a_renouveler;
+    ASSERT NOT EXISTS (SELECT 1 FROM autorisation_attente WHERE empreinte_state = repeat('6', 64)),
+        'ÉCHEC : le renouvellement d''une connexion supprimée attend encore';
+    RAISE NOTICE 'OK : supprimer une connexion efface le renouvellement qui l''attendait';
+
+    DELETE FROM utilisateur WHERE id_utilisateur = utilisateur_id;
+    ASSERT NOT EXISTS (SELECT 1 FROM connexion_attente WHERE id_utilisateur = utilisateur_id)
+        AND NOT EXISTS (SELECT 1 FROM secret_attente WHERE id_utilisateur = utilisateur_id)
+        AND NOT EXISTS (SELECT 1 FROM verrou_utilisateur WHERE id_utilisateur = utilisateur_id),
+        'ÉCHEC : une attente ou un verrou a survécu à l''effacement du compte';
+    RAISE NOTICE 'OK : les attentes et les verrous d''un compte partent avec lui';
+END;
+$$;
+
+
+-- 27. SS §6 : fn_compter_essai compte les essais d'une clé dans une fenêtre glissante. Au-delà de la limite, l'essai est
+--     refusé, avec le moment où le plus ancien sort de la fenêtre ; une autre clé a son propre compte.
+DO $$
+DECLARE
+    debut timestamptz := TIMESTAMPTZ '2026-11-23 10:00:00+00';
+    resultat record;
+BEGIN
+    FOR numero IN 1..3 LOOP
+        SELECT * INTO resultat FROM fn_compter_essai(repeat('a', 64), debut + numero * interval '1 minute', interval '1 hour', 3);
+        ASSERT resultat.accepte, 'ÉCHEC : un essai sous la limite est refusé';
+    END LOOP;
+
+    SELECT * INTO resultat FROM fn_compter_essai(repeat('a', 64), debut + interval '30 minutes', interval '1 hour', 3);
+    ASSERT NOT resultat.accepte, 'ÉCHEC : un essai au-delà de la limite est accepté';
+    ASSERT resultat.essai_libre = debut + interval '1 minute' + interval '1 hour',
+        'ÉCHEC : le refus ne dit pas quand le plus ancien essai sort de la fenêtre';
+
+    SELECT * INTO resultat FROM fn_compter_essai(repeat('b', 64), debut + interval '30 minutes', interval '1 hour', 3);
+    ASSERT resultat.accepte, 'ÉCHEC : une autre clé partage le compte de la première';
+
+    SELECT * INTO resultat FROM fn_compter_essai(repeat('a', 64), debut + interval '61 minutes' + interval '1 second', interval '1 hour', 3);
+    ASSERT resultat.accepte, 'ÉCHEC : la fenêtre ne glisse pas : l''essai le plus ancien compte encore';
+    RAISE NOTICE 'OK : fn_compter_essai compte dans une fenêtre glissante, clé par clé, et dit quand réessayer';
+END;
+$$;
+
+
+-- 28. SS §7 et MPD §3 : toutes les fonctions du schéma cherchent les tables temporaires en dernier, et nomment le schéma
 --     de leurs tables. L'application crée ici des tables temporaires aux noms des vraies tables, avec un déclencheur
 --     piégé, puis lance les deux fonctions : le piège ne doit jamais s'exécuter, sinon le code de l'application tournerait
 --     avec les droits du propriétaire du script. Cette section est la dernière : ses tables temporaires cachent les
@@ -1205,10 +1391,9 @@ BEGIN
         FROM pg_proc p
         JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'public'
-          AND p.prosecdef
           AND NOT ('search_path=public, pg_temp' = ANY (coalesce(p.proconfig, '{}')))),
-        'ÉCHEC : une fonction SECURITY DEFINER ne cherche pas les tables temporaires en dernier';
-    RAISE NOTICE 'OK : chaque fonction SECURITY DEFINER cherche les tables temporaires en dernier';
+        'ÉCHEC : une fonction du schéma public ne cherche pas les tables temporaires en dernier';
+    RAISE NOTICE 'OK : chaque fonction du schéma public, déclencheurs compris, cherche les tables temporaires en dernier';
 END;
 $$;
 
@@ -1250,11 +1435,41 @@ BEGIN
     ASSERT NOT EXISTS (SELECT 1 FROM pg_temp.pieges_declenches),
         'ÉCHEC : une table temporaire a pris la place d''une vraie table, et son déclencheur a tourné avec les droits de '
         || (SELECT droits_utilises FROM pg_temp.pieges_declenches LIMIT 1);
-    RAISE NOTICE 'OK : une table temporaire de l''application ne prend jamais la place d''une vraie table';
+    RAISE NOTICE 'OK : dans les fonctions SECURITY DEFINER, une table temporaire ne prend pas la place d''une vraie table';
 END;
 $$;
 
-DROP TABLE pg_temp.evenement_securite, pg_temp.sac, pg_temp.mouvement_sac, pg_temp.pieges_declenches;
+-- Les déclencheurs tournent avec les droits de l'application : une table temporaire à leurs noms ne doit ni contourner le
+-- refus de désactiver une alerte de sécurité (type_alerte), ni détourner l'effacement des mouvements d'un sac supprimé
+-- (mouvement_sac, déjà piégée ci-dessus).
+DISCARD PLANS;
+CREATE TEMP TABLE type_alerte (code_type_alerte VARCHAR(30), est_desactivable BOOLEAN);
+INSERT INTO pg_temp.type_alerte VALUES ('nouvel_appareil', TRUE);
+DO $$
+DECLARE
+    compte_id uuid;
+    sac_id uuid;
+BEGIN
+    INSERT INTO public.utilisateur (email_utilisateur, mot_de_passe_hash)
+    VALUES ('test-declencheurs-temporaires@exemple.test', 'empreinte')
+    RETURNING id_utilisateur INTO compte_id;
+
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO public.parametrer (id_utilisateur, code_type_alerte, alerte_activee)
+                    VALUES (%L, 'nouvel_appareil', FALSE)$sql$, compte_id),
+        'P0001', 'une table temporaire type_alerte ne permet pas de désactiver une alerte de sécurité');
+
+    INSERT INTO public.sac (nom_sac, id_utilisateur) VALUES ('Piège', compte_id) RETURNING id_sac INTO sac_id;
+    INSERT INTO public.mouvement_sac (montant_mouvement, id_sac_arrivee) VALUES (500, sac_id);
+    DELETE FROM public.sac WHERE id_sac = sac_id;
+    ASSERT NOT EXISTS (SELECT 1 FROM public.mouvement_sac WHERE id_sac_arrivee = sac_id)
+        AND NOT EXISTS (SELECT 1 FROM pg_temp.pieges_declenches),
+        'ÉCHEC : une table temporaire mouvement_sac a détourné l''effacement des mouvements du sac supprimé';
+    RAISE NOTICE 'OK : une table temporaire mouvement_sac ne détourne pas l''effacement des mouvements d''un sac supprimé';
+END;
+$$;
+
+DROP TABLE pg_temp.evenement_securite, pg_temp.sac, pg_temp.mouvement_sac, pg_temp.pieges_declenches, pg_temp.type_alerte;
 
 \echo
 \echo 'Tous les tests sont passés. La transaction est annulée : la base reste vide.'

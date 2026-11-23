@@ -103,7 +103,7 @@ public class TransactionCategoryChangeService
 
             if (rule == null)
             {
-                transactionRepository.PrepareRule(new CategorizationRule { Label = ruleLabel, CategoryId = category.Id });
+                transactionRepository.PrepareRule(new CategorizationRule(ruleLabel, category.Id, userId));
             }
             else
             {

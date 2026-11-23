@@ -10,9 +10,11 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 using WalletFlow.Api.Authentication;
+using WalletFlow.Api.BackgroundTasks;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Controllers;
 using WalletFlow.Application.AccountRecovery;
+using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Emails;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Security;
@@ -20,6 +22,7 @@ using WalletFlow.Application.TwoFactorAuthentication;
 using WalletFlow.Application.UserSessions;
 using WalletFlow.Infrastructure.Emails;
 using WalletFlow.Infrastructure.Persistence.Repositories;
+using WalletFlow.Infrastructure.Persistence.Waiting;
 using WalletFlow.Infrastructure.Security;
 using WalletFlow.Tests.Fakes;
 using static WalletFlow.Tests.Api.LoginRequestTestValues;
@@ -468,8 +471,11 @@ public class UserSessionEndpointTests
         Assert.IsType<TwoFactorAuthenticationRepository>(scope.ServiceProvider.GetRequiredService<ITwoFactorAuthenticationRepository>());
         Assert.IsType<OtpNetAuthenticatorCodeTool>(scope.ServiceProvider.GetRequiredService<IAuthenticatorCodeTool>());
         Assert.IsType<AesGcmTotpSecretProtector>(scope.ServiceProvider.GetRequiredService<ITotpSecretProtector>());
-        Assert.IsType<InMemoryWaitingLoginStore>(scope.ServiceProvider.GetRequiredService<IWaitingLoginStore>());
-        Assert.IsType<InMemoryWaitingSecretStore>(scope.ServiceProvider.GetRequiredService<IWaitingSecretStore>());
+        Assert.IsType<DatabaseWaitingLoginStore>(scope.ServiceProvider.GetRequiredService<IWaitingLoginStore>());
+        Assert.IsType<DatabaseWaitingSecretStore>(scope.ServiceProvider.GetRequiredService<IWaitingSecretStore>());
+        Assert.IsType<DatabaseBankAuthorizationStore>(scope.ServiceProvider.GetRequiredService<IBankAuthorizationStore>());
+        Assert.IsType<DatabaseAttemptCounter>(scope.ServiceProvider.GetRequiredService<IAttemptCounter>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<DatabaseBackgroundTaskLocks>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<TwoFactorLoginService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<TwoFactorActivationService>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<TwoFactorDeactivationService>());
@@ -482,7 +488,7 @@ public class UserSessionEndpointTests
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<EmailRequestProcessingService>());
         Assert.IsType<EmailRequestRepository>(scope.ServiceProvider.GetRequiredService<IEmailRequestRepository>());
         Assert.IsType<FrenchSecurityAlertEmails>(scope.ServiceProvider.GetRequiredService<ISecurityAlertEmails>());
-        Assert.IsType<InMemoryPasswordRecoveryRequestLimiter>(scope.ServiceProvider.GetRequiredService<IPasswordRecoveryRequestLimiter>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<WaitingStateCleanupService>());
     }
 
     // Le nom de l'en-tête est un contrat avec le site : il ne doit pas changer sans qu'on le voie.

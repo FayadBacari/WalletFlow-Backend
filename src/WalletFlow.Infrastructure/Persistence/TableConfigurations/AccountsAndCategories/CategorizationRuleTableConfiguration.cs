@@ -18,6 +18,7 @@ public class CategorizationRuleTableConfiguration : IEntityTypeConfiguration<Cat
 
         builder.Property(nameof(CategorizationRule.Label)).HasColumnName("libelle_regle");
         builder.Property(nameof(CategorizationRule.CategoryId)).HasColumnName("id_categorie");
+        builder.Property(nameof(CategorizationRule.UserId)).HasColumnName("id_utilisateur");
 
         // Une règle n'a plus d'objet sans sa catégorie : elle disparaît avec elle (ON DELETE CASCADE).
         builder.HasOne<Category>().WithMany()

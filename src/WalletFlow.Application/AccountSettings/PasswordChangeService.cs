@@ -1,4 +1,3 @@
-using System.Net;
 using WalletFlow.Application.Emails;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
@@ -14,38 +13,32 @@ namespace WalletFlow.Application.AccountSettings;
 // aucune session ne peut survivre au changement, même si le serveur s'arrête au mauvais moment.
 public class PasswordChangeService
 {
-    private readonly IUserAccountRepository accountRepository;
     private readonly IUserSessionRepository sessionRepository;
     private readonly IEmailRequestRepository emailRequests;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
     private readonly AccountIdentityCheckingService identityChecking;
-    private readonly IPasswordHasher passwordHasher;
-    private readonly IBreachedPasswordChecker breachedPasswordChecker;
+    private readonly NewPasswordPolicy newPasswordPolicy;
     private readonly ISecureTokenGenerator tokenGenerator;
     private readonly TimeProvider clock;
 
     // Reçoit les outils dont le changement de mot de passe a besoin.
     public PasswordChangeService(
-        IUserAccountRepository accountRepository,
         IUserSessionRepository sessionRepository,
         IEmailRequestRepository emailRequests,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
         AccountIdentityCheckingService identityChecking,
-        IPasswordHasher passwordHasher,
-        IBreachedPasswordChecker breachedPasswordChecker,
+        NewPasswordPolicy newPasswordPolicy,
         ISecureTokenGenerator tokenGenerator,
         TimeProvider clock)
     {
-        this.accountRepository = accountRepository;
         this.sessionRepository = sessionRepository;
         this.emailRequests = emailRequests;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
         this.identityChecking = identityChecking;
-        this.passwordHasher = passwordHasher;
-        this.breachedPasswordChecker = breachedPasswordChecker;
+        this.newPasswordPolicy = newPasswordPolicy;
         this.tokenGenerator = tokenGenerator;
         this.clock = clock;
     }
@@ -55,115 +48,83 @@ public class PasswordChangeService
     public async Task<PasswordChangeResult> ChangeAsync(PasswordChangeAttempt attempt, CancellationToken cancellationToken = default)
     {
         var normalizedNewPassword = PasswordRules.Normalize(attempt.NewPassword);
-        if (!PasswordRules.IsValid(normalizedNewPassword))
+        var refusal = await newPasswordPolicy.FindRefusalAsync(normalizedNewPassword, cancellationToken);
+
+        if (refusal == NewPasswordRefusal.BreaksRules)
         {
             return new PasswordChangeResult.NewPasswordBreaksRules();
         }
 
-        if (await breachedPasswordChecker.IsBreachedAsync(normalizedNewPassword, cancellationToken))
+        if (refusal == NewPasswordRefusal.Breached)
         {
             return new PasswordChangeResult.NewPasswordBreached();
         }
 
-        var account = await accountRepository.FindByIdAsync(attempt.UserId, cancellationToken);
+        var account = await identityChecking.FindAccountAsync(attempt.UserId, cancellationToken);
         if (account == null)
         {
             return new PasswordChangeResult.WrongPassword();
         }
 
-        // Lus avant la vérification : l'enregistrement contrôlera que le mot de passe et le secret vérifiés sont toujours les bons.
-        var checkedPasswordHash = account.PasswordHash;
-        var checkedTotpSecret = account.EncryptedTotpSecret;
-
-        var identityCheck = await identityChecking.CheckAsync(account, attempt.CurrentPassword, attempt.Code, cancellationToken);
-        if (!identityCheck.IsConfirmed)
+        var check = await identityChecking.CheckAsync(account, attempt.CurrentPassword, attempt.Code, SecurityEventType.PasswordChange, attempt.IpAddress, cancellationToken);
+        if (check.IsLimitReached)
         {
-            return await RefuseAsync(account, attempt.IpAddress, cancellationToken);
+            return new PasswordChangeResult.TooManyPasswordChecks();
+        }
+
+        if (check.Identity is not CheckedIdentity identity)
+        {
+            return AnswerRefusal(check.IsTwoFactorEnabled);
         }
 
         var newSessionToken = tokenGenerator.GenerateToken();
-        var change = new NewPasswordToSave
-        {
-            UserId = account.Id,
-            CheckedPasswordHash = checkedPasswordHash,
-            CheckedTotpSecret = checkedTotpSecret,
-            BackupCodeId = identityCheck.BackupCodeId,
-            AuthenticatorStep = identityCheck.AuthenticatorStep,
-            NewPasswordHash = await passwordHasher.HashAsync(normalizedNewPassword, cancellationToken),
-            NewSessionTokenHash = newSessionToken.Hash,
-            IpAddress = attempt.IpAddress
-        };
+        var newPasswordHash = await newPasswordPolicy.HashAsync(normalizedNewPassword, cancellationToken);
 
-        var saved = await savingService.SaveWithRetriesAsync(() => PrepareNewPasswordAsync(change, cancellationToken), false, cancellationToken);
+        var saved = await savingService.SaveWithRetriesAsync(
+            () => PrepareNewPasswordAsync(identity, newPasswordHash, newSessionToken.Hash, cancellationToken),
+            false,
+            cancellationToken);
         if (!saved)
         {
-            return await RefuseAsync(account, attempt.IpAddress, cancellationToken);
+            await identityChecking.RecordRefusalAsync(identity, SecurityEventType.PasswordChange);
+            return AnswerRefusal(identity.IsTwoFactorEnabled);
         }
 
         return new PasswordChangeResult.Changed { SessionToken = newSessionToken.Token };
     }
 
-    // Un passage : lit le compte, vérifie que ce qui vient d'être contrôlé est toujours valable, puis prépare en une fois
+    // Un passage : relit le compte, vérifie que ce qui vient d'être contrôlé est toujours valable, puis prépare en une fois
     // le nouveau mot de passe, le code utilisé s'il y en a un, la fermeture de toutes les sessions,
     // la nouvelle session en cours, l'événement du journal et l'alerte du changement (GR Notif).
     // Donne faux si une récupération ou un autre changement est passé.
-    private async Task<PreparedChanges<bool>> PrepareNewPasswordAsync(NewPasswordToSave change, CancellationToken cancellationToken = default)
+    private async Task<PreparedChanges<bool>> PrepareNewPasswordAsync(
+        CheckedIdentity identity,
+        string newPasswordHash,
+        string newSessionTokenHash,
+        CancellationToken cancellationToken = default)
     {
-        var account = await accountRepository.FindByIdAsync(change.UserId, cancellationToken);
-        if (account == null
-            || account.PasswordHash != change.CheckedPasswordHash
-            || account.EncryptedTotpSecret != change.CheckedTotpSecret)
-        {
-            return PreparedChanges<bool>.NothingToSave(false);
-        }
-
-        if (!await identityChecking.TryPrepareCodeUseAsync(account, change.BackupCodeId, change.AuthenticatorStep, change.IpAddress, cancellationToken))
+        var account = await identityChecking.FindUnchangedAccountAsync(identity, cancellationToken);
+        if (account == null || !await identityChecking.TryPrepareCodeUseAsync(account, identity, cancellationToken))
         {
             return PreparedChanges<bool>.NothingToSave(false);
         }
 
         var now = clock.GetUtcNow().UtcDateTime;
 
-        account.ReplacePasswordHash(change.NewPasswordHash);
-        await sessionRepository.PrepareAllSessionsRemovalAsync(change.UserId, cancellationToken);
+        account.ReplacePasswordHash(newPasswordHash);
+        await sessionRepository.PrepareAllSessionsRemovalAsync(identity.UserId, cancellationToken);
         // La nouvelle session repart pour 12 heures : le mot de passe vient d'être redemandé.
-        sessionRepository.PrepareSession(new UserSession
-        {
-            Id = change.NewSessionTokenHash,
-            CreatedAt = now,
-            LastActivityAt = now,
-            UserId = change.UserId
-        });
-        securityJournal.PrepareEvent(SecurityEventType.PasswordChange, SecurityEventResult.Success, change.UserId, change.IpAddress);
-        emailRequests.PrepareRequest(EmailRequest.ForPasswordChange(change.UserId, change.IpAddress, now));
+        sessionRepository.PrepareSession(new UserSession(newSessionTokenHash, identity.UserId, now));
+        securityJournal.PrepareEvent(SecurityEventType.PasswordChange, SecurityEventResult.Success, identity.UserId, identity.IpAddress);
+        emailRequests.PrepareRequest(EmailRequest.ForPasswordChange(identity.UserId, now));
 
         return PreparedChanges<bool>.SaveThenReturn(true);
     }
 
-    // Note le refus dans le journal. Avec la double authentification, un mauvais mot de passe et un mauvais code reçoivent
-    // le même refus : une session volée ne peut pas servir à tester des mots de passe un par un.
-    private async Task<PasswordChangeResult> RefuseAsync(User account, IPAddress? ipAddress, CancellationToken cancellationToken = default)
+    // Avec la double authentification, un mauvais mot de passe et un mauvais code reçoivent le même refus : une session volée ne
+    // peut pas servir à tester des mots de passe un par un.
+    private static PasswordChangeResult AnswerRefusal(bool isTwoFactorEnabled)
     {
-        await securityJournal.SaveEventNowAsync(SecurityEventType.PasswordChange, SecurityEventResult.Failure, account.Id, ipAddress);
-
-        if (account.IsTwoFactorEnabled)
-        {
-            return new PasswordChangeResult.WrongPasswordOrCode();
-        }
-
-        return new PasswordChangeResult.WrongPassword();
-    }
-
-    // Ce qu'un passage doit enregistrer, et ce qui a été vérifié avant.
-    private sealed class NewPasswordToSave
-    {
-        public required Guid UserId { get; init; }
-        public required string CheckedPasswordHash { get; init; }
-        public required string? CheckedTotpSecret { get; init; }
-        public required Guid? BackupCodeId { get; init; }
-        public required long? AuthenticatorStep { get; init; }
-        public required string NewPasswordHash { get; init; }
-        public required string NewSessionTokenHash { get; init; }
-        public required IPAddress? IpAddress { get; init; }
+        return isTwoFactorEnabled ? new PasswordChangeResult.WrongPasswordOrCode() : new PasswordChangeResult.WrongPassword();
     }
 }

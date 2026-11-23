@@ -13,13 +13,15 @@ public class AccountDeletionBackgroundService : RecurringBackgroundService
 
     private readonly ILogger<AccountDeletionBackgroundService> logger;
 
-    // Reçoit de quoi créer un accès à la base pour chaque étape, l'horloge, le bilan de santé des tâches et le journal technique.
+    // Reçoit de quoi créer un accès à la base pour chaque étape, les verrous des tâches, l'horloge, le bilan de santé des tâches
+    // et le journal technique.
     public AccountDeletionBackgroundService(
         IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
         TimeProvider clock,
         BackgroundTaskHealth health,
         ILogger<AccountDeletionBackgroundService> logger)
-        : base(scopeFactory, clock, PassInterval, health)
+        : base(scopeFactory, locks, clock, PassInterval, health)
     {
         this.logger = logger;
     }

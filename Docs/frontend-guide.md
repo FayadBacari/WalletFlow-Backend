@@ -2,7 +2,7 @@
 
 Ce guide dit ce que le site doit savoir pour appeler l'API de WalletFlow. Le détail de chaque route (ses champs, sa réponse réussie et tous ses refus) est dans la description OpenAPI (§10).
 
-Il vise le site web : l'application mobile n'existe pas encore (`gestion-rules.md`, Alertes). « SS » désigne la stratégie de sécurité (`security-strategy.md`).
+Il vise le site web : l'application mobile n'existe pas encore (`gestion-rules.md`, Notifications). « SS » désigne la stratégie de sécurité (`security-strategy.md`).
 
 
 ## 1. Même origine et HTTPS
@@ -27,6 +27,8 @@ Il vise le site web : l'application mobile n'existe pas encore (`gestion-rules.m
 
 
 ## 2. Connexion et session
+
+**Inscription** : `POST /api/account/register` avec `{ email, password, acceptsTerms, confirmsAdult }`. Les deux cases, « J'accepte les conditions générales » et « J'ai au moins 18 ans », doivent être cochées : sinon, l'API répond 400 avec une erreur sous la clé `acceptsTerms` ou `confirmsAdult`. L'API garde la version des conditions acceptées et sa date (CGU §1).
 
 1. `POST /api/account/login` avec `{ email, password }`. La réponse donne `{ message, isTwoFactorCodeRequired, isDeletionCancelled }`.
 2. Si `isTwoFactorCodeRequired` vaut `true`, la connexion attend le code : `POST /api/account/login/two-factor` avec `{ code }`, le code de l'application d'authentification ou un code de secours.
@@ -84,7 +86,8 @@ Les e-mails et la banque renvoient l'utilisateur vers sept pages du site, à l'a
 - **Un montant est un nombre entier de centimes**, écrit comme un nombre JSON. L'API refuse `"3000"` écrit comme un texte (SS §5).
 - Une date s'écrit `AAAA-MM-JJ`. Une date avec une heure est en UTC, au format ISO 8601 : convertis-la à l'heure de l'utilisateur pour l'afficher.
 - Les valeurs des listes s'écrivent en texte, en camelCase : `inProgress`, `inError`, `notConfirmed`.
-- Les opérations et l'historique d'un sac arrivent par pages de 50, numérotées de 1 à 10 000.
+- Les opérations et l'historique d'un sac arrivent par pages de 50, numérotées de 1 à 200. Les opérations plus anciennes se
+  retrouvent en filtrant par dates.
 - Les valeurs passées dans l'adresse s'écrivent comme les champs du JSON, et OpenAPI les nomme ainsi : `?from=2026-11-01&to=2026-11-30&accountId=…`. Une valeur refusée revient sous ce même nom dans `errors`.
 
 
@@ -120,14 +123,17 @@ La description OpenAPI dit, route par route, lesquels de ces codes elle peut don
 
 Au-delà d'une limite, l'API répond 429 avec l'en-tête `Retry-After`.
 
-| Limite                 | Valeur                                 | Routes                                                                                                               |
-|------------------------|----------------------------------------|----------------------------------------------------------------------------------------------------------------------|
-| Toutes les requêtes    | 600 par minute et par adresse IP       | Toutes                                                                                                               |
-| Lectures coûteuses     | 60 par minute et par session, ensemble | `GET /api/transactions`, `/api/charts/*`, `/api/bags`, `/api/bags/{bagId}/movements`, `/api/suggestions`             |
-| Banque                 | 20 par heure et par session, ensemble  | `GET /api/banks`, `POST /api/bank-connections`, `…/renew`, `…/finish`, `DELETE /api/bank-connections/{connectionId}` |
-| Mise à jour des soldes | 1 par minute et par utilisateur        | `POST /api/bank-connections/refresh`                                                                                 |
+| Limite                   | Valeur                                     | Routes                                                                                                                 |
+|--------------------------|--------------------------------------------|------------------------------------------------------------------------------------------------------------------------|
+| Toutes les requêtes      | 600 par minute et par adresse IP           | Toutes                                                                                                                 |
+| Lectures coûteuses       | 60 par minute et par utilisateur, ensemble | `GET /api/transactions`, `/api/charts/*`, `/api/bags`, `/api/bags/{bagId}/movements`, `/api/suggestions`               |
+| Banque                   | 20 par heure et par utilisateur, ensemble  | `GET /api/banks`, `POST /api/bank-connections`, `…/renew`, `…/finish`, `DELETE /api/bank-connections/{connectionId}`   |
+| Mise à jour des soldes   | 1 par minute et par utilisateur            | `POST /api/bank-connections/refresh`                                                                                   |
+| Mots de passe redemandés | 10 par heure et par compte, ensemble       | `POST /api/account/password`, `/email`, `/export`, `/delete`, `/two-factor/start-activation`, `/two-factor/deactivate` |
 
-**À chaque ouverture de l'application**, appelle `POST /api/bank-connections/refresh` pour mettre les soldes à jour (`gestion-rules.md`, Connexion bancaire). Évite d'appeler deux fois la même lecture coûteuse, par exemple quand une page s'affiche deux fois.
+Chaque limite compte dans une fenêtre glissante : `Retry-After` donne le moment exact où un essai se libère. Une limite par utilisateur suit le compte, même avec plusieurs sessions ouvertes.
+
+**À chaque ouverture de l'application**, appelle `POST /api/bank-connections/refresh` pour mettre les soldes à jour (`gestion-rules.md`, Comptes Bancaires). Évite d'appeler deux fois la même lecture coûteuse, par exemple quand une page s'affiche deux fois.
 
 Les autres limites, propres à une action (inscription, mot de passe oublié…), sont dans SS §6.
 

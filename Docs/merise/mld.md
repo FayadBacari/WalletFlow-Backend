@@ -19,6 +19,8 @@
 | date_demande_suppression |        |
 | dernier_mois_suggestions |        |
 | dernier_pas_totp         |        |
+| version_cgu_acceptee     |        |
+| date_acceptation_cgu     |        |
 
 | CODE_SECOURS                  | Clé              |
 |-------------------------------|------------------|
@@ -70,6 +72,7 @@
 | nom_banque                   |                  |
 | statut_connexion             |                  |
 | date_expiration_autorisation |                  |
+| date_mise_a_jour_fond        |                  |
 | #id_utilisateur              | FK → UTILISATEUR |
 
 | COMPTE_BANCAIRE   | Clé                       |
@@ -81,13 +84,13 @@
 | date_solde        |                           |
 | #id_connexion     | FK → CONNEXION_BANCAIRE   |
 
-| CATEGORIE            | Clé                                 |
-|----------------------|-------------------------------------|
-| **id_categorie**     | PK                                  |
-| nom_categorie        |                                     |
-| budget_mensuel       |                                     |
-| est_categorie_autres | Vrai une seule fois par utilisateur |
-| #id_utilisateur      | FK → UTILISATEUR                    |
+| CATEGORIE            | Clé                                    |
+|----------------------|----------------------------------------|
+| **id_categorie**     | PK                                     |
+| nom_categorie        | Unique sans casse avec #id_utilisateur |
+| budget_mensuel       |                                        |
+| est_categorie_autres | Vrai une seule fois par utilisateur    |
+| #id_utilisateur      | FK → UTILISATEUR                       |
 
 | TRANSACTION            | Clé                    |
 |------------------------|------------------------|
@@ -100,11 +103,12 @@
 | #id_compte             | FK → COMPTE_BANCAIRE   |
 | #id_categorie          | FK → CATEGORIE         |
 
-| REGLE_CLASSEMENT        | Clé            |
-|-------------------------|----------------|
-| **id_regle_classement** | PK             |
-| libelle_regle           |                |
-| #id_categorie           | FK → CATEGORIE |
+| REGLE_CLASSEMENT        | Clé                                     |
+|-------------------------|-----------------------------------------|
+| **id_regle_classement** | PK                                      |
+| libelle_regle           | Unique avec #id_utilisateur             |
+| #id_categorie           | FK → CATEGORIE, avec #id_utilisateur    |
+| #id_utilisateur         | FK → UTILISATEUR, celui de la catégorie |
 
 | SAC              | Clé              |
 |------------------|------------------|
@@ -114,16 +118,16 @@
 | date_objectif    |                  |
 | #id_utilisateur  | FK → UTILISATEUR |
 
-| SUGGESTION             | Clé                         |
-|------------------------|-----------------------------|
-| **id_suggestion**      | PK                          |
-| regle_suggestion       |                             |
-| mois_suggestion        |                             |
-| economie_mensuelle     |                             |
-| statut_suggestion      |                             |
-| date_statut_suggestion |                             |
-| #id_utilisateur        | FK → UTILISATEUR            |
-| #id_categorie          | FK → CATEGORIE, facultative |
+| SUGGESTION             | Clé                                                                 |
+|------------------------|---------------------------------------------------------------------|
+| **id_suggestion**      | PK                                                                  |
+| regle_suggestion       | Unique avec #id_utilisateur et mois_suggestion, sauf le dépassement |
+| mois_suggestion        | Unique avec #id_utilisateur et #id_categorie pour le dépassement    |
+| economie_mensuelle     |                                                                     |
+| statut_suggestion      |                                                                     |
+| date_statut_suggestion |                                                                     |
+| #id_utilisateur        | FK → UTILISATEUR                                                    |
+| #id_categorie          | FK → CATEGORIE, facultative                                         |
 
 | MOUVEMENT_SAC     | Clé                                  |
 |-------------------|--------------------------------------|
@@ -146,17 +150,17 @@
 | **#code_type_alerte** | PK, FK → TYPE_ALERTE |
 | alerte_activee        |                      |
 
-| ALERTE            | Clé                                          |
-|-------------------|----------------------------------------------|
-| **id_alerte**     | PK                                           |
-| date_alerte       |                                              |
-| mois_alerte       |                                              |
-| seuil_alerte      |                                              |
-| #id_utilisateur   | FK → UTILISATEUR                             |
-| #code_type_alerte | FK → TYPE_ALERTE                             |
-| #id_categorie     | FK → CATEGORIE, facultative                  |
-| #id_sac           | FK → SAC, facultative, unique                |
-| #id_connexion     | FK → CONNEXION_BANCAIRE, facultative, unique |
+| ALERTE            | Clé                                                     |
+|-------------------|---------------------------------------------------------|
+| **id_alerte**     | PK                                                      |
+| date_alerte       |                                                         |
+| mois_alerte       | Unique avec #id_utilisateur pour une suggestion         |
+| seuil_alerte      | Unique avec #id_categorie et mois_alerte pour un budget |
+| #id_utilisateur   | FK → UTILISATEUR                                        |
+| #code_type_alerte | FK → TYPE_ALERTE                                        |
+| #id_categorie     | FK → CATEGORIE, facultative                             |
+| #id_sac           | FK → SAC, facultative, unique                           |
+| #id_connexion     | FK → CONNEXION_BANCAIRE, facultative, unique            |
 
 | DEMANDE_EMAIL         | Clé                                       |
 |-----------------------|-------------------------------------------|
@@ -187,35 +191,76 @@
 | date_reponse    |                      |
 | #id_demande     | FK → DEMANDE_SUPPORT |
 
-| Relation           | Clé étrangère       | Référence          | Obligatoire  | Association  |
-|--------------------|---------------------|--------------------|--------------|--------------|
-| CODE_SECOURS       | id_utilisateur      | UTILISATEUR        | Oui          | OBTENIR      |
-| JETON              | id_utilisateur      | UTILISATEUR        | Oui          | DEMANDER     |
-| APPAREIL           | id_utilisateur      | UTILISATEUR        | Oui          | UTILISER     |
-| SESSION            | id_utilisateur      | UTILISATEUR        | Oui          | OUVRIR       |
-| EVENEMENT_SECURITE | id_utilisateur      | UTILISATEUR        | Non          | TRACER       |
-| EVENEMENT_SECURITE | id_utilisateur_vise | UTILISATEUR        | Non          | CONCERNER    |
-| CONNEXION_BANCAIRE | id_utilisateur      | UTILISATEUR        | Oui          | AUTORISER    |
-| COMPTE_BANCAIRE    | id_connexion        | CONNEXION_BANCAIRE | Oui          | FOURNIR      |
-| CATEGORIE          | id_utilisateur      | UTILISATEUR        | Oui          | DISPOSER     |
-| TRANSACTION        | id_compte           | COMPTE_BANCAIRE    | Oui          | CONTENIR     |
-| TRANSACTION        | id_categorie        | CATEGORIE          | Oui          | CLASSER      |
-| REGLE_CLASSEMENT   | id_categorie        | CATEGORIE          | Oui          | VISER        |
-| SAC                | id_utilisateur      | UTILISATEUR        | Oui          | DETENIR      |
-| SUGGESTION         | id_utilisateur      | UTILISATEUR        | Oui          | RECEVOIR     |
-| SUGGESTION         | id_categorie        | CATEGORIE          | Non          | PORTER_SUR   |
-| MOUVEMENT_SAC      | id_sac_depart       | SAC                | Non          | DEBITER      |
-| MOUVEMENT_SAC      | id_sac_arrivee      | SAC                | Non          | CREDITER     |
-| MOUVEMENT_SAC      | id_suggestion       | SUGGESTION         | Non (unique) | GENERER      |
-| PARAMETRER         | id_utilisateur      | UTILISATEUR        | Oui          | PARAMETRER   |
-| PARAMETRER         | code_type_alerte    | TYPE_ALERTE        | Oui          | PARAMETRER   |
-| ALERTE             | id_utilisateur      | UTILISATEUR        | Oui          | PREVENIR     |
-| ALERTE             | code_type_alerte    | TYPE_ALERTE        | Oui          | CORRESPONDRE |
-| ALERTE             | id_categorie        | CATEGORIE          | Non          | SURVEILLER   |
-| ALERTE             | id_sac              | SAC                | Non (unique) | ATTEINDRE    |
-| ALERTE             | id_connexion        | CONNEXION_BANCAIRE | Non (unique) | RAPPELER     |
-| DEMANDE_EMAIL      | id_utilisateur      | UTILISATEUR        | Non          | ATTENDRE     |
-| DEMANDE_EMAIL      | id_alerte           | ALERTE             | Non (unique) | ANNONCER     |
-| DEMANDE_EMAIL      | id_reponse          | REPONSE_SUPPORT    | Non (unique) | TRANSMETTRE  |
-| DEMANDE_SUPPORT    | id_utilisateur      | UTILISATEUR        | Non          | EMETTRE      |
-| REPONSE_SUPPORT    | id_demande          | DEMANDE_SUPPORT    | Oui          | REPONDRE     |
+| CONNEXION_ATTENTE           | Clé              |
+|-----------------------------|------------------|
+| **empreinte_jeton_attente** | PK               |
+| empreinte_mdp_verifie       |                  |
+| nb_codes_essayes            |                  |
+| date_expiration_attente     |                  |
+| #id_utilisateur             | FK → UTILISATEUR |
+
+| SECRET_ATTENTE         | Clé                  |
+|------------------------|----------------------|
+| **#id_utilisateur**    | PK, FK → UTILISATEUR |
+| secret_chiffre_attente |                      |
+| date_expiration_secret |                      |
+
+| AUTORISATION_ATTENTE     | Clé                                                        |
+|--------------------------|------------------------------------------------------------|
+| **empreinte_state**      | PK                                                         |
+| nom_banque_attente       |                                                            |
+| date_debut_attente       |                                                            |
+| date_expiration_state    |                                                            |
+| #id_connexion_renouvelee | FK → CONNEXION_BANCAIRE, avec #id_utilisateur, facultative |
+| #id_utilisateur          | FK → UTILISATEUR                                           |
+
+| ESSAI_LIMITE | Clé |
+|--------------|-----|
+| **id_essai** | PK  |
+| cle_limite   |     |
+| date_essai   |     |
+
+| VERROU_UTILISATEUR  | Clé                  |
+|---------------------|----------------------|
+| **#id_utilisateur** | PK, FK → UTILISATEUR |
+| **domaine_verrou**  | PK                   |
+| version_verrou      |                      |
+
+| Relation             | Clé étrangère           | Référence          | Obligatoire  | Association  |
+|----------------------|-------------------------|--------------------|--------------|--------------|
+| CODE_SECOURS         | id_utilisateur          | UTILISATEUR        | Oui          | OBTENIR      |
+| JETON                | id_utilisateur          | UTILISATEUR        | Oui          | DEMANDER     |
+| APPAREIL             | id_utilisateur          | UTILISATEUR        | Oui          | UTILISER     |
+| SESSION              | id_utilisateur          | UTILISATEUR        | Oui          | OUVRIR       |
+| EVENEMENT_SECURITE   | id_utilisateur          | UTILISATEUR        | Non          | TRACER       |
+| EVENEMENT_SECURITE   | id_utilisateur_vise     | UTILISATEUR        | Non          | CONCERNER    |
+| CONNEXION_BANCAIRE   | id_utilisateur          | UTILISATEUR        | Oui          | AUTORISER    |
+| COMPTE_BANCAIRE      | id_connexion            | CONNEXION_BANCAIRE | Oui          | FOURNIR      |
+| CATEGORIE            | id_utilisateur          | UTILISATEUR        | Oui          | DISPOSER     |
+| TRANSACTION          | id_compte               | COMPTE_BANCAIRE    | Oui          | CONTENIR     |
+| TRANSACTION          | id_categorie            | CATEGORIE          | Oui          | CLASSER      |
+| REGLE_CLASSEMENT     | id_categorie            | CATEGORIE          | Oui          | VISER        |
+| REGLE_CLASSEMENT     | id_utilisateur          | UTILISATEUR        | Oui          | VISER        |
+| SAC                  | id_utilisateur          | UTILISATEUR        | Oui          | DETENIR      |
+| SUGGESTION           | id_utilisateur          | UTILISATEUR        | Oui          | RECEVOIR     |
+| SUGGESTION           | id_categorie            | CATEGORIE          | Non          | PORTER_SUR   |
+| MOUVEMENT_SAC        | id_sac_depart           | SAC                | Non          | DEBITER      |
+| MOUVEMENT_SAC        | id_sac_arrivee          | SAC                | Non          | CREDITER     |
+| MOUVEMENT_SAC        | id_suggestion           | SUGGESTION         | Non (unique) | GENERER      |
+| PARAMETRER           | id_utilisateur          | UTILISATEUR        | Oui          | PARAMETRER   |
+| PARAMETRER           | code_type_alerte        | TYPE_ALERTE        | Oui          | PARAMETRER   |
+| ALERTE               | id_utilisateur          | UTILISATEUR        | Oui          | PREVENIR     |
+| ALERTE               | code_type_alerte        | TYPE_ALERTE        | Oui          | CORRESPONDRE |
+| ALERTE               | id_categorie            | CATEGORIE          | Non          | SURVEILLER   |
+| ALERTE               | id_sac                  | SAC                | Non (unique) | ATTEINDRE    |
+| ALERTE               | id_connexion            | CONNEXION_BANCAIRE | Non (unique) | RAPPELER     |
+| DEMANDE_EMAIL        | id_utilisateur          | UTILISATEUR        | Non          | ATTENDRE     |
+| DEMANDE_EMAIL        | id_alerte               | ALERTE             | Non (unique) | ANNONCER     |
+| DEMANDE_EMAIL        | id_reponse              | REPONSE_SUPPORT    | Non (unique) | TRANSMETTRE  |
+| DEMANDE_SUPPORT      | id_utilisateur          | UTILISATEUR        | Non          | EMETTRE      |
+| REPONSE_SUPPORT      | id_demande              | DEMANDE_SUPPORT    | Oui          | REPONDRE     |
+| CONNEXION_ATTENTE    | id_utilisateur          | UTILISATEUR        | Oui          | PATIENTER    |
+| SECRET_ATTENTE       | id_utilisateur          | UTILISATEUR        | Oui          | ACTIVER      |
+| AUTORISATION_ATTENTE | id_utilisateur          | UTILISATEUR        | Oui          | COMMENCER    |
+| AUTORISATION_ATTENTE | id_connexion_renouvelee | CONNEXION_BANCAIRE | Non          | RENOUVELER   |
+| VERROU_UTILISATEUR   | id_utilisateur          | UTILISATEUR        | Oui          | VERROUILLER  |

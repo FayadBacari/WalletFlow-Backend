@@ -16,11 +16,14 @@ fresh_db="walletflow_essai_mpd_$suffix"
 migrated_db="walletflow_essai_migree_$suffix"
 adopted_db="walletflow_essai_adoptee_$suffix"
 empty_db="walletflow_essai_vide_$suffix"
+old_db="walletflow_essai_ancienne_$suffix"
+changed_db="walletflow_essai_changee_$suffix"
+race_db="walletflow_essai_course_$suffix"
 work="$(mktemp -d)"
 
 # Efface les bases et les fichiers du test, quoi qu'il arrive.
 cleanup() {
-    for database in "$fresh_db" "$migrated_db" "$adopted_db" "$empty_db"; do
+    for database in "$fresh_db" "$migrated_db" "$adopted_db" "$empty_db" "$old_db" "$changed_db" "$race_db"; do
         dropdb --if-exists "$database" 2> /dev/null || true
     done
     rm -rf "$work"
@@ -76,11 +79,19 @@ expect_refusal() {
     grep -q "$expected" "$work/erreur.txt" || fail "$description : le refus ne dit pas « $expected » ($(cat "$work/erreur.txt"))."
 }
 
+# Les migrations du dépôt : leur nombre, le numéro de la dernière, et les deux numéros libres qui suivent.
+migration_count="$(find "$root/database/migrations" -name '*.sql' | wc -l | tr -d ' ')"
+last_number="$(basename "$(find "$root/database/migrations" -name '*.sql' | sort | tail -1)" | cut -c1-3)"
+next_number="$(printf '%03d' $((10#$last_number + 1)))"
+after_next_number="$(printf '%03d' $((10#$last_number + 2)))"
+
 # 1. Une base vide migrée a exactement le schéma d'une base neuve créée par le MPD.
 create_with_mpd_script "$fresh_db"
 createdb "$migrated_db"
 migrate "$migrated_db" "" > "$work/premier-passage.txt"
 grep -q "^Appliquée : 001_baseline.sql$" "$work/premier-passage.txt" || fail "la migration 001 n'a pas été appliquée."
+grep -q "^$migration_count migration(s) appliquée(s). La base est à la migration $last_number.$" "$work/premier-passage.txt" \
+    || fail "toutes les migrations n'ont pas été appliquées : $(cat "$work/premier-passage.txt")"
 if [ -z "$(schema_of "$fresh_db")" ] || ! diff <(schema_of "$fresh_db") <(schema_of "$migrated_db") > "$work/ecart.txt"; then
     fail "la base migrée n'a pas le schéma du MPD : $(head -20 "$work/ecart.txt")"
 fi
@@ -94,7 +105,7 @@ ok "la base migrée passe les tests SQL du script"
 
 # 3. Un second lancement ne change rien.
 migrate "$migrated_db" "" > "$work/second-passage.txt"
-grep -q "^0 migration(s) appliquée(s). La base est à la migration 001.$" "$work/second-passage.txt" \
+grep -q "^0 migration(s) appliquée(s). La base est à la migration $last_number.$" "$work/second-passage.txt" \
     || fail "le second lancement a changé quelque chose : $(cat "$work/second-passage.txt")"
 diff <(schema_of "$fresh_db") <(schema_of "$migrated_db") > /dev/null || fail "le second lancement a changé le schéma."
 ok "un second lancement ne change rien"
@@ -105,48 +116,64 @@ if psql -X -U walletflow_app -d "$migrated_db" -c "SELECT * FROM walletflow_migr
 fi
 ok "le rôle de l'API n'a aucun accès à l'historique"
 
-# 5. Une base créée par le MPD avant l'outil s'adopte : la migration 001 est notée sans être lancée, et le schéma ne change pas.
+# 5. Une base créée par le script actuel du MPD s'adopte : toutes les migrations sont notées sans être lancées, et le schéma
+# ne change pas.
 create_with_mpd_script "$adopted_db"
 schema_of "$adopted_db" > "$work/schema-avant-adoption.txt"
 migrate "$adopted_db" "" --baseline > "$work/adoption.txt"
 grep -q "^Adoptée : 001_baseline.sql" "$work/adoption.txt" || fail "la base n'a pas été adoptée : $(cat "$work/adoption.txt")"
-grep -q "^Appliquée : 001_baseline.sql$" "$work/adoption.txt" && fail "l'adoption a relancé la migration 001."
+grep -q "^Appliquée : " "$work/adoption.txt" && fail "l'adoption a relancé une migration : $(cat "$work/adoption.txt")"
 diff "$work/schema-avant-adoption.txt" <(schema_of "$adopted_db") > /dev/null || fail "l'adoption a changé le schéma."
-[ "$(value_of "$adopted_db" "SELECT count(*) FROM walletflow_migrations.migration_appliquee")" = "1" ] \
-    || fail "l'adoption n'a pas noté une seule migration."
+[ "$(value_of "$adopted_db" "SELECT count(*) FROM walletflow_migrations.migration_appliquee")" = "$migration_count" ] \
+    || fail "l'adoption n'a pas noté toutes les migrations."
+
+# Une base créée par le script du MPD de la migration 001 s'adopte aussi : seule la 001 est notée, les suivantes passent, et la
+# base finit avec le schéma actuel.
+createdb "$old_db"
+psql -X -q -d "$old_db" -v ON_ERROR_STOP=1 --single-transaction -f "$root/database/migrations/001_baseline.sql" > /dev/null
+migrate "$old_db" "" --baseline > "$work/adoption-ancienne.txt"
+grep -q "^Adoptée : 001_baseline.sql" "$work/adoption-ancienne.txt" \
+    || fail "la base de la migration 001 n'a pas été adoptée : $(cat "$work/adoption-ancienne.txt")"
+[ "$(grep -c "^Adoptée : " "$work/adoption-ancienne.txt")" = "1" ] || fail "l'adoption a noté plus que la migration 001."
+diff <(schema_of "$fresh_db") <(schema_of "$old_db") > /dev/null || fail "la base adoptée puis migrée n'a pas le schéma du MPD."
+
+# Une base dont le schéma a été changé à la main n'est pas adoptée.
+create_with_mpd_script "$changed_db"
+psql -X -q -d "$changed_db" -c "CREATE INDEX ix_ajoute_a_la_main ON transaction (libelle_transaction)" > /dev/null
+expect_refusal "ne correspond à aucune migration" "l'adoption d'une base changée à la main" migrate "$changed_db" "" --baseline
 expect_refusal "déjà un historique" "une deuxième adoption" migrate "$adopted_db" "" --baseline
 createdb "$empty_db"
 expect_refusal "pas le schéma de WalletFlow" "l'adoption d'une base vide" migrate "$empty_db" "" --baseline
-ok "une base créée par le MPD s'adopte avec --baseline, une seule fois, et jamais une base vide"
+ok "une base créée par le MPD s'adopte avec --baseline, une seule fois, jamais une base vide ni une base changée à la main"
 
 # 6. Une nouvelle migration passe en entier, et seulement elle.
 mkdir "$work/migrations"
 cp "$root/database/migrations/"*.sql "$work/migrations/"
-cat > "$work/migrations/002_essai_ajout.sql" <<'SQL'
+cat > "$work/migrations/${next_number}_essai_ajout.sql" <<'SQL'
 CREATE TABLE essai_migration (id_essai INTEGER PRIMARY KEY);
 SQL
 migrate "$migrated_db" "$work/migrations" > "$work/ajout.txt"
-grep -q "^1 migration(s) appliquée(s). La base est à la migration 002.$" "$work/ajout.txt" \
+grep -q "^1 migration(s) appliquée(s). La base est à la migration $next_number.$" "$work/ajout.txt" \
     || fail "la nouvelle migration n'est pas passée seule : $(cat "$work/ajout.txt")"
 [ "$(value_of "$migrated_db" "SELECT to_regclass('public.essai_migration') IS NOT NULL")" = "t" ] \
     || fail "la nouvelle migration n'a pas créé sa table."
 ok "une nouvelle migration passe, et seulement elle"
 
 # 7. Une migration en échec ne laisse rien : ni sa première instruction, ni sa ligne dans l'historique.
-cat > "$work/migrations/003_essai_echec.sql" <<'SQL'
+cat > "$work/migrations/${after_next_number}_essai_echec.sql" <<'SQL'
 CREATE TABLE essai_echec (id_essai INTEGER PRIMARY KEY);
 SELECT 1 / 0;
 SQL
-expect_refusal "003_essai_echec.sql a échoué" "une migration en échec" migrate "$migrated_db" "$work/migrations"
+expect_refusal "${after_next_number}_essai_echec.sql a échoué" "une migration en échec" migrate "$migrated_db" "$work/migrations"
 [ "$(value_of "$migrated_db" "SELECT to_regclass('public.essai_echec') IS NULL")" = "t" ] || fail "la migration en échec a laissé sa table."
-[ "$(value_of "$migrated_db" "SELECT count(*) FROM walletflow_migrations.migration_appliquee WHERE numero = 3")" = "0" ] \
+[ "$(value_of "$migrated_db" "SELECT count(*) FROM walletflow_migrations.migration_appliquee WHERE numero = $((10#$after_next_number))")" = "0" ] \
     || fail "la migration en échec est notée dans l'historique."
-rm "$work/migrations/003_essai_echec.sql"
+rm "$work/migrations/${after_next_number}_essai_echec.sql"
 ok "une migration en échec ne laisse rien"
 
 # 8. Une migration modifiée après son passage est refusée, et rien ne passe.
-echo "-- modifiée après son passage" >> "$work/migrations/002_essai_ajout.sql"
-expect_refusal "002_essai_ajout.sql a changé depuis son passage" "une migration modifiée" migrate "$migrated_db" "$work/migrations"
+echo "-- modifiée après son passage" >> "$work/migrations/${next_number}_essai_ajout.sql"
+expect_refusal "${next_number}_essai_ajout.sql a changé depuis son passage" "une migration modifiée" migrate "$migrated_db" "$work/migrations"
 ok "une migration modifiée après son passage est refusée"
 
 # 9. Un nom mal formé, un numéro en double et une migration qui ouvre sa propre transaction sont refusés avant tout passage.
@@ -154,13 +181,27 @@ for case_name in nom double transaction; do
     mkdir "$work/cas-$case_name"
     cp "$root/database/migrations/"*.sql "$work/cas-$case_name/"
 done
-echo "SELECT 1;" > "$work/cas-nom/002-Mauvais Nom.sql"
+echo "SELECT 1;" > "$work/cas-nom/${next_number}-Mauvais Nom.sql"
 echo "SELECT 1;" > "$work/cas-double/001_double.sql"
-printf 'BEGIN;\nSELECT 1;\nCOMMIT;\n' > "$work/cas-transaction/002_transaction.sql"
+printf 'BEGIN;\nSELECT 1;\nCOMMIT;\n' > "$work/cas-transaction/${next_number}_transaction.sql"
 expect_refusal "ne suit pas la forme NNN_nom.sql" "un nom mal formé" migrate "$empty_db" "$work/cas-nom"
 expect_refusal "est déjà pris" "un numéro en double" migrate "$empty_db" "$work/cas-double"
 expect_refusal "ouvre ou ferme sa propre transaction" "une migration avec sa transaction" migrate "$empty_db" "$work/cas-transaction"
 [ "$(value_of "$empty_db" "SELECT to_regclass('public.utilisateur') IS NULL")" = "t" ] || fail "un refus a laissé passer une migration."
 ok "un nom mal formé, un numéro en double et une migration avec sa propre transaction sont refusés avant tout passage"
+
+# 10. Deux lancements simultanés sur une base vide passent chaque migration une seule fois, et aucun n'échoue : chacun regarde
+# si sa migration est passée sous le verrou des migrations.
+createdb "$race_db"
+migrate "$race_db" "" > "$work/course-1.txt" 2>&1 &
+first_run=$!
+migrate "$race_db" "" > "$work/course-2.txt" 2>&1 &
+second_run=$!
+wait "$first_run" || fail "le premier lancement simultané a échoué : $(cat "$work/course-1.txt")"
+wait "$second_run" || fail "le second lancement simultané a échoué : $(cat "$work/course-2.txt")"
+[ "$(cat "$work/course-1.txt" "$work/course-2.txt" | grep -c "^Appliquée : ")" = "$migration_count" ] \
+    || fail "les lancements simultanés n'ont pas passé chaque migration une seule fois."
+diff <(schema_of "$fresh_db") <(schema_of "$race_db") > /dev/null || fail "les lancements simultanés n'ont pas donné le schéma du MPD."
+ok "deux lancements simultanés passent chaque migration une seule fois"
 
 echo "Tous les tests des migrations sont passés."

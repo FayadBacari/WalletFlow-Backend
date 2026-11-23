@@ -155,4 +155,43 @@ public class SupportRequestRepositoryTests
             await repository.ReadResponseEmailAsync(visitorResponse.Id));
         Assert.Null(await repository.ReadResponseEmailAsync(Guid.NewGuid()));
     }
+
+    // Le verrou du support fait passer les demandes d'un utilisateur une par une (GR Admin) : une autre demande passée entre la
+    // lecture du verrou et l'enregistrement fait échouer celle-ci. Les sacs du même utilisateur ont leur propre verrou, qui ne la
+    // gêne pas.
+    [Fact]
+    public async Task SupportLockStopsASecondRequestButNotABagWrite()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
+        var account = await SaveAccountAsync(databaseContext, "test-support-verrou@exemple.test");
+        var first = new SupportRequestRepository(databaseContext);
+        Assert.True(await first.ReadSupportLockAsync(account.Id));
+        first.PrepareRequest(SupportRequest.FromUser(account.Id, "Première demande", Now));
+        first.PrepareSupportLockCheck(account.Id);
+        Assert.True(await TrySaveChangesAsync(databaseContext));
+        databaseContext.ChangeTracker.Clear();
+
+        var second = new SupportRequestRepository(databaseContext);
+        Assert.True(await second.ReadSupportLockAsync(account.Id));
+        await WriteAsAnotherRequestAsync(databaseContext, async () =>
+            await databaseContext.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES ({account.Id}, 'sacs')"));
+        second.PrepareRequest(SupportRequest.FromUser(account.Id, "Deuxième demande", Now));
+        second.PrepareSupportLockCheck(account.Id);
+        Assert.True(await TrySaveChangesAsync(databaseContext));
+        databaseContext.ChangeTracker.Clear();
+
+        var third = new SupportRequestRepository(databaseContext);
+        Assert.True(await third.ReadSupportLockAsync(account.Id));
+        await WriteAsAnotherRequestAsync(databaseContext, async () =>
+            await databaseContext.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE verrou_utilisateur SET version_verrou = version_verrou + 1 WHERE id_utilisateur = {account.Id} AND domaine_verrou = 'support'"));
+        third.PrepareRequest(SupportRequest.FromUser(account.Id, "Troisième demande", Now));
+        third.PrepareSupportLockCheck(account.Id);
+
+        Assert.False(await TrySaveChangesAsync(databaseContext));
+        Assert.Equal(2, await databaseContext.SupportRequests.CountAsync(row => row.UserId == account.Id));
+        Assert.False(await new SupportRequestRepository(databaseContext).ReadSupportLockAsync(Guid.NewGuid()));
+    }
 }

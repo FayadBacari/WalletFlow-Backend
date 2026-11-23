@@ -50,7 +50,7 @@ public class EmailRequestFieldsTests
     [Fact]
     public void FieldIsNeverReadFromAnother()
     {
-        var accountOnly = EmailRequest.ForNewDevice(Guid.NewGuid(), null, Now);
+        var accountOnly = EmailRequest.ForNewDevice(Guid.NewGuid(), Now);
 
         Assert.Throws<InvalidOperationException>(() => EmailRequestFields.ReadEmailAddress(accountOnly));
         Assert.Throws<InvalidOperationException>(() => EmailRequestFields.ReadAlertId(accountOnly));

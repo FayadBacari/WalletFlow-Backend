@@ -79,6 +79,15 @@ public class SuggestionRepository : ISuggestionRepository
             .SumAsync(movement => (long)movement.AmountInCents, cancellationToken);
     }
 
+    // Efface en une seule instruction les suggestions ignorées à ce moment ou avant. La base garde le mouvement qu'une suggestion
+    // a pu créer, sans lien (ON DELETE SET NULL) : une suggestion ignorée n'en a créé aucun.
+    public async Task<int> DeleteIgnoredBeforeAsync(DateTime ignoredBefore, CancellationToken cancellationToken = default)
+    {
+        return await databaseContext.SavingsSuggestions
+            .Where(suggestion => suggestion.Status == SuggestionStatus.Ignored && suggestion.StatusChangedAt <= ignoredBefore)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
     // Garde de côté la nouvelle suggestion : elle ne sera écrite qu'avec les autres changements.
     public void PrepareSuggestion(SavingsSuggestion suggestion)
     {

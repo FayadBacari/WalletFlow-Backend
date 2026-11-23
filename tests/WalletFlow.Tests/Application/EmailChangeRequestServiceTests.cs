@@ -2,6 +2,7 @@ using WalletFlow.Application.AccountSettings;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
+using WalletFlow.Application.Security;
 
 namespace WalletFlow.Tests.Application;
 
@@ -11,7 +12,7 @@ public class EmailChangeRequestServiceTests
     private const string NewEmail = "nouvelle@exemple.test";
 
     private readonly TwoFactorServicesWithFakeTools tools = new TwoFactorServicesWithFakeTools();
-    private readonly FakeEmailChangeRequestLimiter requestLimiter = new FakeEmailChangeRequestLimiter();
+    private readonly FakeAttemptCounter requestLimiter = new FakeAttemptCounter(new FakeTimeProvider());
 
     // Demande le changement, avec ce mot de passe, cette nouvelle adresse et ce code.
     private async Task<EmailChangeRequestResult> RequestAsync(Guid userId, string password, string newEmail = NewEmail, string? code = null)
@@ -40,9 +41,9 @@ public class EmailChangeRequestServiceTests
         Assert.Equal(EmailRequestType.EmailChange, request.Type);
         Assert.Equal(account.Id, request.UserId);
         Assert.Equal(NewEmail, request.EmailAddress);
-        Assert.Equal(TwoFactorServicesWithFakeTools.IpAddress, request.IpAddress);
+        Assert.Null(request.IpAddress);
         Assert.Equal(tools.Clock.GetUtcNow().UtcDateTime, request.NextTryAt);
-        Assert.Equal(new List<string> { NewEmail }, requestLimiter.CountedAddresses);
+        Assert.Equal((AttemptLimits.EmailChangePerNewAddress.Name, NewEmail), Assert.Single(requestLimiter.CountedAttempts));
     }
 
     // SS §2 : la réponse est la même, que la nouvelle adresse soit libre ou déjà utilisée. Seul l'e-mail préparé ensuite change.
@@ -73,7 +74,7 @@ public class EmailChangeRequestServiceTests
         Assert.IsType<EmailChangeRequestResult.InvalidEmailAddress>(result);
         Assert.Equal(0, tools.PasswordHasher.VerifiedPasswordCount);
         Assert.Empty(tools.EmailRequests.SavedRequests);
-        Assert.Empty(requestLimiter.CountedAddresses);
+        Assert.Empty(requestLimiter.CountedAttempts);
     }
 
     // C'est déjà l'adresse du compte, tapée autrement : le refus est clair, il ne révèle rien.
@@ -97,7 +98,7 @@ public class EmailChangeRequestServiceTests
 
         Assert.IsType<EmailChangeRequestResult.WrongPassword>(result);
         Assert.Empty(tools.EmailRequests.SavedRequests);
-        Assert.Empty(requestLimiter.CountedAddresses);
+        Assert.Empty(requestLimiter.CountedAttempts);
         Assert.Equal(1, tools.CountSecurityEvents(SecurityEventType.EmailChange, SecurityEventResult.Failure));
     }
 
@@ -106,14 +107,14 @@ public class EmailChangeRequestServiceTests
     public async Task LimitOfTheNewAddressIsCheckedOnlyAfterThePassword()
     {
         var account = tools.AddAccountWithoutTwoFactor();
-        requestLimiter.RefusesEveryRequest = true;
+        requestLimiter.RefusesEveryAttempt = true;
 
         var wrongPasswordResult = await RequestAsync(account.Id, TwoFactorServicesWithFakeTools.WrongPassword);
         var rightPasswordResult = await RequestAsync(account.Id, TwoFactorServicesWithFakeTools.AccountPassword);
 
         Assert.IsType<EmailChangeRequestResult.WrongPassword>(wrongPasswordResult);
         Assert.IsType<EmailChangeRequestResult.TooManyRequests>(rightPasswordResult);
-        Assert.Single(requestLimiter.CountedAddresses);
+        Assert.Single(requestLimiter.CountedAttempts);
         Assert.Empty(tools.EmailRequests.SavedRequests);
     }
 

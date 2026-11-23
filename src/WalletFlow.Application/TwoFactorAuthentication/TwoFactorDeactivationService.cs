@@ -15,32 +15,29 @@ namespace WalletFlow.Application.TwoFactorAuthentication;
 public class TwoFactorDeactivationService
 {
     private readonly IUserAccountRepository accountRepository;
-    private readonly ITwoFactorAuthenticationRepository twoFactorRepository;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
-    private readonly IPasswordHasher passwordHasher;
+    private readonly SessionPasswordCheck passwordCheck;
     private readonly TwoFactorCodeCheckingService codeCheckingService;
-    private readonly IEmailRequestRepository emailRequests;
+    private readonly TwoFactorRemoval twoFactorRemoval;
     private readonly TimeProvider clock;
 
     // Reçoit les outils dont la désactivation a besoin.
     public TwoFactorDeactivationService(
         IUserAccountRepository accountRepository,
-        ITwoFactorAuthenticationRepository twoFactorRepository,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
-        IPasswordHasher passwordHasher,
+        SessionPasswordCheck passwordCheck,
         TwoFactorCodeCheckingService codeCheckingService,
-        IEmailRequestRepository emailRequests,
+        TwoFactorRemoval twoFactorRemoval,
         TimeProvider clock)
     {
         this.accountRepository = accountRepository;
-        this.twoFactorRepository = twoFactorRepository;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
-        this.passwordHasher = passwordHasher;
+        this.passwordCheck = passwordCheck;
         this.codeCheckingService = codeCheckingService;
-        this.emailRequests = emailRequests;
+        this.twoFactorRemoval = twoFactorRemoval;
         this.clock = clock;
     }
 
@@ -61,9 +58,14 @@ public class TwoFactorDeactivationService
 
         var passwordHash = account.PasswordHash;
         var encryptedTotpSecret = account.EncryptedTotpSecret;
-        var normalizedPassword = PasswordRules.Normalize(password);
+        var passwordOutcome = await passwordCheck.CheckAsync(account.Id, password, passwordHash, cancellationToken);
 
-        if (!await passwordHasher.VerifyAsync(normalizedPassword, passwordHash, cancellationToken))
+        if (passwordOutcome == SessionPasswordCheckOutcome.TooManyChecks)
+        {
+            return new TwoFactorDeactivationResult.TooManyPasswordChecks();
+        }
+
+        if (passwordOutcome == SessionPasswordCheckOutcome.Wrong)
         {
             return await RefuseAsync(userId, ipAddress, cancellationToken);
         }
@@ -127,10 +129,8 @@ public class TwoFactorDeactivationService
             return PreparedChanges<TwoFactorDeactivationResult?>.NothingToSave(await RefuseAsync(userId, ipAddress, cancellationToken));
         }
 
-        account.DeactivateTwoFactor();
-        await twoFactorRepository.PrepareBackupCodesRemovalAsync(userId, cancellationToken);
+        await twoFactorRemoval.PrepareAsync(account, clock.GetUtcNow().UtcDateTime, cancellationToken);
         securityJournal.PrepareEvent(SecurityEventType.TwoFactorDeactivation, SecurityEventResult.Success, userId, ipAddress);
-        emailRequests.PrepareRequest(EmailRequest.ForTwoFactorDeactivation(userId, ipAddress, clock.GetUtcNow().UtcDateTime));
 
         return PreparedChanges<TwoFactorDeactivationResult?>.SaveThenReturn(new TwoFactorDeactivationResult.TwoFactorDeactivated());
     }
