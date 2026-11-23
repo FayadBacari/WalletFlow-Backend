@@ -41,16 +41,8 @@ public class TwoFactorRealChainTests
     // Inscrit puis confirme un compte, comme le feraient deux requêtes, et renvoie son identifiant.
     private async Task<Guid> RegisterThenConfirmAsync(WalletFlowDatabaseContext databaseContext)
     {
-        var registrationService = new AccountRegistrationService(
-            new UserAccountRepository(databaseContext),
-            new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
-            tokenGenerator,
-            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test")),
-            new DatabaseAttemptCounter(databaseContext, clock),
-            clock);
-        await registrationService.RegisterAsync(TestRegistrations.Accepting(AccountEmail, ValidPassword));
-        databaseContext.ChangeTracker.Clear();
+        await RealEmailQueue.RegisterThenSendEmailAsync(
+            databaseContext, TestRegistrations.Accepting(AccountEmail, ValidPassword), passwordHasher, emailSender, tokenGenerator, clock);
 
         var confirmationService = new AccountConfirmationService(
             new UserAccountRepository(databaseContext),

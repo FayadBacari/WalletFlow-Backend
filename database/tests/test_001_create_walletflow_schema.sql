@@ -1471,6 +1471,44 @@ $$;
 
 DROP TABLE pg_temp.evenement_securite, pg_temp.sac, pg_temp.mouvement_sac, pg_temp.pieges_declenches, pg_temp.type_alerte;
 
+
+-- 29. GR Auth et SS §2 : les e-mails de l'inscription passent par la file (migration 003). Le lien qui confirme l'adresse et
+--     l'avis au propriétaire d'une adresse déjà confirmée visent un compte, et partent à son adresse : ni adresse, ni adresse IP.
+--     Le compte effacé emporte sa demande.
+DO $$
+DECLARE
+    compte_id uuid;
+BEGIN
+    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
+    VALUES ('test-inscription-file@exemple.test', 'empreinte')
+    RETURNING id_utilisateur INTO compte_id;
+
+    INSERT INTO demande_email (type_demande_email, id_utilisateur)
+    VALUES ('lien_inscription', compte_id), ('avis_inscription', compte_id);
+    RAISE NOTICE 'OK : le lien et l''avis de l''inscription entrent dans la file pour un compte';
+
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO demande_email (type_demande_email) VALUES ('lien_inscription')$sql$,
+        '23514', 'le lien de l''inscription vise un compte');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO demande_email (type_demande_email) VALUES ('avis_inscription')$sql$,
+        '23514', 'l''avis de l''inscription vise un compte');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO demande_email (type_demande_email, id_utilisateur, adresse_email_demande)
+                    VALUES ('lien_inscription', %L, 'autre-adresse@exemple.test')$sql$, compte_id),
+        '23514', 'le lien de l''inscription part à l''adresse du compte, sans en garder une autre');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO demande_email (type_demande_email, id_utilisateur, adresse_ip_demande)
+                    VALUES ('avis_inscription', %L, '203.0.113.7')$sql$, compte_id),
+        '23514', 'l''avis de l''inscription ne garde aucune adresse IP');
+
+    DELETE FROM utilisateur WHERE id_utilisateur = compte_id;
+    ASSERT NOT EXISTS (SELECT 1 FROM demande_email WHERE id_utilisateur = compte_id),
+        'ÉCHEC : les e-mails de l''inscription devaient partir avec le compte effacé';
+    RAISE NOTICE 'OK : le compte effacé emporte les e-mails de son inscription';
+END;
+$$;
+
 \echo
 \echo 'Tous les tests sont passés. La transaction est annulée : la base reste vide.'
 ROLLBACK;

@@ -25,4 +25,5 @@ public record TransactionSearch(
     int PageSize);
 
 // Une page de résultats, et le nombre de toutes les opérations trouvées.
+// TotalCount s'arrête à TransactionSearchService.MaximumTotalCount : à cette valeur, il y a plus d'opérations que les pages.
 public record TransactionPage(List<TransactionView> Items, int TotalCount);

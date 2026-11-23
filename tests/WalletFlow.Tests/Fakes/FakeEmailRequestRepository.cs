@@ -139,6 +139,20 @@ public class FakeEmailRequestRepository : IEmailRequestRepository, ITransactiona
         }
     }
 
+    // Garde de côté la sortie des liens d'inscription qui attendent pour ce compte.
+    public Task PrepareWaitingSignupLinksRemovalAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDown();
+
+        lock (pendingChangesLock)
+        {
+            preparedRemovals.AddRange(SavedRequests.Where(request =>
+                request.UserId == userId && request.Type == EmailRequestType.SignupConfirmationLink));
+        }
+
+        return Task.CompletedTask;
+    }
+
     // La panne touche tout ce que l'enregistrement écrit dans la file.
     public void ThrowIfTableIsDown()
     {

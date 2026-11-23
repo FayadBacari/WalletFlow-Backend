@@ -12,6 +12,10 @@ public class TransactionSearchService
     public const int PageSize = 50;
     public const int MaximumPage = 200;
 
+    // Le compte des opérations trouvées s'arrête là : une de plus que les 200 pages, juste assez pour dire qu'il y en a d'autres.
+    // Compter au-delà ferait relire toutes les opérations trouvées à chaque page.
+    public const int MaximumTotalCount = MaximumPage * PageSize + 1;
+
     private readonly ITransactionRepository transactionRepository;
 
     // Reçoit l'accès aux opérations.

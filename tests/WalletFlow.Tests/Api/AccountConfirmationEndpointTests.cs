@@ -22,11 +22,15 @@ public class AccountConfirmationEndpointTests
         HttpClient client,
         string password)
     {
+        var emailCount = api.EmailSender.SentEmails.Count;
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
             new { email = RegisteredEmail, password = password, acceptsTerms = true, confirmsAdult = true });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        // L'e-mail part par la file, comme en vrai : le lien arrive juste après la réponse.
+        await RecoveryRequestTestValues.WaitUntilAsync(() => api.EmailSender.SentEmails.Count > emailCount);
         return ReadConfirmationToken(api.EmailSender.SentEmails.Last().Body);
     }
 

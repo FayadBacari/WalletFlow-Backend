@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using WalletFlow.Application.UserAccounts;
 using WalletFlow.Domain.AccountsAndCategories;
+using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
@@ -77,48 +78,25 @@ public class UserAccountRepository : IUserAccountRepository
         await databaseContext.SaveChangesAsync(cancellationToken);
     }
 
-    // Enregistre le nouvel utilisateur, ses catégories et son jeton en une seule transaction SQL :
-    // SaveChangesAsync enregistre tout, ou rien (MPD §3).
-    // Renvoie faux si une autre inscription vient de prendre la même adresse.
-    public async Task<bool> TryAddAccountAsync(
-        User newAccount,
-        List<Category> categories,
-        EmailToken confirmationToken,
-        CancellationToken cancellationToken = default)
+    // Prépare l'ajout du nouvel utilisateur et de ses catégories : l'unité de travail les enregistre avec le reste, ou rien
+    // (MPD §3). Si une autre inscription vient de prendre la même adresse, l'unicité de l'adresse refuse l'enregistrement.
+    public void PrepareNewAccount(User newAccount, List<Category> categories)
     {
         databaseContext.Users.Add(newAccount);
         databaseContext.Categories.AddRange(categories);
-        databaseContext.EmailTokens.Add(confirmationToken);
-
-        try
-        {
-            await databaseContext.SaveChangesAsync(cancellationToken);
-            return true;
-        }
-        catch (DbUpdateException exception)
-        {
-            if (!PostgresErrors.IsEmailAlreadyUsed(exception))
-            {
-                throw;
-            }
-
-            databaseContext.ChangeTracker.Clear();
-            return false;
-        }
     }
 
-    // Prépare le remplacement du lien de confirmation d'un compte : ses anciens liens de confirmation seront effacés, et le nouveau enregistré.
-    // EF Core suit les anciens liens : si l'un d'eux vient de servir à confirmer le compte, l'enregistrement échoue.
-    public async Task PrepareConfirmationTokenReplacementAsync(EmailToken newToken, CancellationToken cancellationToken = default)
+    // Prépare l'effacement des liens de confirmation d'un compte. EF Core suit ces liens : si l'un d'eux vient de servir à
+    // confirmer le compte, l'enregistrement échoue.
+    public async Task PrepareConfirmationLinksRemovalAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         var oldTokens = await databaseContext.EmailTokens
             .Where(token =>
-                token.UserId == newToken.UserId
+                token.UserId == accountId
                 && token.Type == EmailTokenType.SignupConfirmation)
             .ToListAsync(cancellationToken);
 
         databaseContext.EmailTokens.RemoveRange(oldTokens);
-        databaseContext.EmailTokens.Add(newToken);
     }
 
     // Prépare l'effacement des liens de récupération, de déblocage et de désactivation de la double authentification du compte :
@@ -145,8 +123,9 @@ public class UserAccountRepository : IUserAccountRepository
         databaseContext.Entry(account).Property(nameof(User.FailedLoginAttemptCount)).IsModified = true;
     }
 
-    // Efface les comptes non confirmés qui n'ont plus aucun lien valable, et renvoie leur nombre.
-    // Leurs catégories et leurs jetons partent avec eux (ON DELETE CASCADE).
+    // Efface les comptes non confirmés qui n'ont plus aucun lien valable, et renvoie leur nombre. Un compte dont le lien attend
+    // encore dans la file d'e-mails reste : il n'a pas encore reçu son lien. Après le dernier essai raté de cet e-mail, le compte
+    // part au passage suivant. Leurs catégories, leurs jetons et leurs demandes d'e-mail partent avec eux (ON DELETE CASCADE).
     public async Task<int> DeleteExpiredUnconfirmedAccountsAsync(DateTime now, CancellationToken cancellationToken = default)
     {
         return await databaseContext.Users
@@ -155,7 +134,10 @@ public class UserAccountRepository : IUserAccountRepository
                 && !databaseContext.EmailTokens.Any(token =>
                     token.UserId == user.Id
                     && token.Type == EmailTokenType.SignupConfirmation
-                    && token.ExpiresAt > now))
+                    && token.ExpiresAt > now)
+                && !databaseContext.EmailRequests.Any(request =>
+                    request.UserId == user.Id
+                    && request.Type == EmailRequestType.SignupConfirmationLink))
             .ExecuteDeleteAsync(cancellationToken);
     }
 

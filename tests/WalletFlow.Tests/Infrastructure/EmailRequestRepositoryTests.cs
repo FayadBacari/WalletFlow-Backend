@@ -50,7 +50,9 @@ public class EmailRequestRepositoryTests
             (EmailRequest.ForEmailChange(account.Id, "nouvelle-file@exemple.test", Now), "changement_email"),
             (EmailRequest.ForEmailChangedNotice(account.Id, "ancienne-file@exemple.test", Now), "avis_ancienne_adresse"),
             (EmailRequest.ForNewDevice(account.Id, Now), "nouvel_appareil"),
-            (EmailRequest.ForPasswordChange(account.Id, Now), "changement_mdp")
+            (EmailRequest.ForPasswordChange(account.Id, Now), "changement_mdp"),
+            (EmailRequest.ForSignupConfirmationLink(account.Id, Now), "lien_inscription"),
+            (EmailRequest.ForSignupAttemptNotice(account.Id, Now), "avis_inscription")
         };
 
         await SaveAsync(databaseContext, repository, requestsAndCodes.Select(pair => pair.Request).ToArray());
@@ -146,5 +148,51 @@ public class EmailRequestRepositoryTests
         repository.PrepareRequest(new EmailRequest { Type = EmailRequestType.NewDevice, RequestedAt = Now, NextTryAt = Now });
         await Assert.ThrowsAsync<DbUpdateException>(() => TrySaveChangesAsync(databaseContext));
         Assert.False(await wakeUp.WaitAsync(TimeSpan.Zero, CancellationToken.None));
+    }
+
+    // Une nouvelle inscription sort de la file les liens d'inscription qui attendent pour ce compte, et seulement eux : l'avis,
+    // les autres e-mails du compte et les liens d'un autre compte restent.
+    [Fact]
+    public async Task WaitingSignupLinksOfTheAccountAreTheOnlyOnesRemoved()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
+        var account = await SaveConfirmedAccountAsync(databaseContext, "file-inscription@exemple.test");
+        var otherAccount = await SaveConfirmedAccountAsync(databaseContext, "file-inscription-autre@exemple.test");
+        var repository = new EmailRequestRepository(databaseContext, new EmailRequestWakeUp());
+        var waitingLink = EmailRequest.ForSignupConfirmationLink(account.Id, Now);
+        var notice = EmailRequest.ForSignupAttemptNotice(account.Id, Now);
+        var newDevice = EmailRequest.ForNewDevice(account.Id, Now);
+        var otherLink = EmailRequest.ForSignupConfirmationLink(otherAccount.Id, Now);
+        await SaveAsync(databaseContext, repository, waitingLink, notice, newDevice, otherLink);
+
+        await repository.PrepareWaitingSignupLinksRemovalAsync(account.Id);
+        Assert.True(await TrySaveChangesAsync(databaseContext));
+        databaseContext.ChangeTracker.Clear();
+
+        var remaining = await databaseContext.EmailRequests.AsNoTracking()
+            .Where(request => request.UserId == account.Id || request.UserId == otherAccount.Id)
+            .Select(request => request.Id)
+            .ToListAsync();
+        Assert.Equal(new[] { notice.Id, newDevice.Id, otherLink.Id }.Order(), remaining.Order());
+    }
+
+    // Si la tâche de fond sort le lien de la file juste avant, l'effacement ne trouve plus la ligne : l'enregistrement échoue,
+    // et le passage suivant relit la file.
+    [Fact]
+    public async Task LinkSentJustBeforeTheRemovalMakesTheSaveFail()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
+        var account = await SaveConfirmedAccountAsync(databaseContext, "file-inscription-course@exemple.test");
+        var repository = new EmailRequestRepository(databaseContext, new EmailRequestWakeUp());
+        var waitingLink = EmailRequest.ForSignupConfirmationLink(account.Id, Now);
+        await SaveAsync(databaseContext, repository, waitingLink);
+
+        await repository.PrepareWaitingSignupLinksRemovalAsync(account.Id);
+        await WriteAsAnotherRequestAsync(databaseContext, () =>
+            databaseContext.Database.ExecuteSqlAsync($"DELETE FROM demande_email WHERE id_demande_email = {waitingLink.Id}"));
+
+        Assert.False(await TrySaveChangesAsync(databaseContext));
     }
 }

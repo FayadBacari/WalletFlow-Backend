@@ -414,7 +414,7 @@ CREATE TABLE demande_email (
         'recuperation_mdp', 'deblocage', 'changement_email', 'avis_ancienne_adresse',
         'nouvel_appareil', 'changement_mdp', 'desactivation_double_auth', 'utilisation_code_secours',
         'lien_double_auth', 'reponse_support', 'alerte', 'demande_suppression', 'annulation_suppression',
-        'effacement_compte')),
+        'effacement_compte', 'lien_inscription', 'avis_inscription')),
     CONSTRAINT ck_demande_email_essais CHECK (nb_essais_envoi BETWEEN 0 AND 5),
     CONSTRAINT ck_demande_email_compte CHECK (
         (type_demande_email IN ('recuperation_mdp', 'reponse_support', 'effacement_compte')) = (id_utilisateur IS NULL)),

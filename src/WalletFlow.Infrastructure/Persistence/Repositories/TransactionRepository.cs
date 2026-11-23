@@ -113,7 +113,8 @@ public class TransactionRepository : ITransactionRepository
             query = query.Where(row => row.CategoryId == categoryId);
         }
 
-        var totalCount = await query.CountAsync(cancellationToken);
+        // Le compte s'arrête à MaximumTotalCount : une page ne relit jamais plus de lignes que ce que les pages peuvent montrer.
+        var totalCount = await query.Take(TransactionSearchService.MaximumTotalCount).CountAsync(cancellationToken);
         var items = await query
             .OrderByDescending(row => row.Date)
             .ThenByDescending(row => row.Id)

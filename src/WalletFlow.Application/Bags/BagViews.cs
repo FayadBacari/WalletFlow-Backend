@@ -40,6 +40,7 @@ public record BagSummary(
 public record BagHistoryItem(Guid Id, DateTime MovedAt, int AmountInCents, Guid? OtherBagId, string? OtherBagName);
 
 // Une page de l'historique d'un sac, et le nombre de tous ses mouvements.
+// TotalCount s'arrête à BagHistoryService.MaximumTotalCount : à cette valeur, il y a plus de mouvements que les pages.
 public record BagHistoryPage(List<BagHistoryItem> Items, int TotalCount);
 
 // Un mouvement qui vient d'être enregistré : son montant en centimes, et ses deux côtés, un sac ou l'argent disponible quand le côté

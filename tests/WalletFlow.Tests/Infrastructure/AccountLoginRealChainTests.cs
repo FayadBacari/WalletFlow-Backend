@@ -53,22 +53,11 @@ public class AccountLoginRealChainTests
     // Inscrit un compte sans le confirmer, comme le ferait une requête.
     private async Task<Guid> RegisterUnconfirmedAccountAsync(WalletFlowDatabaseContext databaseContext, string emailAddress, string password)
     {
-        var registrationService = new AccountRegistrationService(
-            new UserAccountRepository(databaseContext),
-            new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
-            tokenGenerator,
-            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test")),
-            new DatabaseAttemptCounter(databaseContext, clock),
-            clock);
-        var result = await registrationService.RegisterAsync(TestRegistrations.Accepting(emailAddress, password));
+        var (result, accountId) = await RealEmailQueue.RegisterThenSendEmailAsync(
+            databaseContext, TestRegistrations.Accepting(emailAddress, password), passwordHasher, emailSender, tokenGenerator, clock);
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
-        databaseContext.ChangeTracker.Clear();
 
-        var reloadedAccount = await databaseContext.Users.AsNoTracking().SingleAsync(row =>
-            row.Email == emailAddress);
-
-        return reloadedAccount.Id;
+        return Assert.NotNull(accountId);
     }
 
     // Fait une tentative de connexion comme le ferait une requête, avec son propre état en mémoire.

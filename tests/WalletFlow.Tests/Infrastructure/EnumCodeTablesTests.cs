@@ -161,6 +161,8 @@ public class EnumCodeTablesTests
     [InlineData(EmailRequestType.DeletionRequest, "demande_suppression")]
     [InlineData(EmailRequestType.DeletionCancellation, "annulation_suppression")]
     [InlineData(EmailRequestType.AccountErasure, "effacement_compte")]
+    [InlineData(EmailRequestType.SignupConfirmationLink, "lien_inscription")]
+    [InlineData(EmailRequestType.SignupAttemptNotice, "avis_inscription")]
     public void EmailRequestTypeIsConvertedIntoItsDatabaseCodeAndBack(
         EmailRequestType emailRequestType, string databaseCode)
     {
@@ -174,7 +176,7 @@ public class EnumCodeTablesTests
     [Fact]
     public void EveryEmailRequestTypeHasItsCase()
     {
-        Assert.Equal(14, Enum.GetValues<EmailRequestType>().Length);
+        Assert.Equal(16, Enum.GetValues<EmailRequestType>().Length);
     }
 
     [Theory]

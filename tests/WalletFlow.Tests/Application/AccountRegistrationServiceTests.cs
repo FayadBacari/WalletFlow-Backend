@@ -1,5 +1,8 @@
 using WalletFlow.Application.Configuration;
+using WalletFlow.Application.Emails;
+using WalletFlow.Application.Persistence;
 using WalletFlow.Application.UserAccounts;
+using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Emails;
 using WalletFlow.Tests.Fakes;
@@ -7,7 +10,8 @@ using WalletFlow.Application.Security;
 
 namespace WalletFlow.Tests.Application;
 
-// Vérifie le cas d'utilisation de l'inscription (GR Auth, SS §2), avec de faux outils.
+// Vérifie le cas d'utilisation de l'inscription (GR Auth, SS §2), avec de faux outils. L'inscription met son e-mail dans la
+// file : les tests qui lisent l'e-mail font d'abord passer la file, comme la tâche de fond.
 public class AccountRegistrationServiceTests
 {
     private const string TypedEmail = " Nouvel.Utilisateur@Exemple.test ";
@@ -21,18 +25,62 @@ public class AccountRegistrationServiceTests
     private readonly FakeEmailSender emailSender = new FakeEmailSender();
     private readonly FakeAttemptCounter requestLimiter = new FakeAttemptCounter(new FakeTimeProvider());
     private readonly FakeTimeProvider clock = new FakeTimeProvider();
+    private readonly FakeEmailRequestRepository emailRequests = new FakeEmailRequestRepository();
+    private readonly FakeSecurityEventRepository securityEvents = new FakeSecurityEventRepository();
+    private readonly FakeDatabaseUnitOfWork unitOfWork;
+
+    // Relie les faux accès à la fausse unité de travail, qui garde leurs changements ensemble.
+    public AccountRegistrationServiceTests()
+    {
+        unitOfWork = new FakeDatabaseUnitOfWork(accountRepository, emailRequests, securityEvents);
+    }
 
     // Crée le service à tester, avec ses faux outils.
     private AccountRegistrationService CreateRegistrationService()
     {
         return new AccountRegistrationService(
             accountRepository,
-            new FakeDatabaseUnitOfWork(accountRepository),
+            emailRequests,
+            new DatabaseChangesSavingService(unitOfWork),
             new NewPasswordPolicy(passwordHasher, breachedPasswordChecker),
-            new FakeSecureTokenGenerator(),
-            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test/")),
             requestLimiter,
             clock);
+    }
+
+    // Fait un essai pour chaque demande de la file, comme la tâche de fond, avec les vrais textes des e-mails.
+    private async Task SendQueuedEmailsAsync()
+    {
+        var websiteSettings = new PublicWebsiteSettings("https://walletflow.test/");
+        var changeEmails = new FrenchAccountChangeEmails();
+        var processingService = new EmailRequestProcessingService(
+            emailRequests,
+            unitOfWork,
+            new SecurityJournalService(securityEvents, clock),
+            emailSender,
+            new LinkEmailPreparation(
+                accountRepository, new FakeSecureTokenGenerator(), new FrenchAccountRegistrationEmails(), new FrenchAccountRecoveryEmails(),
+                changeEmails, websiteSettings, clock),
+            new NoticeEmailPreparation(accountRepository, new FrenchSecurityAlertEmails(), changeEmails, websiteSettings),
+            new AlertAndSupportEmailPreparation(
+                accountRepository,
+                new FakeAlertRepository(),
+                new FrenchAlertEmails(),
+                new FakeSupportRequestRepository(accountRepository.SavedUsers),
+                new FrenchSupportEmails(),
+                websiteSettings),
+            clock);
+
+        foreach (var request in emailRequests.SavedRequests.ToList())
+        {
+            await processingService.ProcessAsync(request.Id);
+        }
+    }
+
+    // La seule demande de la file : son type et son compte.
+    private (EmailRequestType Type, Guid? UserId) SingleQueuedRequest()
+    {
+        var request = Assert.Single(emailRequests.SavedRequests);
+        return (request.Type, request.UserId);
     }
 
     // Le mot de passe est normalisé avant le hachage : tapé sur un autre appareil, il donnera le même résultat (SS §2).
@@ -94,8 +142,10 @@ public class AccountRegistrationServiceTests
         Assert.False(user.IsEmailConfirmed);
     }
 
+    // Le compte, ses catégories et la demande de son lien sont enregistrés ensemble. Le lien, lui, n'existe pas encore : la file
+    // le crée au moment de l'envoi, et n'en garde aucun (SS §9).
     [Fact]
-    public async Task NewAccountReceivesItsEightCategoriesAndItsConfirmationToken()
+    public async Task NewAccountReceivesItsEightCategoriesAndItsLinkWaitsInTheQueue()
     {
         var service = CreateRegistrationService();
 
@@ -111,16 +161,13 @@ public class AccountRegistrationServiceTests
             Assert.Equal(user.Id, category.UserId);
         }
 
-        // Seule l'empreinte du jeton va en base, jamais le jeton lui-même (SS §2).
-        var token = Assert.Single(accountRepository.SavedEmailTokens);
-        Assert.Equal(EmailTokenType.SignupConfirmation, token.Type);
-        Assert.Equal(FakeSecureTokenGenerator.FixedHash, token.TokenHash);
-        Assert.Equal(user.Id, token.UserId);
-
-        // Le lien de confirmation est valable exactement 24 heures.
-        Assert.Equal(clock.GetUtcNow().UtcDateTime.AddHours(24), token.ExpiresAt);
+        Assert.Equal((EmailRequestType.SignupConfirmationLink, (Guid?)user.Id), SingleQueuedRequest());
+        Assert.Empty(accountRepository.SavedEmailTokens);
+        Assert.Empty(emailSender.SentEmails);
+        Assert.Equal(1, unitOfWork.CommittedTransactionCount);
     }
 
+    // À l'envoi, seule l'empreinte du jeton va en base, jamais le jeton lui-même, et le lien est valable 24 heures (SS §2).
     [Fact]
     public async Task NewAccountReceivesConfirmationEmailContainingTheTokenLink()
     {
@@ -128,6 +175,15 @@ public class AccountRegistrationServiceTests
 
         await service.RegisterAsync(
             TestRegistrations.Accepting(TypedEmail, ValidPassword));
+        await SendQueuedEmailsAsync();
+
+        var user = Assert.Single(accountRepository.SavedUsers);
+        var token = Assert.Single(accountRepository.SavedEmailTokens);
+        Assert.Equal(EmailTokenType.SignupConfirmation, token.Type);
+        Assert.Equal(FakeSecureTokenGenerator.FixedHash, token.TokenHash);
+        Assert.Equal(user.Id, token.UserId);
+        Assert.Equal(clock.GetUtcNow().UtcDateTime.AddHours(24), token.ExpiresAt);
+        Assert.Empty(emailRequests.SavedRequests);
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(Email, email.RecipientAddress);
@@ -155,6 +211,8 @@ public class AccountRegistrationServiceTests
 
         // La réponse reste la même : seul le propriétaire de l'adresse apprend qu'elle est déjà utilisée.
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
+        Assert.Equal((EmailRequestType.SignupAttemptNotice, (Guid?)confirmedAccount.Id), SingleQueuedRequest());
+        await SendQueuedEmailsAsync();
         Assert.Single(accountRepository.SavedUsers);
         Assert.Equal(OldHash, confirmedAccount.PasswordHash);
         Assert.Equal("ancienne-empreinte-du-jeton", Assert.Single(accountRepository.SavedEmailTokens).TokenHash);
@@ -178,6 +236,11 @@ public class AccountRegistrationServiceTests
         Assert.Equal(FakePasswordHasher.HashPrefix + ValidPassword, unconfirmedAccount.PasswordHash);
         Assert.Empty(accountRepository.SavedCategories);
 
+        // L'ancien lien ne marche plus dès l'enregistrement, avant même que le nouveau parte (GR Auth).
+        Assert.Empty(accountRepository.SavedEmailTokens);
+        Assert.Equal((EmailRequestType.SignupConfirmationLink, (Guid?)unconfirmedAccount.Id), SingleQueuedRequest());
+
+        await SendQueuedEmailsAsync();
         var token = Assert.Single(accountRepository.SavedEmailTokens);
         Assert.Equal(FakeSecureTokenGenerator.FixedHash, token.TokenHash);
         Assert.Equal(unconfirmedAccount.Id, token.UserId);
@@ -215,6 +278,10 @@ public class AccountRegistrationServiceTests
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         Assert.Equal(FakePasswordHasher.HashPrefix + ValidPassword, account.PasswordHash);
+        Assert.Equal(account, Assert.Single(accountRepository.SavedUsers));
+        Assert.Empty(accountRepository.SavedCategories);
+        Assert.Equal((EmailRequestType.SignupConfirmationLink, (Guid?)account.Id), SingleQueuedRequest());
+        await SendQueuedEmailsAsync();
         Assert.Contains("confirm-email", Assert.Single(emailSender.SentEmails).Body);
     }
 
@@ -235,6 +302,8 @@ public class AccountRegistrationServiceTests
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         Assert.Equal(OldHash, account.PasswordHash);
+        Assert.Equal((EmailRequestType.SignupAttemptNotice, (Guid?)account.Id), SingleQueuedRequest());
+        await SendQueuedEmailsAsync();
         Assert.DoesNotContain("confirm-email", Assert.Single(emailSender.SentEmails).Body);
     }
 
@@ -251,56 +320,94 @@ public class AccountRegistrationServiceTests
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
         Assert.Equal(OldHash, unconfirmedAccount.PasswordHash);
+        Assert.Equal("ancienne-empreinte-du-jeton", Assert.Single(accountRepository.SavedEmailTokens).TokenHash);
+        Assert.Equal((EmailRequestType.SignupAttemptNotice, (Guid?)unconfirmedAccount.Id), SingleQueuedRequest());
+        await SendQueuedEmailsAsync();
         Assert.DoesNotContain("confirm-email", Assert.Single(emailSender.SentEmails).Body);
     }
 
-    // Si l'e-mail ne part pas, le visiteur est prévenu et le compte reste non confirmé (GR Auth).
-    [Fact]
-    public async Task EmailFailureForNewAccountIsReportedAndTheAccountStaysUnconfirmed()
-    {
-        var service = CreateRegistrationService();
-        emailSender.AlwaysFails = true;
-
-        var result = await service.RegisterAsync(
-            TestRegistrations.Accepting(TypedEmail, ValidPassword));
-
-        var emailNotSent = Assert.IsType<AccountRegistrationResult.EmailCouldNotBeSent>(result);
-        var user = Assert.Single(accountRepository.SavedUsers);
-        Assert.False(user.IsEmailConfirmed);
-        Assert.Equal(user.Id, emailNotSent.UserId);
-    }
-
-    // Une panne touche aussi l'e-mail de la nouvelle inscription et l'avertissement : rien ne distingue les adresses (SS §2).
+    // La réponse n'attend pas le serveur d'e-mails : même en panne, l'inscription est acceptée, et son e-mail attend dans la file,
+    // qui le réessaie. Rien ne distingue les adresses (SS §2).
     [Theory]
+    [InlineData(null)]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task EmailFailureForExistingAddressIsReportedTheSameWay(bool isEmailConfirmed)
+    public async Task RegistrationIsAcceptedWhileTheEmailServerIsDown(bool? existingAccountIsConfirmed)
     {
-        var service = CreateRegistrationService();
-        var existingAccount = AddExistingAccount(isEmailConfirmed);
+        if (existingAccountIsConfirmed is bool isConfirmed)
+        {
+            AddExistingAccount(isConfirmed);
+        }
+
         emailSender.AlwaysFails = true;
+        var service = CreateRegistrationService();
 
         var result = await service.RegisterAsync(
             TestRegistrations.Accepting(TypedEmail, ValidPassword));
+        await SendQueuedEmailsAsync();
 
-        var emailNotSent = Assert.IsType<AccountRegistrationResult.EmailCouldNotBeSent>(result);
-        Assert.Equal(existingAccount.Id, emailNotSent.UserId);
+        Assert.IsType<AccountRegistrationResult.Accepted>(result);
+        var request = Assert.Single(emailRequests.SavedRequests);
+        Assert.Equal(1, request.FailedTryCount);
+        Assert.Empty(emailSender.SentEmails);
     }
 
-    // Après une panne de l'e-mail, une nouvelle inscription envoie un lien : le compte n'est jamais bloqué (GR Auth).
+    // Une panne de l'e-mail ne bloque jamais le compte : le lien part quand le serveur d'e-mails revient.
     [Fact]
-    public async Task NewRegistrationAfterEmailFailureSendsNewLink()
+    public async Task LinkLeavesOnceTheEmailServerIsBack()
     {
         var service = CreateRegistrationService();
         emailSender.AlwaysFails = true;
         await service.RegisterAsync(TestRegistrations.Accepting(TypedEmail, ValidPassword));
+        await SendQueuedEmailsAsync();
+
+        emailSender.AlwaysFails = false;
+        await SendQueuedEmailsAsync();
+
+        Assert.Contains("confirm-email", Assert.Single(emailSender.SentEmails).Body);
+        Assert.Single(accountRepository.SavedEmailTokens);
+        Assert.Empty(emailRequests.SavedRequests);
+    }
+
+    // Une nouvelle inscription remplace le lien qui attendait encore dans la file : le visiteur ne reçoit qu'un lien, celui qui
+    // marche, avec le dernier mot de passe choisi (GR Auth).
+    [Fact]
+    public async Task NewRegistrationReplacesTheLinkStillWaitingInTheQueue()
+    {
+        var service = CreateRegistrationService();
+        emailSender.AlwaysFails = true;
+        await service.RegisterAsync(TestRegistrations.Accepting(TypedEmail, ValidPassword));
+        await SendQueuedEmailsAsync();
 
         emailSender.AlwaysFails = false;
         var result = await service.RegisterAsync(
-            TestRegistrations.Accepting(TypedEmail, ValidPassword));
+            TestRegistrations.Accepting(TypedEmail, "Autre-Mot-De-Passe-2"));
+        var waitingRequest = Assert.Single(emailRequests.SavedRequests);
+        await SendQueuedEmailsAsync();
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
+        Assert.Equal(0, waitingRequest.FailedTryCount);
         Assert.Contains("confirm-email", Assert.Single(emailSender.SentEmails).Body);
+        Assert.Equal(FakePasswordHasher.HashPrefix + "Autre-Mot-De-Passe-2", Assert.Single(accountRepository.SavedUsers).PasswordHash);
+        Assert.Empty(emailRequests.SavedRequests);
+    }
+
+    // Si d'autres requêtes changent la même adresse à chaque passage, rien n'est écrit, et le visiteur réessaie plus tard.
+    [Fact]
+    public async Task RegistrationThatNeverSavesWritesNothingAndAsksToRetry()
+    {
+        var unconfirmedAccount = AddExistingAccount(isEmailConfirmed: false);
+        accountRepository.RegistrationConflicts = DatabaseChangesSavingService.MaximumTries;
+        var service = CreateRegistrationService();
+
+        var result = await service.RegisterAsync(
+            TestRegistrations.Accepting(TypedEmail, ValidPassword));
+
+        Assert.IsType<AccountRegistrationResult.NotSaved>(result);
+        Assert.Equal(OldHash, unconfirmedAccount.PasswordHash);
+        Assert.Equal("ancienne-empreinte-du-jeton", Assert.Single(accountRepository.SavedEmailTokens).TokenHash);
+        Assert.Empty(emailRequests.SavedRequests);
+        Assert.Equal(0, unitOfWork.CommittedTransactionCount);
     }
 
     // Au-delà de la limite par adresse, rien n'est haché, enregistré ni envoyé (SS §6).
@@ -316,7 +423,7 @@ public class AccountRegistrationServiceTests
         Assert.IsType<AccountRegistrationResult.TooManyRequests>(result);
         Assert.Equal(0, passwordHasher.HashedPasswordCount);
         Assert.Empty(accountRepository.SavedUsers);
-        Assert.Empty(emailSender.SentEmails);
+        Assert.Empty(emailRequests.SavedRequests);
     }
 
     // La limite compte la forme enregistrée : changer les majuscules ne la contourne pas.
@@ -354,7 +461,7 @@ public class AccountRegistrationServiceTests
         Assert.True(refusal.IsEmailInvalid);
         Assert.False(refusal.IsPasswordInvalid);
         Assert.Empty(accountRepository.SavedUsers);
-        Assert.Empty(emailSender.SentEmails);
+        Assert.Empty(emailRequests.SavedRequests);
     }
 
     [Fact]
@@ -370,7 +477,7 @@ public class AccountRegistrationServiceTests
         Assert.False(refusal.IsEmailInvalid);
         Assert.Equal(0, passwordHasher.HashedPasswordCount);
         Assert.Empty(accountRepository.SavedUsers);
-        Assert.Empty(emailSender.SentEmails);
+        Assert.Empty(emailRequests.SavedRequests);
     }
 
     [Fact]
@@ -403,7 +510,7 @@ public class AccountRegistrationServiceTests
         Assert.IsType<AccountRegistrationResult.PasswordBreached>(freeAddress);
         Assert.Equal(usedAccount, Assert.Single(accountRepository.SavedUsers));
         Assert.Equal(OldHash, usedAccount.PasswordHash);
-        Assert.Empty(emailSender.SentEmails);
+        Assert.Empty(emailRequests.SavedRequests);
         Assert.Empty(requestLimiter.CountedAttempts);
         Assert.Equal(0, passwordHasher.HashedPasswordCount);
     }

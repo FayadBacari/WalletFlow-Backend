@@ -7,6 +7,9 @@ public class BagHistoryService
     public const int PageSize = 50;
     public const int MaximumPage = 200;
 
+    // Le compte des mouvements s'arrête là, comme celui de la recherche des opérations.
+    public const int MaximumTotalCount = MaximumPage * PageSize + 1;
+
     private readonly IBagRepository bagRepository;
 
     // Reçoit l'accès aux sacs.

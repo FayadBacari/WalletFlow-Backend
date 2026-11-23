@@ -28,7 +28,7 @@ Il vise le site web : l'application mobile n'existe pas encore (`gestion-rules.m
 
 ## 2. Connexion et session
 
-**Inscription** : `POST /api/account/register` avec `{ email, password, acceptsTerms, confirmsAdult }`. Les deux cases, « J'accepte les conditions générales » et « J'ai au moins 18 ans », doivent être cochées : sinon, l'API répond 400 avec une erreur sous la clé `acceptsTerms` ou `confirmsAdult`. L'API garde la version des conditions acceptées et sa date (CGU §1).
+**Inscription** : `POST /api/account/register` avec `{ email, password, acceptsTerms, confirmsAdult }`. Les deux cases, « J'accepte les conditions générales » et « J'ai au moins 18 ans », doivent être cochées : sinon, l'API répond 400 avec une erreur sous la clé `acceptsTerms` ou `confirmsAdult`. L'API garde la version des conditions acceptées et sa date (CGU §1). La réponse 200 est la même que l'adresse soit libre ou déjà utilisée : affiche son message, « Un e-mail va être envoyé à cette adresse ». L'e-mail part juste après, par la file de l'API, qui le réessaie s'il ne part pas. Une réponse 503 invite à réessayer dans quelques minutes.
 
 1. `POST /api/account/login` avec `{ email, password }`. La réponse donne `{ message, isTwoFactorCodeRequired, isDeletionCancelled }`.
 2. Si `isTwoFactorCodeRequired` vaut `true`, la connexion attend le code : `POST /api/account/login/two-factor` avec `{ code }`, le code de l'application d'authentification ou un code de secours.
@@ -87,7 +87,7 @@ Les e-mails et la banque renvoient l'utilisateur vers sept pages du site, à l'a
 - Une date s'écrit `AAAA-MM-JJ`. Une date avec une heure est en UTC, au format ISO 8601 : convertis-la à l'heure de l'utilisateur pour l'afficher.
 - Les valeurs des listes s'écrivent en texte, en camelCase : `inProgress`, `inError`, `notConfirmed`.
 - Les opérations et l'historique d'un sac arrivent par pages de 50, numérotées de 1 à 200. Les opérations plus anciennes se
-  retrouvent en filtrant par dates.
+  retrouvent en filtrant par dates. `totalCount` s'arrête à 10 001 : à cette valeur, affiche « plus de 10 000 ».
 - Les valeurs passées dans l'adresse s'écrivent comme les champs du JSON, et OpenAPI les nomme ainsi : `?from=2026-11-01&to=2026-11-30&accountId=…`. Une valeur refusée revient sous ce même nom dans `errors`.
 
 

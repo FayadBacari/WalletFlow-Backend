@@ -9,7 +9,8 @@ public abstract class AccountRegistrationResult
     {
     }
 
-    // La demande est acceptée : un e-mail est parti, que l'adresse soit libre ou déjà utilisée.
+    // La demande est acceptée : son e-mail attend dans la file, que l'adresse soit libre ou déjà utilisée. La file l'envoie
+    // ensuite, et le réessaie s'il ne part pas (SS §9).
     public sealed class Accepted : AccountRegistrationResult
     {
     }
@@ -35,10 +36,9 @@ public abstract class AccountRegistrationResult
     {
     }
 
-    // L'e-mail n'a pas pu partir. Une panne touche toutes les adresses de la même façon (SS §2).
-    public sealed class EmailCouldNotBeSent : AccountRegistrationResult
+    // L'inscription n'a pas pu être enregistrée : à chaque passage, une autre requête changeait la même adresse au même instant.
+    // Le visiteur réessaie plus tard ; rien n'a été écrit.
+    public sealed class NotSaved : AccountRegistrationResult
     {
-        // Compte concerné par l'e-mail qui n'a pas pu partir. Il sert seulement au journal technique (SS §7).
-        public required Guid? UserId { get; init; }
     }
 }

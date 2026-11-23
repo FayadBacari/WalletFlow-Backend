@@ -98,7 +98,8 @@ public class BagRepository : IBagRepository
                 (movement.SourceBagId == bagId || movement.DestinationBagId == bagId)
                 && UserBagIds(userId).Contains(bagId));
 
-        var totalCount = await query.CountAsync(cancellationToken);
+        // Le compte s'arrête à MaximumTotalCount, comme celui de la recherche des opérations.
+        var totalCount = await query.Take(BagHistoryService.MaximumTotalCount).CountAsync(cancellationToken);
         var rows = await query
             .OrderByDescending(movement => movement.MovedAt)
             .ThenByDescending(movement => movement.Id)

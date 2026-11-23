@@ -15,7 +15,7 @@ using WalletFlow.Infrastructure.Persistence.Waiting;
 
 namespace WalletFlow.Tests.Infrastructure;
 
-// Vérifie l'inscription et la confirmation avec les vrais outils : hachage, jetons et base PostgreSQL locale.
+// Vérifie l'inscription et la confirmation avec les vrais outils : hachage, jetons, file d'e-mails et base PostgreSQL locale.
 // Seul l'envoi des e-mails est remplacé. Chaque test annule sa transaction à la fin : la base reste vide.
 public class AccountRegistrationRealChainTests
 {
@@ -26,28 +26,17 @@ public class AccountRegistrationRealChainTests
     private readonly FakeEmailSender emailSender = new FakeEmailSender();
     private readonly FakeTimeProvider clock = new FakeTimeProvider();
 
-    // Inscrit un visiteur comme le ferait une requête, puis renvoie le jeton du lien reçu par e-mail.
+    // Inscrit un visiteur comme le ferait une requête, fait passer la file comme la tâche de fond, puis renvoie le jeton du lien
+    // reçu par e-mail.
     private async Task<string> RegisterThenReadTokenAsync(
         WalletFlowDatabaseContext databaseContext,
         string emailAddress,
         string password)
     {
-        var registrationService = new AccountRegistrationService(
-            new UserAccountRepository(databaseContext),
-            new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
-            tokenGenerator,
-            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test")),
-            new DatabaseAttemptCounter(databaseContext, clock),
-            clock);
-
-        var result = await registrationService.RegisterAsync(
-            TestRegistrations.Accepting(emailAddress, password));
+        var (result, _) = await RealEmailQueue.RegisterThenSendEmailAsync(
+            databaseContext, TestRegistrations.Accepting(emailAddress, password), passwordHasher, emailSender, tokenGenerator, clock);
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
-
-        // Chaque requête a son propre accès à la base : on oublie les objets gardés en mémoire.
-        databaseContext.ChangeTracker.Clear();
 
         return ReadConfirmationToken(emailSender.SentEmails.Last().Body);
     }
@@ -203,20 +192,10 @@ public class AccountRegistrationRealChainTests
         string emailAddress,
         string password)
     {
-        var registrationService = new AccountRegistrationService(
-            new UserAccountRepository(databaseContext),
-            new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
-            tokenGenerator,
-            new RegistrationEmailSending(emailSender, new FrenchAccountRegistrationEmails(), new PublicWebsiteSettings("https://walletflow.test")),
-            new DatabaseAttemptCounter(databaseContext, clock),
-            clock);
-
-        var result = await registrationService.RegisterAsync(
-            TestRegistrations.Accepting(emailAddress, password));
+        var (result, _) = await RealEmailQueue.RegisterThenSendEmailAsync(
+            databaseContext, TestRegistrations.Accepting(emailAddress, password), passwordHasher, emailSender, tokenGenerator, clock);
 
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
-        databaseContext.ChangeTracker.Clear();
     }
 
     // Une fois le lien expiré, le compte ne s'active plus, la tâche l'efface, et l'adresse redevient libre (GR Auth).

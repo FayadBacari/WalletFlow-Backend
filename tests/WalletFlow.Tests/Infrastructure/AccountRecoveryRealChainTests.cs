@@ -106,24 +106,7 @@ public class AccountRecoveryRealChainTests
     {
         foreach (var request in await FindRequestsOfThisTestAsync(databaseContext))
         {
-            var accountRepository = new UserAccountRepository(databaseContext);
-            var websiteSettings = new PublicWebsiteSettings("https://walletflow.test");
-            var processingService = new EmailRequestProcessingService(
-                CreateEmailRequestRepository(databaseContext),
-                new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-                CreateSecurityJournal(databaseContext, clock),
-                emailSender,
-                new LinkEmailPreparation(
-                    accountRepository, tokenGenerator, new FrenchAccountRecoveryEmails(), new FrenchAccountChangeEmails(), websiteSettings, clock),
-                new NoticeEmailPreparation(accountRepository, new FrenchSecurityAlertEmails(), new FrenchAccountChangeEmails(), websiteSettings),
-                new AlertAndSupportEmailPreparation(
-                    accountRepository,
-                    new AlertRepository(databaseContext),
-                    new FrenchAlertEmails(),
-                    new SupportRequestRepository(databaseContext),
-                    new FrenchSupportEmails(),
-                    websiteSettings),
-                clock);
+            var processingService = RealEmailQueue.CreateProcessingService(databaseContext, emailSender, tokenGenerator, clock);
 
             await processingService.ProcessAsync(request.Id);
             databaseContext.ChangeTracker.Clear();

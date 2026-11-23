@@ -95,7 +95,7 @@ Les sections 11 à 13 complètent le dictionnaire : données calculées, paramè
 - `nom_utilisateur` : 1 à 50 caractères, sans caractère invisible. Vide si l'utilisateur l'efface.
 - `prenom_utilisateur` : 1 à 50 caractères, sans caractère invisible. Vide si l'utilisateur l'efface.
 - `role_utilisateur` : `utilisateur` ou `administrateur`, `utilisateur` par défaut. Le rôle `administrateur` ne s'attribue que depuis le serveur, jamais depuis l'application.
-- `email_confirme` : faux par défaut. Le compte n'est actif que si cette valeur est vraie. Tant qu'elle est fausse, une nouvelle inscription remplace le mot de passe, et le compte est effacé une fois son lien expiré.
+- `email_confirme` : faux par défaut. Le compte n'est actif que si cette valeur est vraie. Tant qu'elle est fausse, une nouvelle inscription remplace le mot de passe et le lien, et le compte est effacé une fois son lien expiré. Un compte dont le lien attend encore dans la file d'e-mails (§9.4) n'a pas encore reçu son lien : il reste ; si ce lien n'a jamais pu partir, le compte est effacé après le dernier essai.
 - `double_auth_activee` : faux par défaut. Si vrai, l'utilisateur se connecte aussi avec un code de son application d'authentification ou un code de secours.
 - `secret_totp_chiffre` : chiffré individuellement. Rempli seulement si la double authentification est activée. Commence par le numéro de sa clé, par exemple `k2$` ; sans numéro, c'est la clé 1 (SS §7).
 - `canal_notification` : `email`, `telephone` ou `les_deux`, `email` par défaut.
@@ -478,7 +478,7 @@ Une alerte est liée à son utilisateur et à son type, et selon son type à une
 **Contraintes**
 
 - `id_demande_email` : UUID.
-- `type_demande_email` : `recuperation_mdp`, `deblocage`, `changement_email`, `avis_ancienne_adresse`, `nouvel_appareil`, `changement_mdp`, `desactivation_double_auth`, `utilisation_code_secours`, `lien_double_auth`, `reponse_support`, `alerte`, `demande_suppression`, `annulation_suppression` ou `effacement_compte`.
+- `type_demande_email` : `recuperation_mdp`, `deblocage`, `changement_email`, `avis_ancienne_adresse`, `nouvel_appareil`, `changement_mdp`, `desactivation_double_auth`, `utilisation_code_secours`, `lien_double_auth`, `reponse_support`, `alerte`, `demande_suppression`, `annulation_suppression`, `effacement_compte`, `lien_inscription` ou `avis_inscription`.
 - `adresse_email_demande` : seulement quand l'e-mail ne part pas à l'adresse actuelle du compte : l'adresse saisie pour une récupération, la nouvelle adresse à confirmer, l'ancienne adresse prévenue, ou l'adresse du compte effacé. En minuscules, comme l'adresse d'un compte. Une réponse au support lit la sienne dans sa demande.
 - `adresse_ip_demande` : IPv4 ou IPv6, celle de la requête qui a demandé une récupération, pour le journal de sécurité. Vide pour tout autre type.
 - `date_demande_email` : renseignée automatiquement.
@@ -487,7 +487,7 @@ Une alerte est liée à son utilisateur et à son type, et selon son type à une
 
 La file d'e-mails est gardée en base : un redémarrage du serveur ne perd aucune demande. Elle ne contient aucun secret : chaque lien est créé au moment de l'envoi. Une demande est effacée dès que l'e-mail est parti, ou après son 5e échec, noté dans le journal technique (SS §9).
 
-Une récupération ne vise aucun compte : elle est mise dans la file avec l'adresse saisie, avant de savoir si un compte l'utilise. Une réponse au support n'en vise pas non plus : elle est liée à sa réponse (§10.2), et part à l'adresse lue dans la demande au moment de l'envoi, celle du compte ou celle du visiteur. L'e-mail d'effacement n'en vise plus : il entre dans la file avec l'effacement du compte, et garde son adresse jusqu'à son envoi. Toute autre demande vise un compte. Une demande de type `alerte` est liée à son alerte (§9.3). Ces liens sont les associations ATTENDRE, ANNONCER et TRANSMETTRE du MCD.
+Une récupération ne vise aucun compte : elle est mise dans la file avec l'adresse saisie, avant de savoir si un compte l'utilise. Une réponse au support n'en vise pas non plus : elle est liée à sa réponse (§10.2), et part à l'adresse lue dans la demande au moment de l'envoi, celle du compte ou celle du visiteur. L'e-mail d'effacement n'en vise plus : il entre dans la file avec l'effacement du compte, et garde son adresse jusqu'à son envoi. Toute autre demande vise un compte. L'inscription met dans la file le lien qui confirme l'adresse (`lien_inscription`), ou l'avis au propriétaire d'une adresse déjà confirmée (`avis_inscription`) : une nouvelle inscription remplace le lien qui attend encore. Une demande de type `alerte` est liée à son alerte (§9.3). Ces liens sont les associations ATTENDRE, ANNONCER et TRANSMETTRE du MCD.
 
 
 ## 10. Support
@@ -562,6 +562,8 @@ Ces données ne sont **pas stockées** : elles sont recalculées à chaque affic
 
 Ces valeurs sont les mêmes pour tous les utilisateurs. Elles relèvent de la configuration de l'application, pas des données de chaque utilisateur.
 
+Les limites de débit (essais par adresse IP, par adresse e-mail, par utilisateur ou par compte, sur une durée) n'y sont pas : leur seule liste est la stratégie de sécurité (SS §6), pour que deux listes ne puissent pas se contredire.
+
 | Paramètre                                    | Valeur                                                    | Source         |
 |----------------------------------------------|-----------------------------------------------------------|----------------|
 | Tentatives de connexion avant blocage        | 5                                                         | GR Auth        |
@@ -579,7 +581,6 @@ Ces valeurs sont les mêmes pour tous les utilisateurs. Elles relèvent de la co
 | Lien de désactivation de la double auth.     | 24 heures                                                 | SS §2          |
 | Mot de passe inchangé avant ce lien          | 7 jours au moins                                          | GR Auth        |
 | Mauvais mots de passe sur un lien            | 5, puis il est annulé (inscription, e-mail, double auth.) | GR Auth, SS §2 |
-| Mots de passe redemandés dans une session    | 10 vérifications par heure et par compte                  | SS §2, §6      |
 | Nombre de codes de secours                   | 10                                                        | GR Auth, SS §2 |
 | Rechiffrement des secrets de double auth.    | Chaque jour, avec la clé actuelle                         | SS §7          |
 | Durée d'une autorisation bancaire            | 180 jours au plus                                         | GR Comptes     |
@@ -588,14 +589,8 @@ Ces valeurs sont les mêmes pour tous les utilisateurs. Elles relèvent de la co
 | Catégories créées à l'inscription            | 8 (voir §6.1)                                             | GR Dépenses    |
 | Catégories par utilisateur                   | 100 au plus                                               | SS §6          |
 | Sacs par utilisateur                         | 100 au plus                                               | SS §6          |
-| Déplacements d'argent par utilisateur        | 1 000 sur 24 heures glissantes                            | SS §6          |
-| Lectures coûteuses par utilisateur           | 60 par minute                                             | SS §6          |
-| Appels au prestataire bancaire               | 20 par heure et par utilisateur                           | SS §6          |
-| Requêtes par adresse IP                      | 600 par minute glissante (bloc /64 en IPv6)               | SS §6          |
 | Pages des opérations et de l'historique      | 50 lignes par page, 200 pages au plus                     | SS §6          |
 | Lectures de la banque à la mise à jour       | 40 secondes en tout                                       | SS §6          |
-| Demandes de support par utilisateur          | 10 sur 24 heures glissantes                               | SS §6          |
-| Téléchargement des données                   | 3 essais par heure et par utilisateur, bons ou mauvais    | SS §6          |
 | Règles de classement communes                | Liste fournie par l'application                           | GR Dépenses    |
 | Seuil de dépassement d'une catégorie         | Moyenne sur 3 mois + 20 %                                 | GR Sacs        |
 | Historique minimal (suggestions par moyenne) | 3 mois                                                    | GR Sacs        |

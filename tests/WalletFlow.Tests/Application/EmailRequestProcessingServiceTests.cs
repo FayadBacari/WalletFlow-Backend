@@ -53,7 +53,9 @@ public class EmailRequestProcessingServiceTests
             unitOfWork,
             new SecurityJournalService(securityEventRepository, clock),
             emailSender,
-            new LinkEmailPreparation(accountRepository, tokenGenerator, new FrenchAccountRecoveryEmails(), changeEmails, websiteSettings, clock),
+            new LinkEmailPreparation(
+                accountRepository, tokenGenerator, new FrenchAccountRegistrationEmails(), new FrenchAccountRecoveryEmails(), changeEmails,
+                websiteSettings, clock),
             new NoticeEmailPreparation(accountRepository, new FrenchSecurityAlertEmails(), changeEmails, websiteSettings),
             new AlertAndSupportEmailPreparation(
                 accountRepository, alertRepository, new FrenchAlertEmails(), supportRepository, new FrenchSupportEmails(), websiteSettings),
@@ -234,6 +236,76 @@ public class EmailRequestProcessingServiceTests
 
         Assert.Empty(emailSender.SentEmails);
         Assert.Single(emailRequests.SavedRequests);
+    }
+
+    // --- Inscription (GR Auth, SS §2)
+
+    // Le lien de l'inscription part à l'adresse du compte non confirmé : seule l'empreinte de son jeton va en base, et il
+    // remplace le lien précédent, qui ne marche plus.
+    [Fact]
+    public async Task UnconfirmedAccountReceivesSignupLinkThatReplacesThePreviousOne()
+    {
+        var account = AddAccount(isEmailConfirmed: false);
+        accountRepository.SavedEmailTokens.Add(new EmailToken
+        {
+            Type = EmailTokenType.SignupConfirmation,
+            TokenHash = "ancienne-empreinte-du-lien",
+            UserId = account.Id
+        });
+
+        await QueueThenProcessAsync(EmailRequest.ForSignupConfirmationLink(account.Id, Now));
+
+        var email = Assert.Single(emailSender.SentEmails);
+        Assert.Equal(AccountEmail, email.RecipientAddress);
+        Assert.Contains("https://walletflow.test/confirm-email#token=", email.Body);
+        var token = Assert.Single(accountRepository.SavedEmailTokens);
+        Assert.Equal(EmailTokenType.SignupConfirmation, token.Type);
+        Assert.Equal(tokenGenerator.HashToken(ReadConfirmationToken(email.Body)), token.TokenHash);
+        Assert.Equal(Now.AddHours(24), token.ExpiresAt);
+        Assert.Empty(emailRequests.SavedRequests);
+    }
+
+    // Un compte confirmé entre-temps, par un lien précédent, ne reçoit pas de nouveau lien : il n'a plus rien à confirmer.
+    [Fact]
+    public async Task AccountConfirmedMeanwhileReceivesNoSignupLink()
+    {
+        var account = AddAccount(isEmailConfirmed: true);
+
+        var outcome = await QueueThenProcessAsync(EmailRequest.ForSignupConfirmationLink(account.Id, Now));
+
+        Assert.IsType<EmailRequestOutcome.Finished>(outcome);
+        Assert.Empty(emailSender.SentEmails);
+        Assert.Empty(accountRepository.SavedEmailTokens);
+        Assert.Empty(emailRequests.SavedRequests);
+    }
+
+    // L'avis part à l'adresse du compte, sans aucun lien : le compte ne change pas.
+    [Fact]
+    public async Task SignupAttemptNoticeWarnsTheOwnerWithoutAnyLink()
+    {
+        var account = AddAccount(isEmailConfirmed: true);
+
+        await QueueThenProcessAsync(EmailRequest.ForSignupAttemptNotice(account.Id, Now));
+
+        var email = Assert.Single(emailSender.SentEmails);
+        Assert.Equal(AccountEmail, email.RecipientAddress);
+        Assert.Contains("qui en a déjà un", email.Body);
+        Assert.DoesNotContain("#token=", email.Body);
+        Assert.Empty(accountRepository.SavedEmailTokens);
+    }
+
+    // Un compte effacé depuis l'inscription ne reçoit ni lien, ni avis.
+    [Fact]
+    public async Task ErasedAccountReceivesNoSignupEmail()
+    {
+        var erasedAccountId = Guid.NewGuid();
+
+        await QueueThenProcessAsync(EmailRequest.ForSignupConfirmationLink(erasedAccountId, Now));
+        await QueueThenProcessAsync(EmailRequest.ForSignupAttemptNotice(erasedAccountId, Now));
+
+        Assert.Empty(emailSender.SentEmails);
+        Assert.Empty(accountRepository.SavedEmailTokens);
+        Assert.Empty(emailRequests.SavedRequests);
     }
 
     // --- Récupération : compte confirmé

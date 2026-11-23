@@ -66,6 +66,20 @@ public class EmailRequest
         return Create(EmailRequestType.PasswordRecovery, null, emailAddress, ipAddress, now);
     }
 
+    // Un visiteur vient d'inscrire ce compte, neuf ou pas encore confirmé : il recevra le lien qui confirme son adresse, créé
+    // au moment de l'envoi (GR Auth).
+    public static EmailRequest ForSignupConfirmationLink(Guid userId, DateTime now)
+    {
+        return Create(EmailRequestType.SignupConfirmationLink, userId, null, null, now);
+    }
+
+    // Un visiteur vient de s'inscrire avec l'adresse de ce compte, déjà confirmée : son propriétaire est prévenu, et le compte
+    // ne change pas (SS §2).
+    public static EmailRequest ForSignupAttemptNotice(Guid userId, DateTime now)
+    {
+        return Create(EmailRequestType.SignupAttemptNotice, userId, null, null, now);
+    }
+
     // Un essai de connexion vient de bloquer le compte : son propriétaire reçoit un lien de déblocage (GR Auth).
     public static EmailRequest ForAccountUnlock(Guid userId, DateTime now)
     {

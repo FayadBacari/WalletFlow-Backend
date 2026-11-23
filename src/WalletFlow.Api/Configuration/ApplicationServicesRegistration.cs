@@ -81,7 +81,6 @@ public static class ApplicationServicesRegistration
     private static void AddAccountUseCases(IServiceCollection services)
     {
         services.AddScoped<NewPasswordPolicy>();
-        services.AddScoped<RegistrationEmailSending>();
         services.AddScoped<AccountRegistrationService>();
         services.AddScoped<AccountConfirmationService>();
         services.AddScoped<UnconfirmedAccountsCleanupService>();
