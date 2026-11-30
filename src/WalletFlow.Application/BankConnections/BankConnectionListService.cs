@@ -35,7 +35,13 @@ public class BankConnectionListService
             connectionAccounts.Sort((first, second) => FrenchOrder.Compare(first.Name, second.Name));
 
             var status = connection.HasAuthorizationEnded(now) ? BankConnectionStatus.Expired : connection.Status;
-            views.Add(new BankConnectionView(connection, status, connection.IsEndingSoon(now), connectionAccounts));
+            views.Add(new BankConnectionView(
+                connection.Id,
+                connection.BankName,
+                status,
+                connection.AuthorizationExpiresAt,
+                connection.IsEndingSoon(now),
+                connectionAccounts.Select(BankAccountView.Of).ToList()));
         }
 
         return views;

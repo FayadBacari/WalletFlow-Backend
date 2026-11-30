@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using WalletFlow.Application.Bags;
 using WalletFlow.Domain.BagsAndSuggestions;
 using WalletFlow.Domain.UsersAndSecurity;
+using WalletFlow.Infrastructure.Persistence.Rows;
 
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
@@ -10,11 +11,13 @@ namespace WalletFlow.Infrastructure.Persistence.Repositories;
 public class BagRepository : IBagRepository
 {
     private readonly WalletFlowDatabaseContext databaseContext;
+    private readonly UserLockCheck bagsLock;
 
     // Reçoit l'accès à la base de la requête en cours.
     public BagRepository(WalletFlowDatabaseContext databaseContext)
     {
         this.databaseContext = databaseContext;
+        bagsLock = new UserLockCheck(databaseContext, UserLockRow.BagsDomain);
     }
 
     // Donne tous les sacs de l'utilisateur.
@@ -95,7 +98,8 @@ public class BagRepository : IBagRepository
                 (movement.SourceBagId == bagId || movement.DestinationBagId == bagId)
                 && UserBagIds(userId).Contains(bagId));
 
-        var totalCount = await query.CountAsync(cancellationToken);
+        // Le compte s'arrête à MaximumTotalCount, comme celui de la recherche des opérations.
+        var totalCount = await query.Take(BagHistoryService.MaximumTotalCount).CountAsync(cancellationToken);
         var rows = await query
             .OrderByDescending(movement => movement.MovedAt)
             .ThenByDescending(movement => movement.Id)
@@ -127,18 +131,22 @@ public class BagRepository : IBagRepository
         return new BagHistoryPage(items, totalCount);
     }
 
+    // Lit le verrou des sacs de l'utilisateur (voir UserLockCheck).
+    public async Task<bool> ReadBagsLockAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        return await bagsLock.ReadAsync(userId, cancellationToken);
+    }
+
+    // Prépare l'écriture du verrou des sacs lu, avec le contrôle de sa version.
+    public void PrepareBagsLockCheck(Guid userId)
+    {
+        bagsLock.Prepare(userId);
+    }
+
     // Lit la ligne de l'utilisateur et la suit : sa version (xmin) est gardée dès cette lecture.
     public async Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         return await databaseContext.Users.SingleOrDefaultAsync(user => user.Id == userId, cancellationToken);
-    }
-
-    // La ligne de l'utilisateur sera écrite même si rien n'y a changé : cette écriture contrôle en base sa version,
-    // et elle échoue si une autre requête l'a écrite depuis sa lecture. EF Core n'écrit une ligne que si une colonne
-    // a changé : le compteur d'essais est donc réécrit avec sa propre valeur, comme dans UserAccountRepository.
-    public void PrepareUserCheck(User user)
-    {
-        databaseContext.Entry(user).Property(nameof(User.FailedLoginAttemptCount)).IsModified = true;
     }
 
     // Garde de côté le nouveau sac : il ne sera écrit qu'avec les autres changements.

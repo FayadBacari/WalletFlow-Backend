@@ -1,11 +1,19 @@
-# L'API tourne sans les droits de l'administrateur du conteneur, et ne sert que HTTP sur le port 8080 : le HTTPS est assuré par le
-# proxy inverse placé devant elle (SS §6 et §7).
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
+# L'API tourne sans les droits de l'administrateur du conteneur, et ne sert que HTTP : le HTTPS est assuré par le proxy inverse
+# placé devant elle (SS §6 et §7). Le port 8080 sert l'API, que le proxy publie. Le port 8081 ne sert que les points de santé
+# (réglage « HealthPort », SS §11) : il reste dans le réseau de l'hébergeur, et le proxy ne le publie jamais.
+# Les images de base sont désignées par leur empreinte, et non par leur seule étiquette : une étiquette peut changer d'image sans
+# prévenir. Dependabot propose chaque semaine la nouvelle empreinte de l'étiquette 10.0 (voir .github/dependabot.yml).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:12b1135f5f8b3c0a214f2a680ff2033dff4f684f445d6c697d9524ceeb303586 AS base
 USER $APP_UID
 WORKDIR /app
+ENV ASPNETCORE_HTTP_PORTS="8080;8081" HealthPort=8081
 EXPOSE 8080
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# Docker sonde l'API toutes les 30 secondes, par le point de santé « live » du port 8081 (voir HealthProbe) : l'image n'a ni curl
+# ni wget, la sonde est l'API elle-même, lancée avec --sonde-sante. Trois échecs de suite marquent le conteneur malade.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 CMD ["dotnet", "WalletFlow.Api.dll", "--sonde-sante"]
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:bef136a371963aaa46ec97882845ef6f54dec15728bb4b128b1c2a400ffbc9b4 AS build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
 COPY ["Directory.Build.props", "./"]

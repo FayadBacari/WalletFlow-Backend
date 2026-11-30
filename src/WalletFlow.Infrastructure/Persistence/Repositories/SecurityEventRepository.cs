@@ -31,24 +31,35 @@ public class SecurityEventRepository : ISecurityEventRepository
         }
         catch (DbUpdateException exception)
         {
+            // L'événement refusé ne reste jamais en attente dans le contexte : une autre écriture l'emporterait avec elle.
+            databaseContext.Entry(securityEvent).State = EntityState.Detached;
+
             SecurityEvent keptEvent;
 
             if (PostgresErrors.IsForeignKeyViolation(exception, PostgresErrors.SecurityEventAccountForeignKey))
             {
-                keptEvent = CreateEventOfErasedAccount(securityEvent);
+                keptEvent = securityEvent.WithoutAccount();
             }
             else if (PostgresErrors.IsForeignKeyViolation(exception, PostgresErrors.SecurityEventTargetForeignKey))
             {
-                keptEvent = CreateEventOfErasedTarget(securityEvent);
+                keptEvent = securityEvent.WithoutTarget();
             }
             else
             {
                 throw;
             }
 
-            databaseContext.Entry(securityEvent).State = EntityState.Detached;
             databaseContext.SecurityEvents.Add(keptEvent);
-            await databaseContext.SaveChangesAsync(CancellationToken.None);
+
+            try
+            {
+                await databaseContext.SaveChangesAsync(CancellationToken.None);
+            }
+            catch (DbUpdateException)
+            {
+                databaseContext.Entry(keptEvent).State = EntityState.Detached;
+                throw;
+            }
         }
     }
 
@@ -78,33 +89,5 @@ public class SecurityEventRepository : ISecurityEventRepository
         return await databaseContext.Database
             .SqlQuery<int>($"SELECT fn_effacer_vieux_evenements() AS \"Value\"")
             .SingleAsync(cancellationToken);
-    }
-
-    // Recrée l'événement sans identifiant de compte ni adresse IP. Le reste ne change pas : identifiant, type, résultat et date.
-    // Le compte visé reste : seul le compte de l'événement a été effacé.
-    private static SecurityEvent CreateEventOfErasedAccount(SecurityEvent securityEvent)
-    {
-        return new SecurityEvent
-        {
-            Id = securityEvent.Id,
-            Type = securityEvent.Type,
-            Result = securityEvent.Result,
-            OccurredAt = securityEvent.OccurredAt,
-            TargetUserId = securityEvent.TargetUserId
-        };
-    }
-
-    // Recrée l'action de l'administrateur sans le compte qu'elle visait. Le reste ne change pas.
-    private static SecurityEvent CreateEventOfErasedTarget(SecurityEvent securityEvent)
-    {
-        return new SecurityEvent
-        {
-            Id = securityEvent.Id,
-            Type = securityEvent.Type,
-            Result = securityEvent.Result,
-            OccurredAt = securityEvent.OccurredAt,
-            IpAddress = securityEvent.IpAddress,
-            UserId = securityEvent.UserId
-        };
     }
 }

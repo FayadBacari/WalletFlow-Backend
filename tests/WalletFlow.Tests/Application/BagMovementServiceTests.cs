@@ -19,13 +19,13 @@ public class BagMovementServiceTests
 
         var moved = Assert.IsType<BagMovementResult.Moved>(result);
         var savedMovement = Assert.Single(services.Repository.SavedMovements);
-        Assert.Same(savedMovement, moved.Movement);
+        Assert.Equal(BagMovementView.Of(savedMovement), moved.Movement);
         Assert.Null(savedMovement.SourceBagId);
         Assert.Equal(holidays.Id, savedMovement.DestinationBagId);
         Assert.Equal(30_000, savedMovement.AmountInCents);
         Assert.Equal(services.Now, savedMovement.MovedAt);
         Assert.Equal(30_000, services.BalanceOf(holidays));
-        Assert.Contains(services.User, services.Repository.CommittedUserChecks);
+        Assert.Contains(services.User.Id, services.Repository.CommittedLockChecks);
     }
 
     [Fact]

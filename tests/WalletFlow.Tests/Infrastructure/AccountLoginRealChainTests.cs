@@ -12,6 +12,8 @@ using WalletFlow.Infrastructure.Security;
 using WalletFlow.Tests.Fakes;
 using static WalletFlow.Tests.Api.RegistrationRequestTestValues;
 using static WalletFlow.Tests.Infrastructure.LocalTestDatabase;
+using WalletFlow.Infrastructure.Persistence.Waiting;
+using WalletFlow.Application.TwoFactorAuthentication;
 
 namespace WalletFlow.Tests.Infrastructure;
 
@@ -35,7 +37,7 @@ public class AccountLoginRealChainTests
 
         var confirmationService = new AccountConfirmationService(
             new UserAccountRepository(databaseContext),
-            new EntityFrameworkDatabaseUnitOfWork(databaseContext),
+            CreateSavingService(databaseContext),
             passwordHasher,
             tokenGenerator,
             clock);
@@ -51,25 +53,11 @@ public class AccountLoginRealChainTests
     // Inscrit un compte sans le confirmer, comme le ferait une requête.
     private async Task<Guid> RegisterUnconfirmedAccountAsync(WalletFlowDatabaseContext databaseContext, string emailAddress, string password)
     {
-        var registrationService = new AccountRegistrationService(
-            new UserAccountRepository(databaseContext),
-            new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-            passwordHasher,
-            new FakeBreachedPasswordChecker(),
-            tokenGenerator,
-            emailSender,
-            new FrenchAccountRegistrationEmails(),
-            new PublicWebsiteSettings("https://walletflow.test"),
-            new InMemoryEmailAddressRequestLimiter(clock),
-            clock);
-        var result = await registrationService.RegisterAsync(emailAddress, password);
+        var (result, accountId) = await RealEmailQueue.RegisterThenSendEmailAsync(
+            databaseContext, TestRegistrations.Accepting(emailAddress, password), passwordHasher, emailSender, tokenGenerator, clock);
         Assert.IsType<AccountRegistrationResult.Accepted>(result);
-        databaseContext.ChangeTracker.Clear();
 
-        var reloadedAccount = await databaseContext.Users.AsNoTracking().SingleAsync(row =>
-            row.Email == emailAddress);
-
-        return reloadedAccount.Id;
+        return Assert.NotNull(accountId);
     }
 
     // Fait une tentative de connexion comme le ferait une requête, avec son propre état en mémoire.
@@ -81,16 +69,15 @@ public class AccountLoginRealChainTests
             CreateSecurityJournal(databaseContext, clock),
             new EmailRequestRepository(databaseContext, new EmailRequestWakeUp()),
             passwordHasher,
-            tokenGenerator,
-            new InMemoryWaitingLoginStore(clock),
+            new WaitingLogins(new DatabaseWaitingLoginStore(databaseContext, clock), tokenGenerator),
             new UserSessionOpeningService(
                 new UserAccountRepository(databaseContext),
                 new UserSessionRepository(databaseContext),
-                new TwoFactorAuthenticationRepository(databaseContext),
                 new EmailRequestRepository(databaseContext, new EmailRequestWakeUp()),
                 CreateSavingService(databaseContext),
                 CreateSecurityJournal(databaseContext, clock),
                 tokenGenerator,
+                new TwoFactorRecheck(new TwoFactorAuthenticationRepository(databaseContext), new EmailRequestRepository(databaseContext, new EmailRequestWakeUp()), new AesGcmTotpSecretProtector(TwoFactorTestTools.CreateEncryptionKey())),
                 clock),
             clock);
 

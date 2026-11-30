@@ -102,6 +102,8 @@ public class EmailRequestProcessingService
     {
         return request.Type switch
         {
+            EmailRequestType.SignupConfirmationLink => await linkEmails.PrepareSignupLinkAsync(request, cancellationToken),
+            EmailRequestType.SignupAttemptNotice => await linkEmails.PrepareSignupAttemptNoticeAsync(request, cancellationToken),
             EmailRequestType.PasswordRecovery => await linkEmails.PrepareRecoveryAsync(request, cancellationToken),
             EmailRequestType.AccountUnlock => await linkEmails.PrepareUnlockAsync(request, cancellationToken),
             EmailRequestType.EmailChange => await linkEmails.PrepareEmailChangeAsync(request, cancellationToken),

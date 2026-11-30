@@ -84,6 +84,25 @@ public sealed class EnableBankingClientTests : IDisposable
         Assert.Equal(new List<ProvidedBank> { new ProvidedBank("Banque A", TimeSpan.FromDays(180)), new ProvidedBank("Banque B", TimeSpan.FromDays(90)) }, banks);
     }
 
+    // Une durée de moins d'un jour ferait finir l'autorisation dans le passé : la banque n'est pas proposée. Une durée énorme est
+    // ramenée à 180 jours, sans jamais faire déborder le calcul.
+    [Fact]
+    public async Task BankListDropsTooShortConsentsAndCapsHugeOnes()
+    {
+        Answer(HttpStatusCode.OK, """
+            { "aspsps": [
+                { "name": "Banque courte", "country": "FR", "maximum_consent_validity": 300 },
+                { "name": "Banque immense", "country": "FR", "maximum_consent_validity": 9223372036854775807 },
+                { "name": "Banque d'un jour", "country": "FR", "maximum_consent_validity": 86400 } ] }
+            """);
+
+        var banks = await client.ListBanksAsync();
+
+        Assert.Equal(
+            new List<ProvidedBank> { new ProvidedBank("Banque immense", TimeSpan.FromDays(180)), new ProvidedBank("Banque d'un jour", TimeSpan.FromDays(1)) },
+            banks);
+    }
+
     [Fact]
     public async Task BankListIsKeptSixHours()
     {
@@ -168,6 +187,8 @@ public sealed class EnableBankingClientTests : IDisposable
     [InlineData(HttpStatusCode.BadRequest, """{ "error": "WRONG_AUTHORIZATION_CODE" }""", BankProviderFailure.AuthorizationRefused)]
     [InlineData(HttpStatusCode.UnprocessableEntity, """{ }""", BankProviderFailure.AuthorizationRefused)]
     [InlineData(HttpStatusCode.Unauthorized, """{ "error": "EXPIRED_AUTHORIZATION_CODE" }""", BankProviderFailure.AuthorizationRefused)]
+    [InlineData(HttpStatusCode.Unauthorized, """{ "error": "UNAUTHORIZED_ACCESS" }""", BankProviderFailure.Unavailable)]
+    [InlineData(HttpStatusCode.Forbidden, """{ }""", BankProviderFailure.Unavailable)]
     [InlineData(HttpStatusCode.TooManyRequests, """{ }""", BankProviderFailure.RateLimited)]
     [InlineData(HttpStatusCode.InternalServerError, """pas du json""", BankProviderFailure.Unavailable)]
     [InlineData(HttpStatusCode.OK, """{ "accounts": [] }""", BankProviderFailure.Unavailable)]

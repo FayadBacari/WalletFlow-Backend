@@ -23,6 +23,7 @@ public class SecurityJournalCleanupBackgroundServiceTests
 
         return new SecurityJournalCleanupBackgroundService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             clock,
             new BackgroundTaskHealth(),
             logger ?? NullLogger<SecurityJournalCleanupBackgroundService>.Instance);

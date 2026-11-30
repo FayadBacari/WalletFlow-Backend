@@ -148,6 +148,21 @@ public class BankConnectionFinishServiceTests
         Assert.Empty(services.Repository.SavedConnections);
     }
 
+    // Une panne imprévue après la création de la session, comme une base qui ne répond plus : la session est révoquée avant que
+    // la panne remonte, au lieu de rester ouverte 180 jours chez le prestataire sans que WalletFlow la garde.
+    [Fact]
+    public async Task UnexpectedFailureAfterTheSessionRevokesItBeforeRaising()
+    {
+        var state = await services.StartAsync();
+        var session = services.Provider.AddSession("code-1", new TestBankAccount("stable-1", "Compte courant", "EUR", 100));
+        services.Repository.FailsWhenCheckingAccounts = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => FinishAsync("code-1", state));
+
+        Assert.Empty(services.Repository.SavedConnections);
+        Assert.Contains(session.SessionId, services.Provider.RevokedSessions);
+    }
+
     // La banque ne répond pas à la lecture des soldes : rien n'est gardé, et la nouvelle session est révoquée.
     [Fact]
     public async Task BalanceFailureKeepsNothingAndRevokesTheSession()

@@ -4,21 +4,31 @@ using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
 using WalletFlow.Infrastructure.Persistence.Repositories;
 using WalletFlow.Tests.Infrastructure;
+using WalletFlow.Application.AccountSettings;
+using WalletFlow.Application.BankConnections;
+using WalletFlow.Application.TwoFactorAuthentication;
 
 namespace WalletFlow.Tests.Api;
 
 // Une requête abandonnée par son client arrête son travail (SS §6) : chaque action asynchrone d'un contrôleur reçoit le jeton
 // d'annulation de la requête, et chaque méthode publique asynchrone de l'Application, comme chaque méthode d'interface qui
 // renvoie une tâche, en accepte un. L'analyseur CA2016, en erreur dans .editorconfig, oblige ensuite à le transmettre jusqu'à
-// EF Core. Seules les écritures du journal de sécurité n'en prennent pas : un client qui raccroche ne doit pas pouvoir
-// empêcher la trace de sa tentative.
+// EF Core. Seules les écritures qui doivent se faire même si le client raccroche n'en prennent pas : la trace de sa tentative au
+// journal de sécurité, l'essai compté d'une connexion en attente, le state bancaire consommé, le secret d'activation oublié.
 public class CancellationTokenInventoryTests
 {
-    private static readonly HashSet<string> NonCancellableJournalWrites = new HashSet<string>
+    private static readonly HashSet<string> NonCancellableWrites = new HashSet<string>
     {
-        nameof(SecurityJournalService.SaveEventNowAsync),
-        nameof(SecurityJournalService.SaveAdminActionNowAsync),
-        nameof(ISecurityEventRepository.SaveEventAsync)
+        nameof(SecurityJournalService) + "." + nameof(SecurityJournalService.SaveEventNowAsync),
+        nameof(SecurityJournalService) + "." + nameof(SecurityJournalService.SaveAdminActionNowAsync),
+        nameof(ISecurityEventRepository) + "." + nameof(ISecurityEventRepository.SaveEventAsync),
+        nameof(ForeignAccessJournalService) + "." + nameof(ForeignAccessJournalService.RecordIfForeignAsync),
+        nameof(AccountIdentityCheckingService) + "." + nameof(AccountIdentityCheckingService.RecordRefusalAsync),
+        nameof(WaitingLogins) + "." + nameof(WaitingLogins.StartAsync),
+        nameof(WaitingLogins) + "." + nameof(WaitingLogins.TryCountCodeAttemptAsync),
+        nameof(WaitingLogins) + "." + nameof(WaitingLogins.ForgetAsync),
+        nameof(BankAuthorizationStates) + "." + nameof(BankAuthorizationStates.TryTakeAsync),
+        nameof(ActivationSecrets) + "." + nameof(ActivationSecrets.ForgetWaitingAsync)
     };
 
     // Les méthodes publiques qui renvoient une tâche, déclarées par ce type lui-même.
@@ -51,7 +61,7 @@ public class CancellationTokenInventoryTests
         var methods = typeof(DatabaseChangesSavingService).Assembly.GetTypes()
             .Where(type => type.IsPublic && !type.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute)))
             .SelectMany(FindAsyncMethods)
-            .Where(method => !NonCancellableJournalWrites.Contains(method.Name))
+            .Where(method => !NonCancellableWrites.Contains(method.DeclaringType!.Name + "." + method.Name))
             .ToList();
 
         Assert.True(methods.Count > 150);

@@ -5,7 +5,7 @@ using WalletFlow.Domain.NotificationsAndSupport;
 namespace WalletFlow.Application.Notifications;
 
 // L'alerte d'un sac qui atteint son objectif (GR Sacs), une seule fois par objectif : un nouvel objectif peut en déclencher
-// une autre. Elle se prépare dans le passage de l'appelant, qui a lu la ligne de l'utilisateur avant tout et la réécrit :
+// une autre. Elle se prépare dans le passage de l'appelant, qui a lu le verrou des sacs avant tout et l'écrit :
 // les déplacements et les changements d'objectif d'un même utilisateur passent ainsi un par un, et le solde comme l'objectif
 // lus ici sont ceux que l'enregistrement garde.
 public class BagGoalAlerts

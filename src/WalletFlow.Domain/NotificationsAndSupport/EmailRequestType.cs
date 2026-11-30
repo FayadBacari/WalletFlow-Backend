@@ -43,5 +43,11 @@ public enum EmailRequestType
     DeletionCancellation,
 
     // La confirmation de l'effacement définitif. Le compte n'existe plus : elle garde son adresse jusqu'à l'envoi (DD §9.4).
-    AccountErasure
+    AccountErasure,
+
+    // Le lien qui confirme l'adresse d'une inscription, libre ou pas encore confirmée (GR Auth).
+    SignupConfirmationLink,
+
+    // L'avis au propriétaire d'une adresse déjà confirmée : une inscription vient de l'utiliser (SS §2).
+    SignupAttemptNotice
 }

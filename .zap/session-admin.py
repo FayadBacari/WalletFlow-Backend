@@ -3,17 +3,20 @@
 # marche » de .github/workflows/ci.yml). Sans session, ZAP n'atteint que les routes publiques : toutes les autres répondent
 # 401, et seraient donc attaquées sans jamais être lues.
 #
-# Deux temps, sur la même base de test :
+# Quatre temps, sur la même base de test :
 #   creer      sur l'API en développement, qui écrit ses e-mails dans un dossier : inscrit un compte jetable, le confirme
 #              avec le lien de l'e-mail, puis active sa double authentification. Écrit le compte (adresse, mot de passe,
 #              secret) dans un fichier. Le rôle d'administrateur se donne ensuite par SQL, avec fn_changer_role.
 #   connecter  sur l'API en production : connecte le compte avec un code de double authentification, vérifie qu'il atteint
 #              l'administration, puis écrit les en-têtes de la session (cookies et jeton anti-CSRF) dans un fichier, que le
-#              crochet de ZAP (.zap/hook.py) ajoute à chaque requête.
+#              crochet de ZAP (.zap/hook.py) ajoute à chaque requête. Avec --api-code, le code part à une autre instance que
+#              le mot de passe : la connexion qui attend son code est en base, toutes les instances la voient.
 #   verifier   après l'attaque : vérifie que la session est encore ouverte. Fermée en route, elle aurait laissé la fin de
 #              l'attaque sans connexion, et donc arrêtée aux refus.
+#   fermer     à la fin : déconnecte la session sur une instance, avec le jeton anti-CSRF donné par une autre, puis vérifie
+#              que l'autre instance la refuse. Les instances partagent donc les sessions et les clés du jeton anti-CSRF.
 #
-# Les deux API doivent recevoir la même clé TwoFactorSecretEncryptionKey : le secret de la double authentification est
+# Toutes les API doivent recevoir la même clé TwoFactorSecretEncryptionKey : le secret de la double authentification est
 # chiffré en base. Seule la bibliothèque standard de Python sert. Rien de secret n'est écrit sur la sortie : le compte et la
 # session ne vont que dans leurs fichiers.
 import argparse
@@ -126,7 +129,8 @@ def create(arguments):
     email = "zap-admin-" + secrets.token_hex(4) + "@walletflow.test"
     password = "Zap-" + secrets.token_urlsafe(24)
 
-    call(arguments.api, "POST", "/api/account/register", {"email": email, "password": password})
+    call(arguments.api, "POST", "/api/account/register",
+         {"email": email, "password": password, "acceptsTerms": True, "confirmsAdult": True})
     token = wait_for_confirmation_token(arguments.emails)
     call(arguments.api, "POST", "/api/account/confirm-email", {"token": token, "password": password})
 
@@ -162,7 +166,7 @@ def connect(arguments):
     # Un code déjà utilisé est refusé : celui de l'activation ne sert pas deux fois. L'API accepte aussi le code de la
     # période suivante, pour un léger décalage des horloges.
     period = max(current_period(), account["activationPeriod"] + 1)
-    received, _ = call(arguments.api, "POST", "/api/account/login/two-factor",
+    received, _ = call(arguments.api_code or arguments.api, "POST", "/api/account/login/two-factor",
                        {"code": authenticator_code(account["secret"], period)}, cookies=cookies)
     cookies = merge_cookies(cookies, received)
 
@@ -188,6 +192,17 @@ def verify(arguments):
     print("La session d'administrateur a tenu pendant toute l'attaque.")
 
 
+# À la fin : déconnecte la session sur cette instance, puis vérifie que l'autre instance la refuse.
+def close(arguments):
+    with open(arguments.session, encoding="utf-8") as session_file:
+        headers = json.load(session_file)
+
+    cookies = dict(pair.split("=", 1) for pair in headers["Cookie"].split(";"))
+    call(arguments.api, "POST", "/api/account/logout", cookies=cookies, csrf_token=headers["X-CSRF-TOKEN"])
+    call(arguments.other_api, "GET", "/api/admin/statistics", cookies=cookies, expected=401)
+    print("La session fermée sur une instance est refusée par l'autre.")
+
+
 # Lit la commande et ses réglages.
 def main():
     parser = argparse.ArgumentParser(description="Crée la session d'administrateur d'OWASP ZAP.")
@@ -203,12 +218,19 @@ def main():
     connect_command.add_argument("--api", required=True, help="adresse de l'API, comme http://localhost:8080")
     connect_command.add_argument("--account", required=True, help="fichier du compte, écrit par creer")
     connect_command.add_argument("--session", required=True, help="fichier où écrire les en-têtes de la session")
+    connect_command.add_argument("--api-code", help="adresse de l'instance qui reçoit le code, --api par défaut")
     connect_command.set_defaults(run=connect)
 
     verify_command = commands.add_parser("verifier", help="après l'attaque, sur l'API en production")
     verify_command.add_argument("--api", required=True, help="adresse de l'API, comme http://localhost:8080")
     verify_command.add_argument("--session", required=True, help="fichier des en-têtes de la session, écrit par connecter")
     verify_command.set_defaults(run=verify)
+
+    close_command = commands.add_parser("fermer", help="à la fin, sur deux instances en production")
+    close_command.add_argument("--api", required=True, help="adresse de l'instance qui ferme la session")
+    close_command.add_argument("--other-api", required=True, help="adresse de l'instance qui doit ensuite la refuser")
+    close_command.add_argument("--session", required=True, help="fichier des en-têtes de la session, écrit par connecter")
+    close_command.set_defaults(run=close)
 
     arguments = parser.parse_args()
     arguments.run(arguments)

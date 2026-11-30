@@ -37,6 +37,9 @@ public class FakeBankDataProvider : IBankDataProvider
     // Simule une panne de tout le prestataire.
     public bool IsDown { get; set; } = false;
 
+    // Les sessions dont la banque ne répond jamais : leur lecture n'attend que son annulation.
+    public HashSet<string> SlowSessions { get; } = new HashSet<string>();
+
     // Simule une lecture de soldes refusée pour cette raison.
     public BankProviderFailure? BalanceFailure { get; set; } = null;
 
@@ -161,8 +164,13 @@ public class FakeBankDataProvider : IBankDataProvider
     }
 
     // Donne les comptes d'une session encore autorisée.
-    public Task<List<SessionAccount>> ReadSessionAccountsAsync(string sessionId, CancellationToken cancellationToken = default)
+    public async Task<List<SessionAccount>> ReadSessionAccountsAsync(string sessionId, CancellationToken cancellationToken = default)
     {
+        if (SlowSessions.Contains(sessionId))
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+
         lock (providerLock)
         {
             ThrowIfDown();
@@ -172,7 +180,7 @@ public class FakeBankDataProvider : IBankDataProvider
                 throw new BankProviderException(BankProviderFailure.SessionEnded, "Session finie.");
             }
 
-            return Task.FromResult(new List<SessionAccount>(accounts));
+            return new List<SessionAccount>(accounts);
         }
     }
 

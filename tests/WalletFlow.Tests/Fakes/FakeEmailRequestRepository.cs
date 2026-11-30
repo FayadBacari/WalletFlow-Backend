@@ -105,7 +105,8 @@ public class FakeEmailRequestRepository : IEmailRequestRepository, ITransactiona
         {
             var nextRequest = SavedRequests
                 .Where(request => request.NextTryAt <= now)
-                .OrderBy(request => request.NextTryAt)
+                .OrderBy(request => request.Type == EmailRequestType.Alert || request.Type == EmailRequestType.SupportResponse)
+                .ThenBy(request => request.NextTryAt)
                 .FirstOrDefault();
 
             return Task.FromResult(nextRequest?.Id);
@@ -136,6 +137,20 @@ public class FakeEmailRequestRepository : IEmailRequestRepository, ITransactiona
         {
             preparedRemovals.Add(request);
         }
+    }
+
+    // Garde de côté la sortie des liens d'inscription qui attendent pour ce compte.
+    public Task PrepareWaitingSignupLinksRemovalAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDown();
+
+        lock (pendingChangesLock)
+        {
+            preparedRemovals.AddRange(SavedRequests.Where(request =>
+                request.UserId == userId && request.Type == EmailRequestType.SignupConfirmationLink));
+        }
+
+        return Task.CompletedTask;
     }
 
     // La panne touche tout ce que l'enregistrement écrit dans la file.

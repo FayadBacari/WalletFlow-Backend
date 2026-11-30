@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using WalletFlow.Domain.UsersAndSecurity;
+using WalletFlow.Tests.Api;
 using WalletFlow.Tests.Infrastructure;
 using static WalletFlow.Tests.Api.LoginRequestTestValues;
 using static WalletFlow.Tests.Api.RegistrationRequestTestValues;
@@ -30,9 +31,11 @@ public class AccountJourneyTests
         {
             var registrationResponse = await client.PostAsJsonAsync(
                 RegistrationEndpoint,
-                new { email = email, password = ValidPassword });
+                new { email = email, password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
             Assert.Equal(HttpStatusCode.OK, registrationResponse.StatusCode);
 
+            // L'e-mail part par la file, comme en vrai : le lien arrive juste après la réponse.
+            await RecoveryRequestTestValues.WaitUntilAsync(() => api.EmailSender.CountSentEmailsTo(email) == 1);
             var confirmationEmail = api.EmailSender.SentEmails.Single(sentEmail => sentEmail.RecipientAddress == email);
             var confirmationResponse = await client.PostAsJsonAsync(
                 ConfirmationEndpoint,

@@ -6,6 +6,7 @@ using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Security;
 using WalletFlow.Tests.Fakes;
+using WalletFlow.Application.TwoFactorAuthentication;
 
 namespace WalletFlow.Tests.Application;
 
@@ -24,7 +25,7 @@ public class AccountLoginServiceTests
     private readonly FakeUserSessionRepository sessionRepository = new FakeUserSessionRepository();
     private readonly FakeTwoFactorAuthenticationRepository twoFactorRepository = new FakeTwoFactorAuthenticationRepository();
     private readonly FakeDatabaseUnitOfWork unitOfWork;
-    private readonly InMemoryWaitingLoginStore waitingLoginStore;
+    private readonly FakeWaitingLoginStore waitingLoginStore;
     private readonly FakeEmailRequestRepository emailRequests = new FakeEmailRequestRepository();
     private readonly FakePasswordHasher passwordHasher = new FakePasswordHasher();
     private readonly RandomSecureTokenGenerator tokenGenerator = new RandomSecureTokenGenerator();
@@ -39,7 +40,7 @@ public class AccountLoginServiceTests
             twoFactorRepository,
             securityEventRepository,
             emailRequests);
-        waitingLoginStore = new InMemoryWaitingLoginStore(clock);
+        waitingLoginStore = new FakeWaitingLoginStore(clock);
     }
 
     // Crée le service à tester, avec ses faux outils.
@@ -54,16 +55,15 @@ public class AccountLoginServiceTests
             securityJournal,
             emailRequests,
             passwordHasher,
-            tokenGenerator,
-            waitingLoginStore,
+            new WaitingLogins(waitingLoginStore, tokenGenerator),
             new UserSessionOpeningService(
                 accountRepository,
                 sessionRepository,
-                twoFactorRepository,
                 emailRequests,
                 savingService,
                 securityJournal,
                 tokenGenerator,
+                new TwoFactorRecheck(twoFactorRepository, emailRequests, new AesGcmTotpSecretProtector(TwoFactorTestTools.CreateEncryptionKey())),
                 clock),
             clock);
     }
@@ -573,7 +573,7 @@ public class AccountLoginServiceTests
     // --- E-mail de déblocage
 
     [Fact]
-    public async Task FifthWrongPasswordAsksForOneUnlockEmailWithTheAccountAndIpAddress()
+    public async Task FifthWrongPasswordAsksForOneUnlockEmailWithTheAccountButNoIpAddress()
     {
         var account = AddAccount();
 
@@ -582,7 +582,7 @@ public class AccountLoginServiceTests
         var unlockRequest = Assert.Single(emailRequests.SavedRequests);
         Assert.Equal(EmailRequestType.AccountUnlock, unlockRequest.Type);
         Assert.Equal(account.Id, unlockRequest.UserId);
-        Assert.Equal(IpAddress, unlockRequest.IpAddress);
+        Assert.Null(unlockRequest.IpAddress);
         Assert.Null(unlockRequest.EmailAddress);
         Assert.Equal(clock.GetUtcNow().UtcDateTime, unlockRequest.NextTryAt);
     }
@@ -780,7 +780,7 @@ public class AccountLoginServiceTests
     }
 
     [Fact]
-    public async Task LoginFromAnotherDeviceSendsTheNewDeviceAlertWithTheAccountAndIpAddress()
+    public async Task LoginFromAnotherDeviceSendsTheNewDeviceAlertWithTheAccountButNoIpAddress()
     {
         var account = AddAccount();
         await LogInWithCookiesAsync(null, null);
@@ -791,7 +791,7 @@ public class AccountLoginServiceTests
         var alert = Assert.Single(emailRequests.SavedRequests);
         Assert.Equal(EmailRequestType.NewDevice, alert.Type);
         Assert.Equal(account.Id, alert.UserId);
-        Assert.Equal(IpAddress, alert.IpAddress);
+        Assert.Null(alert.IpAddress);
         Assert.Null(alert.EmailAddress);
         Assert.Equal(clock.GetUtcNow().UtcDateTime, alert.RequestedAt);
         Assert.Equal(clock.GetUtcNow().UtcDateTime, alert.NextTryAt);

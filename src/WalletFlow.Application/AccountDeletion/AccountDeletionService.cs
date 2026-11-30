@@ -1,4 +1,3 @@
-using System.Net;
 using WalletFlow.Application.AccountSettings;
 using WalletFlow.Application.Emails;
 using WalletFlow.Application.Persistence;
@@ -51,36 +50,28 @@ public class AccountDeletionService
     // prestataire ne confirme pas ne bloque pas la demande : la tâche de fond la réessaiera.
     public async Task<AccountDeletionResult> RequestAsync(AccountDeletionAttempt attempt, CancellationToken cancellationToken = default)
     {
-        var account = await accountRepository.FindByIdAsync(attempt.UserId, cancellationToken);
+        var account = await identityChecking.FindAccountAsync(attempt.UserId, cancellationToken);
         if (account == null)
         {
             return new AccountDeletionResult.AccountGone();
         }
 
-        // Lus avant la vérification : le passage qui enregistre contrôle qu'ils sont toujours les bons.
-        var checkedPasswordHash = account.PasswordHash;
-        var checkedTotpSecret = account.EncryptedTotpSecret;
-
-        var identityCheck = await identityChecking.CheckAsync(account, attempt.Password, attempt.Code, cancellationToken);
-        if (!identityCheck.IsConfirmed)
+        var check = await identityChecking.CheckAsync(account, attempt.Password, attempt.Code, SecurityEventType.DeletionRequest, attempt.IpAddress, cancellationToken);
+        if (check.IsLimitReached)
         {
-            return await RefuseAsync(account, attempt.IpAddress, cancellationToken);
+            return new AccountDeletionResult.TooManyPasswordChecks();
         }
 
-        var deletion = new DeletionToRecord
+        if (check.Identity is not CheckedIdentity identity)
         {
-            UserId = account.Id,
-            CheckedPasswordHash = checkedPasswordHash,
-            CheckedTotpSecret = checkedTotpSecret,
-            BackupCodeId = identityCheck.BackupCodeId,
-            AuthenticatorStep = identityCheck.AuthenticatorStep,
-            IpAddress = attempt.IpAddress
-        };
+            return AnswerRefusal(check.IsTwoFactorEnabled);
+        }
 
-        var erasesAt = await savingService.SaveWithRetriesAsync<DateTime?>(() => PrepareDeletionAsync(deletion, cancellationToken), null, cancellationToken);
+        var erasesAt = await savingService.SaveWithRetriesAsync<DateTime?>(() => PrepareDeletionAsync(identity, cancellationToken), null, cancellationToken);
         if (erasesAt == null)
         {
-            return await RefuseAsync(account, attempt.IpAddress, cancellationToken);
+            await identityChecking.RecordRefusalAsync(identity, SecurityEventType.DeletionRequest);
+            return AnswerRefusal(identity.IsTwoFactorEnabled);
         }
 
         await bankRevocation.RevokeAccountConnectionsAsync(account.Id, attempt.IpAddress, cancellationToken);
@@ -89,16 +80,14 @@ public class AccountDeletionService
     }
 
     // Un passage : relit le compte et vérifie que le mot de passe et le secret vérifiés sont toujours les siens. Une demande déjà
-    // enregistrée par une autre requête n'est pas refaite : sa date d'effacement est rendue telle quelle. Sinon, prépare la
-    // demande, l'effacement des sessions et des liens, le code utilisé s'il y en a un, l'e-mail de
+    // enregistrée par une autre requête n'est pas refaite, et son code n'est pas dépensé : sa date d'effacement est rendue telle
+    // quelle. Sinon, prépare la demande, l'effacement des sessions et des liens, le code utilisé s'il y en a un, l'e-mail de
     // confirmation et l'événement du journal. Le compte est contrôlé à l'enregistrement : une connexion ou un changement de mot
     // de passe au même instant fait recommencer le passage. Donne null si la demande ne peut plus être faite.
-    private async Task<PreparedChanges<DateTime?>> PrepareDeletionAsync(DeletionToRecord deletion, CancellationToken cancellationToken = default)
+    private async Task<PreparedChanges<DateTime?>> PrepareDeletionAsync(CheckedIdentity identity, CancellationToken cancellationToken = default)
     {
-        var account = await accountRepository.FindByIdAsync(deletion.UserId, cancellationToken);
-        if (account == null
-            || account.PasswordHash != deletion.CheckedPasswordHash
-            || account.EncryptedTotpSecret != deletion.CheckedTotpSecret)
+        var account = await identityChecking.FindUnchangedAccountAsync(identity, cancellationToken);
+        if (account == null)
         {
             return PreparedChanges<DateTime?>.NothingToSave(null);
         }
@@ -108,7 +97,7 @@ public class AccountDeletionService
             return PreparedChanges<DateTime?>.NothingToSave(AccountDeletionRules.FindErasureMoment(alreadyRequestedAt));
         }
 
-        if (!await identityChecking.TryPrepareCodeUseAsync(account, deletion.BackupCodeId, deletion.AuthenticatorStep, deletion.IpAddress, cancellationToken))
+        if (!await identityChecking.TryPrepareCodeUseAsync(account, identity, cancellationToken))
         {
             return PreparedChanges<DateTime?>.NothingToSave(null);
         }
@@ -118,33 +107,15 @@ public class AccountDeletionService
         accountRepository.PrepareUnchangedCheck(account);
         await sessionRepository.PrepareAllSessionsRemovalAsync(account.Id, cancellationToken);
         await accountRepository.PrepareAllLinksRemovalAsync(account.Id, cancellationToken);
-        emailRequests.PrepareRequest(EmailRequest.ForDeletionRequest(account.Id, deletion.IpAddress, now));
-        securityJournal.PrepareEvent(SecurityEventType.DeletionRequest, SecurityEventResult.Success, account.Id, deletion.IpAddress);
+        emailRequests.PrepareRequest(EmailRequest.ForDeletionRequest(account.Id, now));
+        securityJournal.PrepareEvent(SecurityEventType.DeletionRequest, SecurityEventResult.Success, account.Id, identity.IpAddress);
 
         return PreparedChanges<DateTime?>.SaveThenReturn(AccountDeletionRules.FindErasureMoment(now));
     }
 
-    // Note le refus dans le journal. Avec la double authentification, un mauvais mot de passe et un mauvais code reçoivent le même refus.
-    private async Task<AccountDeletionResult> RefuseAsync(User account, IPAddress? ipAddress, CancellationToken cancellationToken = default)
+    // Avec la double authentification, un mauvais mot de passe et un mauvais code reçoivent le même refus.
+    private static AccountDeletionResult AnswerRefusal(bool isTwoFactorEnabled)
     {
-        await securityJournal.SaveEventNowAsync(SecurityEventType.DeletionRequest, SecurityEventResult.Failure, account.Id, ipAddress);
-
-        if (account.IsTwoFactorEnabled)
-        {
-            return new AccountDeletionResult.WrongPasswordOrCode();
-        }
-
-        return new AccountDeletionResult.WrongPassword();
-    }
-
-    // Ce qu'un passage doit enregistrer, et ce qui a été vérifié avant.
-    private sealed class DeletionToRecord
-    {
-        public required Guid UserId { get; init; }
-        public required string CheckedPasswordHash { get; init; }
-        public required string? CheckedTotpSecret { get; init; }
-        public required Guid? BackupCodeId { get; init; }
-        public required long? AuthenticatorStep { get; init; }
-        public required IPAddress? IpAddress { get; init; }
+        return isTwoFactorEnabled ? new AccountDeletionResult.WrongPasswordOrCode() : new AccountDeletionResult.WrongPassword();
     }
 }

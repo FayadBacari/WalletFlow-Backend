@@ -9,13 +9,15 @@ public class ExpiredUserSessionsCleanupBackgroundService : RecurringBackgroundSe
 
     private readonly ILogger<ExpiredUserSessionsCleanupBackgroundService> logger;
 
-    // Reçoit de quoi créer un accès à la base pour chaque passage, l'horloge, le bilan de santé des tâches et le journal technique.
+    // Reçoit de quoi créer un accès à la base pour chaque passage, les verrous des tâches, l'horloge, le bilan de santé des tâches
+    // et le journal technique.
     public ExpiredUserSessionsCleanupBackgroundService(
         IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
         TimeProvider clock,
         BackgroundTaskHealth health,
         ILogger<ExpiredUserSessionsCleanupBackgroundService> logger)
-        : base(scopeFactory, clock, CleanupInterval, health)
+        : base(scopeFactory, locks, clock, CleanupInterval, health)
     {
         this.logger = logger;
     }

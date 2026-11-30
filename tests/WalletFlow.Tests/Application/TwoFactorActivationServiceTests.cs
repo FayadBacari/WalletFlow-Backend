@@ -52,7 +52,7 @@ public class TwoFactorActivationServiceTests
         var result = await services.CreateActivationService().StartAsync(account.Id, WrongPassword, IpAddress);
 
         Assert.IsType<TwoFactorActivationStartResult.WrongPassword>(result);
-        Assert.Null(services.WaitingSecretStore.Find(account.Id));
+        Assert.Null(await services.WaitingSecretStore.FindAsync(account.Id));
 
         var securityEvent = Assert.Single(services.SecurityEventRepository.SavedSecurityEvents);
         Assert.Equal(SecurityEventType.TwoFactorActivation, securityEvent.Type);
@@ -185,14 +185,14 @@ public class TwoFactorActivationServiceTests
     }
 
     [Fact]
-    public async Task SecretWaitingInMemoryIsForgottenOnceActivated()
+    public async Task WaitingSecretIsForgottenOnceActivated()
     {
         var account = services.AddAccountWithoutTwoFactor();
         var secret = await StartActivationThenGetSecretAsync(account);
 
         await FinishActivationAsync(account, services.CalculateCurrentCode(secret));
 
-        Assert.Null(services.WaitingSecretStore.Find(account.Id));
+        Assert.Null(await services.WaitingSecretStore.FindAsync(account.Id));
     }
 
     [Fact]

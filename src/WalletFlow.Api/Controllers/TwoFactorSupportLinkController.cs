@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.TwoFactorAuthentication;
 
 namespace WalletFlow.Api.Controllers;
@@ -28,7 +28,7 @@ public class TwoFactorSupportLinkController : ControllerBase
 
     // POST api/account/disable-two-factor : le jeton du lien et le mot de passe désactivent la double authentification.
     [HttpPost("disable-two-factor")]
-    [EnableRateLimiting(RateLimitingConfiguration.TwoFactorSupportLinkPolicy)]
+    [RouteLimit(RateLimitingConfiguration.TwoFactorSupportLinkPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.ServerBusyDescription)]

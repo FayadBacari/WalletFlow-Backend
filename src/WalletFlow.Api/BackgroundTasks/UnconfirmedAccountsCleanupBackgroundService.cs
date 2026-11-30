@@ -9,13 +9,15 @@ public class UnconfirmedAccountsCleanupBackgroundService : RecurringBackgroundSe
 
     private readonly ILogger<UnconfirmedAccountsCleanupBackgroundService> logger;
 
-    // Reçoit de quoi créer un accès à la base pour chaque passage, l'horloge, le bilan de santé des tâches et le journal technique.
+    // Reçoit de quoi créer un accès à la base pour chaque passage, les verrous des tâches, l'horloge, le bilan de santé des tâches
+    // et le journal technique.
     public UnconfirmedAccountsCleanupBackgroundService(
         IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
         TimeProvider clock,
         BackgroundTaskHealth health,
         ILogger<UnconfirmedAccountsCleanupBackgroundService> logger)
-        : base(scopeFactory, clock, CleanupInterval, health)
+        : base(scopeFactory, locks, clock, CleanupInterval, health)
     {
         this.logger = logger;
     }

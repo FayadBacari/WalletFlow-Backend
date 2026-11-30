@@ -38,6 +38,7 @@ public sealed class TotpSecretReEncryptionBackgroundServiceTests : IDisposable
 
         return new TotpSecretReEncryptionBackgroundService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             new FakeTimeProvider(),
             new BackgroundTaskHealth(),
             new Logger<TotpSecretReEncryptionBackgroundService>(loggerFactory));

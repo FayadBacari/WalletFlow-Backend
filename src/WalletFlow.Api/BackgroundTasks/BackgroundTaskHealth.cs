@@ -5,8 +5,8 @@ namespace WalletFlow.Api.BackgroundTasks;
 // Le bilan des passages de chaque tâche de fond, que lit le point de santé des tâches (voir HealthConfiguration). Une tâche est
 // en panne après plusieurs passages de suite en échec, ou quand elle ne termine plus aucun passage depuis trop longtemps : elle est
 // alors bloquée. Un passage sans rien à faire, comme une file d'e-mails vide, ne remet pas les échecs à zéro : sinon, une panne du
-// serveur d'e-mails, cachée entre des passages à vide, ne serait jamais signalée. Le bilan est gardé en mémoire : l'API ne tourne
-// qu'en une seule instance (voir SingleInstanceGuard).
+// serveur d'e-mails, cachée entre des passages à vide, ne serait jamais signalée. Chaque instance de l'API garde le bilan de ses
+// propres tâches : un passage laissé à une autre instance, qui tenait le verrou de la tâche, compte ici comme un passage à vide.
 public sealed class BackgroundTaskHealth
 {
     // Au-delà de ce nombre de passages de suite en échec, la tâche est en panne : un échec isolé passe au passage suivant.

@@ -57,15 +57,8 @@ public class BankTransactionArrival
                 return preparedCount;
             }
 
-            transactionRepository.PrepareTransaction(new BankTransaction
-            {
-                ExternalTransactionId = received.ExternalId,
-                TransactionDate = received.Date,
-                Label = received.Label,
-                AmountInCents = received.AmountInCents,
-                BankAccountId = accountId,
-                CategoryId = categoryId.Value
-            });
+            transactionRepository.PrepareTransaction(new BankTransaction(
+                received.ExternalId, received.Date, received.Label, received.AmountInCents, accountId, categoryId.Value));
             knownIds.Add(received.ExternalId);
             preparedCount = preparedCount + 1;
         }

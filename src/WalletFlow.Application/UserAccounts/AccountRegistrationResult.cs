@@ -9,16 +9,20 @@ public abstract class AccountRegistrationResult
     {
     }
 
-    // La demande est acceptée : un e-mail est parti, que l'adresse soit libre ou déjà utilisée.
+    // La demande est acceptée : son e-mail attend dans la file, que l'adresse soit libre ou déjà utilisée. La file l'envoie
+    // ensuite, et le réessaie s'il ne part pas (SS §9).
     public sealed class Accepted : AccountRegistrationResult
     {
     }
 
-    // La demande ne respecte pas les règles. Les deux refus peuvent arriver ensemble.
+    // La demande ne respecte pas les règles : adresse, mot de passe, ou CGU non acceptées. Plusieurs refus peuvent arriver ensemble.
     public sealed class RefusedByRules : AccountRegistrationResult
     {
         public required bool IsEmailInvalid { get; init; }
         public required bool IsPasswordInvalid { get; init; }
+
+        // Le visiteur n'a pas accepté les CGU, ou n'a pas confirmé avoir au moins 18 ans.
+        public required bool AreTermsRefused { get; init; }
     }
 
     // Le mot de passe figure dans une fuite de données connue (SS §2) : rien n'est écrit ni envoyé. Le refus ne dépend que du
@@ -32,10 +36,9 @@ public abstract class AccountRegistrationResult
     {
     }
 
-    // L'e-mail n'a pas pu partir. Une panne touche toutes les adresses de la même façon (SS §2).
-    public sealed class EmailCouldNotBeSent : AccountRegistrationResult
+    // L'inscription n'a pas pu être enregistrée : à chaque passage, une autre requête changeait la même adresse au même instant.
+    // Le visiteur réessaie plus tard ; rien n'a été écrit.
+    public sealed class NotSaved : AccountRegistrationResult
     {
-        // Compte concerné par l'e-mail qui n'a pas pu partir. Il sert seulement au journal technique (SS §7).
-        public required Guid? UserId { get; init; }
     }
 }

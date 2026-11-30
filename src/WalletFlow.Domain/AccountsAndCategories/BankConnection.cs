@@ -8,35 +8,50 @@ public class BankConnection
     private BankConnectionStatus status = BankConnectionStatus.Active;
     private DateTime authorizationExpiresAt;
 
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée une connexion par le constructeur public, qui vérifie chaque règle.
+    internal BankConnection()
+    {
+    }
+
+    // Crée la connexion active de ce compte à cette banque, avec sa session chez le prestataire et la fin de son autorisation.
+    public BankConnection(string externalConnectionId, string bankName, DateTime authorizationExpiresAt, Guid userId)
+    {
+        this.externalConnectionId = EntityChecks.RequireText(externalConnectionId, BankConnectionRules.MaximumExternalIdLength, nameof(externalConnectionId));
+        BankName = EntityChecks.RequireText(bankName, BankConnectionRules.MaximumBankNameLength, nameof(bankName));
+        this.authorizationExpiresAt = authorizationExpiresAt;
+        UserId = EntityChecks.RequireId(userId, nameof(userId));
+    }
+
     // id_connexion
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid Id { get; internal init; } = Guid.NewGuid();
 
     // id_connexion_externe : identifiant de la connexion chez le prestataire. Il change à chaque renouvellement.
     public string ExternalConnectionId
     {
         get => externalConnectionId;
-        init => externalConnectionId = value;
+        internal init => externalConnectionId = value;
     }
 
     // nom_banque : fourni par le prestataire.
-    public string BankName { get; init; } = string.Empty;
+    public string BankName { get; internal init; } = string.Empty;
 
     // statut_connexion : active par défaut.
     public BankConnectionStatus Status
     {
         get => status;
-        init => status = value;
+        internal init => status = value;
     }
 
     // date_expiration_autorisation : au plus 180 jours après l'autorisation donnée à la banque (DD §5.1).
     public DateTime AuthorizationExpiresAt
     {
         get => authorizationExpiresAt;
-        init => authorizationExpiresAt = value;
+        internal init => authorizationExpiresAt = value;
     }
 
     // id_utilisateur
-    public Guid UserId { get; init; }
+    public Guid UserId { get; internal init; }
 
     // Renvoie vrai si l'autorisation donnée à la banque est finie à cette date.
     public bool HasAuthorizationEnded(DateTime now)

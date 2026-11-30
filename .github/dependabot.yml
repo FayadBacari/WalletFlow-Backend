@@ -1,4 +1,5 @@
-# Dependabot propose chaque semaine la mise à jour des paquets NuGet et des actions de l'intégration continue (SS §10).
+# Dependabot propose chaque semaine la mise à jour des paquets NuGet, des actions de l'intégration continue et des images de
+# base du Dockerfile, désignées par leur empreinte (SS §10).
 version: 2
 updates:
   - package-ecosystem: nuget
@@ -8,5 +9,10 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /src/WalletFlow.Api
     schedule:
       interval: weekly

@@ -57,15 +57,15 @@ public class AccountDeletionRulesTests
     {
         var userId = Guid.NewGuid();
 
-        var request = EmailRequest.ForDeletionRequest(userId, IpAddress, RequestedAt);
-        var cancellation = EmailRequest.ForDeletionCancellation(userId, IpAddress, RequestedAt);
+        var request = EmailRequest.ForDeletionRequest(userId, RequestedAt);
+        var cancellation = EmailRequest.ForDeletionCancellation(userId, RequestedAt);
         var erasure = EmailRequest.ForAccountErasure("a@exemple.test", RequestedAt);
 
         Assert.Equal(
-            (EmailRequestType.DeletionRequest, (Guid?)userId, (string?)null, IpAddress, RequestedAt),
+            (EmailRequestType.DeletionRequest, (Guid?)userId, (string?)null, (IPAddress?)null, RequestedAt),
             (request.Type, request.UserId, request.EmailAddress, request.IpAddress, request.NextTryAt));
         Assert.Equal(
-            (EmailRequestType.DeletionCancellation, (Guid?)userId, (string?)null, IpAddress),
+            (EmailRequestType.DeletionCancellation, (Guid?)userId, (string?)null, (IPAddress?)null),
             (cancellation.Type, cancellation.UserId, cancellation.EmailAddress, cancellation.IpAddress));
         Assert.Equal(
             (EmailRequestType.AccountErasure, (Guid?)null, (string?)"a@exemple.test", (IPAddress?)null, RequestedAt),

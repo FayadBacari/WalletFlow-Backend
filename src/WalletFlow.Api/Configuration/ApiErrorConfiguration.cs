@@ -42,8 +42,8 @@ public static class ApiErrorConfiguration
 
     // Prépare toute erreur avant son envoi : un titre en français, un lien qui décrit son code, et des clés de champ écrites
     // comme dans le JSON. Les erreurs des règles de validation et celles des contrôleurs passent toutes les deux par ici.
-    // Le traceId qu'ASP.NET Core ajoute est retiré : ce code tiré au hasard n'est écrit dans aucun journal, il ne sert donc à
-    // retrouver aucune panne, et OWASP ZAP y prenait parfois une suite de chiffres pour un numéro de carte bancaire.
+    // Le traceId qu'ASP.NET Core ajoute est retiré de la réponse : OWASP ZAP y prenait parfois une suite de chiffres pour un numéro
+    // de carte bancaire. Il reste dans le journal technique, avec chaque ligne de la requête (voir Program.cs).
     public static void PrepareProblem(ProblemDetailsContext context)
     {
         context.ProblemDetails.Extensions.Remove(TraceIdKey);

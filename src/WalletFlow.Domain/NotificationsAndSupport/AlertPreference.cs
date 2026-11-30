@@ -6,17 +6,23 @@ public class AlertPreference
 {
     private bool isEnabled = true;
 
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée un choix d'alerte par ses méthodes de création, qui vérifient chaque règle.
+    internal AlertPreference()
+    {
+    }
+
     // id_utilisateur
-    public Guid UserId { get; init; }
+    public Guid UserId { get; internal init; }
 
     // code_type_alerte
-    public AlertKind Kind { get; init; }
+    public AlertKind Kind { get; internal init; }
 
     // alerte_activee : vrai par défaut, et toujours vrai pour une alerte de sécurité.
     public bool IsEnabled
     {
         get => isEnabled;
-        init => isEnabled = value;
+        internal init => isEnabled = value;
     }
 
     // Crée le premier choix de l'utilisateur pour ce type d'alerte.

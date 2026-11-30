@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.TwoFactorAuthentication;
 
 namespace WalletFlow.Api.Controllers;
@@ -26,7 +26,7 @@ public class TwoFactorLoginController : ControllerBase
     // POST api/account/login/two-factor : ouvre la session de la connexion qui attend son code.
     // Un mauvais code répond 400 : le site reste sur le formulaire du code. 401 veut dire qu'il faut revenir au mot de passe.
     [HttpPost("login/two-factor")]
-    [EnableRateLimiting(RateLimitingConfiguration.TwoFactorCodePolicy)]
+    [RouteLimit(RateLimitingConfiguration.TwoFactorCodePolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<LoginResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized, Description = OpenApiConfiguration.LoginMustRestartDescription)]

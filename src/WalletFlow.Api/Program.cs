@@ -16,6 +16,12 @@ using WalletFlow.Infrastructure;
 using WalletFlow.Infrastructure.Emails;
 using WalletFlow.Infrastructure.Persistence;
 
+// La sonde de santé de l'image Docker (voir HealthProbe) : elle interroge l'API qui tourne, sans en démarrer une autre.
+if (args.Contains(HealthProbe.Argument))
+{
+    return await HealthProbe.RunAsync(new ConfigurationBuilder().AddEnvironmentVariables().Build());
+}
+
 // Prépare l'application web de l'API WalletFlow.
 var builder = WebApplication.CreateBuilder(args);
 
@@ -38,19 +44,31 @@ if (string.IsNullOrWhiteSpace(connectionString))
         "La chaîne de connexion « WalletFlowDatabase » est absente. En développement, ajoute-la avec dotnet user-secrets.");
 }
 
-// Sans chiffrement GSS (voir DatabaseConnectionString), pour EF Core comme pour le verrou de l'instance unique.
+// Sans chiffrement GSS (voir DatabaseConnectionString), pour EF Core comme pour les verrous des tâches de fond.
 connectionString = DatabaseConnectionString.WithoutGssEncryption(connectionString);
 builder.Services.AddWalletFlowDatabase(connectionString);
 
-// Une seule instance de l'API par base (voir SingleInstanceGuard) : la garde prend son verrou au démarrage, avant toutes les
-// tâches de fond et avant le serveur. Elle doit rester le premier service hébergé branché.
-builder.Services.AddSingleton(new SingleInstanceLock(connectionString, SingleInstanceLock.ApiInstanceKey));
-builder.Services.AddHostedService<SingleInstanceGuard>();
+// Plusieurs instances de l'API peuvent tourner sur la même base : tout ce qu'elles partagent est en base, et chaque tâche de fond
+// prend son verrou dans la base avant chaque passage (voir RecurringBackgroundService).
+builder.Services.AddSingleton(serviceProvider =>
+    new DatabaseBackgroundTaskLocks(connectionString, serviceProvider.GetRequiredService<ILogger<DatabaseBackgroundTaskLocks>>()));
+builder.Services.AddSingleton<IBackgroundTaskLocks>(serviceProvider => serviceProvider.GetRequiredService<DatabaseBackgroundTaskLocks>());
+
+// Le journal technique s'écrit en JSON, un message par ligne, à l'heure UTC, avec ses scopes : chaque ligne porte l'identifiant
+// de sa requête (TraceId, SpanId, RequestId), et l'hébergeur retrouve ensemble toutes les lignes d'une même panne. Ces
+// identifiants ne partent jamais dans les réponses (voir ApiErrorConfiguration.PrepareProblem).
+builder.Logging.AddJsonConsole(options =>
+{
+    options.IncludeScopes = true;
+    options.UseUtcTimestamp = true;
+    options.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
+});
 
 // L'horloge de l'application : les tests peuvent la remplacer pour vérifier les durées sans attendre.
 builder.Services.AddSingleton(TimeProvider.System);
 
-// Chaque réponse de la connexion et de l'inscription dure au moins ce temps : son temps de réponse ne révèle donc pas si un compte utilise l'adresse (SS §2).
+// Chaque réponse de la connexion et de l'inscription dure au moins ce temps : en dessous, son temps de réponse ne révèle pas si un
+// compte utilise l'adresse (SS §2). Voir MinimumAnswerDurationFilter pour l'inscription, dont l'e-mail dépasse souvent ce temps.
 // Le réglage est lu au démarrage : une valeur illisible empêche l'API de démarrer.
 var minimumDuration = MinimumAnswerDurationFilter.ReadMinimumDuration(builder.Configuration);
 builder.Services.AddSingleton(serviceProvider =>
@@ -141,7 +159,6 @@ else
         "Le réglage « " + BankProviderSettings.ApplicationIdSetting + " » ou « " + BankProviderSettings.PrivateKeyPathSetting
         + " » manque : la connexion bancaire n'est pas configurée.");
 }
-builder.Services.AddBankConnectionTools();
 
 // Cas d'utilisation de la couche Application, avec leurs outils communs, rangés par domaine (voir ApplicationServicesRegistration).
 builder.Services.AddWalletFlowUseCases();
@@ -170,8 +187,10 @@ var keysFolder = DataProtectionConfiguration.ReadKeysFolder(builder.Configuratio
 var keysCertificate = DataProtectionConfiguration.ReadCertificate(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddWalletFlowDataProtection(keysFolder, keysCertificate);
 
-// Points de santé pour l'hébergeur : l'API tourne, et la base répond (SS §11).
+// Points de santé pour l'hébergeur : l'API tourne, et la base répond (SS §11). Avec « HealthPort », ils ne répondent que sur ce
+// port, que le proxy ne publie pas (voir HealthPortMiddleware).
 builder.Services.AddWalletFlowHealthChecks();
+var healthPort = HealthConfiguration.ReadHealthPort(builder.Configuration);
 
 // Jeton anti-CSRF fourni par ASP.NET Core (SS §6).
 builder.Services.AddAntiforgery(AntiforgeryConfiguration.ApplyOptions);
@@ -239,6 +258,12 @@ var app = builder.Build();
 // En tout premier : chaque étape suivante, limites, journal et redirection HTTPS, voit l'adresse et le protocole du client.
 app.UseForwardedHeaders();
 
+// Les points de santé sur leur port, et rien d'autre sur ce port.
+if (healthPort != null)
+{
+    app.UseMiddleware<HealthPortMiddleware>(healthPort.Value);
+}
+
 // Les jours se comptent à l'heure de Paris (voir UsersCalendar) : sans ce fuseau sur la machine, par exemple dans une image
 // sans tzdata, l'API refuse de démarrer, au lieu de répondre 500 aux graphiques, aux sacs et aux lectures de la banque.
 TimeZoneInfo.FindSystemTimeZoneById(UsersCalendar.TimeZoneId);
@@ -288,11 +313,15 @@ app.UseStatusCodePages();
 app.UseHttpsRedirection();
 app.UseMiddleware<HttpsOnlyMiddleware>();
 
-// Applique les limites de débit (SS §6), avant toute lecture de la base.
+// Applique la limite globale de débit (SS §6), en mémoire, avant toute lecture de la base.
 app.UseRateLimiter();
 
-// Reconnaît l'utilisateur à partir de son cookie, puis applique le contrôle d'accès (SS §3 et §4).
+// Applique la limite de la route par adresse IP, en base (voir RouteLimitMiddleware), avant toute lecture de la session. Puis
+// reconnaît l'utilisateur à partir de son cookie, applique la limite de la route par utilisateur, et le contrôle d'accès
+// (SS §3, §4 et §6).
+app.UseMiddleware<RouteLimitMiddleware>(false);
 app.UseAuthentication();
+app.UseMiddleware<RouteLimitMiddleware>(true);
 app.UseAuthorization();
 
 // Relie chaque route à son contrôleur.
@@ -301,4 +330,5 @@ app.MapControllers();
 // Relie les points de santé, ouverts sans session : /health/live et /health/ready.
 app.MapWalletFlowHealthChecks();
 
-app.Run();
+await app.RunAsync();
+return 0;

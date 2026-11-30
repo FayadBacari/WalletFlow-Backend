@@ -32,24 +32,25 @@ Les montants tiennent dans un INTEGER : le dictionnaire les limite à 1 000 000 
 
 ### 1.3 Suppressions
 
-| Clé étrangère                          | ON DELETE           | Raison                                           |
-|----------------------------------------|---------------------|--------------------------------------------------|
-| Vers utilisateur, sauf le journal      | CASCADE             | Effacement définitif du compte                   |
-| evenement_securite.id_utilisateur      | SET NULL            | Événements gardés, sans identifiant              |
-| evenement_securite.id_utilisateur_vise | SET NULL            | Événement gardé, sans le compte visé             |
-| compte_bancaire.id_connexion           | CASCADE             | Comptes supprimés avec leur connexion            |
-| transaction.id_compte                  | CASCADE             | Transactions supprimées avec leur compte         |
-| transaction.id_categorie               | NO ACTION, différée | Transactions déplacées dans « Autres » avant     |
-| regle_classement.id_categorie          | CASCADE             | Une règle n'a plus d'objet sans sa catégorie     |
-| suggestion.id_categorie                | SET NULL            | Les économies déjà réalisées restent comptées    |
-| mouvement_sac (les deux sacs)          | SET NULL            | L'autre sac garde son solde                      |
-| mouvement_sac.id_suggestion            | SET NULL            | Le mouvement reste dans l'historique du sac      |
-| reponse_support.id_demande             | CASCADE             | Les réponses suivent leur demande                |
-| parametrer.code_type_alerte            | NO ACTION           | Les types d'alerte forment une liste fixe        |
-| alerte.code_type_alerte                | NO ACTION           | Les types d'alerte forment une liste fixe        |
-| alerte (catégorie, sac, connexion)     | CASCADE             | Une alerte n'a plus d'objet sans ce qu'elle vise |
-| demande_email.id_alerte                | CASCADE             | L'e-mail d'une alerte effacée ne part plus       |
-| demande_email.id_reponse               | CASCADE             | L'e-mail d'une réponse effacée ne part plus      |
+| Clé étrangère                             | ON DELETE           | Raison                                               |
+|-------------------------------------------|---------------------|------------------------------------------------------|
+| Vers utilisateur, sauf le journal         | CASCADE             | Effacement définitif du compte                       |
+| evenement_securite.id_utilisateur         | SET NULL            | Événements gardés, sans identifiant                  |
+| evenement_securite.id_utilisateur_vise    | SET NULL            | Événement gardé, sans le compte visé                 |
+| compte_bancaire.id_connexion              | CASCADE             | Comptes supprimés avec leur connexion                |
+| transaction.id_compte                     | CASCADE             | Transactions supprimées avec leur compte             |
+| transaction.id_categorie                  | NO ACTION, différée | Transactions déplacées dans « Autres » avant         |
+| regle_classement (catégorie, utilisateur) | CASCADE             | Une règle n'a plus d'objet sans sa catégorie         |
+| autorisation_attente (connexion)          | CASCADE             | Le renouvellement n'a plus d'objet sans sa connexion |
+| suggestion.id_categorie                   | SET NULL            | Les économies déjà réalisées restent comptées        |
+| mouvement_sac (les deux sacs)             | SET NULL            | L'autre sac garde son solde                          |
+| mouvement_sac.id_suggestion               | SET NULL            | Le mouvement reste dans l'historique du sac          |
+| reponse_support.id_demande                | CASCADE             | Les réponses suivent leur demande                    |
+| parametrer.code_type_alerte               | NO ACTION           | Les types d'alerte forment une liste fixe            |
+| alerte.code_type_alerte                   | NO ACTION           | Les types d'alerte forment une liste fixe            |
+| alerte (catégorie, sac, connexion)        | CASCADE             | Une alerte n'a plus d'objet sans ce qu'elle vise     |
+| demande_email.id_alerte                   | CASCADE             | L'e-mail d'une alerte effacée ne part plus           |
+| demande_email.id_reponse                  | CASCADE             | L'e-mail d'une réponse effacée ne part plus          |
 
 Ces choix appliquent les règles de gestion sur la suppression d'un compte, la déconnexion d'une banque, la suppression d'une catégorie et celle d'un sac (GR Suppression, GR Comptes, GR Dépenses, GR Sacs), ainsi que la liste des données effacées de la stratégie de sécurité (SS §7).
 
@@ -83,6 +84,8 @@ CREATE TABLE utilisateur (
     date_demande_suppression TIMESTAMPTZ,
     dernier_mois_suggestions DATE,
     dernier_pas_totp         BIGINT,
+    version_cgu_acceptee     VARCHAR(20),
+    date_acceptation_cgu     TIMESTAMPTZ,
     CONSTRAINT ck_utilisateur_email CHECK (email_utilisateur = lower(email_utilisateur)),
     CONSTRAINT ck_utilisateur_nom CHECK (char_length(nom_utilisateur) >= 1),
     CONSTRAINT ck_utilisateur_prenom CHECK (char_length(prenom_utilisateur) >= 1),
@@ -93,7 +96,10 @@ CREATE TABLE utilisateur (
     CONSTRAINT ck_utilisateur_mois_suggestions CHECK (EXTRACT(DAY FROM dernier_mois_suggestions) = 1),
     CONSTRAINT ck_utilisateur_tentatives CHECK (nb_tentatives_echouees BETWEEN 0 AND 5),
     CONSTRAINT ck_utilisateur_blocages CHECK (nb_blocages BETWEEN 0 AND 8),
-    CONSTRAINT ck_utilisateur_pas_totp CHECK (dernier_pas_totp IS NULL OR (double_auth_activee AND dernier_pas_totp > 0))
+    CONSTRAINT ck_utilisateur_pas_totp CHECK (dernier_pas_totp IS NULL OR (double_auth_activee AND dernier_pas_totp > 0)),
+    CONSTRAINT ck_utilisateur_mot_de_passe CHECK (char_length(mot_de_passe_hash) >= 1),
+    CONSTRAINT ck_utilisateur_version_cgu CHECK (char_length(version_cgu_acceptee) >= 1),
+    CONSTRAINT ck_utilisateur_cgu CHECK ((version_cgu_acceptee IS NULL) = (date_acceptation_cgu IS NULL))
 );
 
 CREATE TABLE code_secours (
@@ -121,7 +127,8 @@ CREATE TABLE jeton (
         (type_jeton = 'changement_email') = (nouvel_email IS NOT NULL)),
     CONSTRAINT ck_jeton_nouvel_email_minuscules CHECK (nouvel_email = lower(nouvel_email)),
     CONSTRAINT ck_jeton_essais CHECK (nb_essais_jeton BETWEEN 0 AND 5),
-    CONSTRAINT ck_jeton_essais_type CHECK (nb_essais_jeton = 0 OR type_jeton = 'desactivation_double_auth')
+    CONSTRAINT ck_jeton_essais_type CHECK (
+        nb_essais_jeton = 0 OR type_jeton IN ('confirmation_inscription', 'changement_email', 'desactivation_double_auth'))
 );
 
 -- Un appareil inutilisé depuis un an est oublié, sauf le plus récent du compte ; un compte en garde 20 au plus (SS §3).
@@ -163,6 +170,46 @@ CREATE TABLE evenement_securite (
     CONSTRAINT ck_evenement_vise CHECK (type_evenement = 'action_admin' OR id_utilisateur_vise IS NULL)
 );
 
+-- Une connexion dont le mot de passe est bon attend son code 5 minutes au plus, avec 5 codes au plus (SS §2). Elle garde
+-- l'empreinte SHA-256 de l'empreinte du mot de passe vérifié : un changement de mot de passe pendant l'attente l'annule.
+CREATE TABLE connexion_attente (
+    empreinte_jeton_attente CHAR(64)    PRIMARY KEY,
+    empreinte_mdp_verifie   CHAR(64)    NOT NULL,
+    nb_codes_essayes        SMALLINT    NOT NULL DEFAULT 0,
+    date_expiration_attente TIMESTAMPTZ NOT NULL,
+    id_utilisateur          UUID        NOT NULL
+        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    CONSTRAINT ck_connexion_attente_codes CHECK (nb_codes_essayes BETWEEN 0 AND 5)
+);
+
+-- Le secret d'une activation de la double authentification attend son premier code 10 minutes au plus, chiffré comme
+-- celui d'un compte activé (SS §2 et §7).
+CREATE TABLE secret_attente (
+    id_utilisateur         UUID         PRIMARY KEY
+        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    secret_chiffre_attente VARCHAR(255) NOT NULL,
+    date_expiration_secret TIMESTAMPTZ  NOT NULL
+);
+
+-- Les essais comptés par les limites de débit (SS §6), dans une fenêtre glissante. La clé est une empreinte : la table ne
+-- garde ni adresse IP ni adresse e-mail. Les essais de plus d'un jour sont effacés chaque jour.
+CREATE TABLE essai_limite (
+    id_essai   BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cle_limite CHAR(64)    NOT NULL,
+    date_essai TIMESTAMPTZ NOT NULL
+);
+
+-- Les écritures d'un même utilisateur dans un même domaine passent une par une : chacune réécrit la ligne de son domaine,
+-- et la seconde de deux écritures simultanées recommence sur les données à jour (sacs et suggestions, demandes de support).
+CREATE TABLE verrou_utilisateur (
+    id_utilisateur UUID        NOT NULL
+        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    domaine_verrou VARCHAR(10) NOT NULL,
+    version_verrou BIGINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (id_utilisateur, domaine_verrou),
+    CONSTRAINT ck_verrou_domaine CHECK (domaine_verrou IN ('sacs', 'support'))
+);
+
 -- 2. Banques, comptes, transactions et catégories (GR Comptes, GR Dépenses)
 
 CREATE TABLE connexion_bancaire (
@@ -173,8 +220,26 @@ CREATE TABLE connexion_bancaire (
     date_expiration_autorisation TIMESTAMPTZ  NOT NULL,
     id_utilisateur               UUID         NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    date_mise_a_jour_fond        TIMESTAMPTZ,
+    CONSTRAINT ux_connexion_utilisateur UNIQUE (id_connexion, id_utilisateur),
     CONSTRAINT ck_connexion_banque CHECK (char_length(nom_banque) >= 1),
     CONSTRAINT ck_connexion_statut CHECK (statut_connexion IN ('active', 'en_erreur', 'expiree'))
+);
+
+-- Une autorisation commencée attend le retour de la banque 15 minutes au plus ; un utilisateur en a 5 au plus (SS §7).
+-- Une connexion à renouveler appartient toujours à l'utilisateur de l'autorisation.
+CREATE TABLE autorisation_attente (
+    empreinte_state         CHAR(64)     PRIMARY KEY,
+    nom_banque_attente      VARCHAR(100) NOT NULL,
+    date_debut_attente      TIMESTAMPTZ  NOT NULL,
+    date_expiration_state   TIMESTAMPTZ  NOT NULL,
+    id_connexion_renouvelee UUID,
+    id_utilisateur          UUID         NOT NULL
+        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    CONSTRAINT fk_autorisation_connexion FOREIGN KEY (id_connexion_renouvelee, id_utilisateur)
+        REFERENCES connexion_bancaire (id_connexion, id_utilisateur) ON DELETE CASCADE,
+    CONSTRAINT ck_autorisation_banque CHECK (char_length(nom_banque_attente) >= 1),
+    CONSTRAINT ck_autorisation_dates CHECK (date_debut_attente < date_expiration_state)
 );
 
 CREATE TABLE compte_bancaire (
@@ -197,6 +262,7 @@ CREATE TABLE categorie (
     est_categorie_autres BOOLEAN     NOT NULL DEFAULT FALSE,
     id_utilisateur       UUID        NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    CONSTRAINT ux_categorie_utilisateur UNIQUE (id_categorie, id_utilisateur),
     CONSTRAINT ck_categorie_nom CHECK (char_length(nom_categorie) >= 1),
     CONSTRAINT ck_categorie_budget CHECK (budget_mensuel BETWEEN 1 AND 1000000000)
 );
@@ -225,13 +291,19 @@ CREATE TABLE transaction (
         montant_transaction <> 0 AND montant_transaction BETWEEN -1000000000 AND 1000000000)
 );
 
+-- Une règle appartient à l'utilisateur de sa catégorie (clé étrangère sur les deux colonnes) : un utilisateur a une seule
+-- règle par libellé.
 CREATE TABLE regle_classement (
     id_regle_classement UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
     libelle_regle       VARCHAR(255) NOT NULL,
-    id_categorie        UUID         NOT NULL
-        REFERENCES categorie (id_categorie) ON DELETE CASCADE,
+    id_categorie        UUID         NOT NULL,
+    id_utilisateur      UUID         NOT NULL,
+    CONSTRAINT fk_regle_categorie FOREIGN KEY (id_categorie, id_utilisateur)
+        REFERENCES categorie (id_categorie, id_utilisateur) ON DELETE CASCADE,
     CONSTRAINT ck_regle_libelle CHECK (char_length(libelle_regle) >= 1)
 );
+
+CREATE UNIQUE INDEX ux_regle_libelle ON regle_classement (id_utilisateur, libelle_regle);
 
 -- 3. Sacs et suggestions (GR Sacs)
 
@@ -265,7 +337,9 @@ CREATE TABLE suggestion (
     CONSTRAINT ck_suggestion_statut CHECK (
         statut_suggestion IN ('proposee', 'acceptee', 'ignoree')),
     CONSTRAINT ck_suggestion_categorie CHECK (
-        id_categorie IS NULL OR regle_suggestion = 'depassement_categorie')
+        id_categorie IS NULL OR regle_suggestion = 'depassement_categorie'),
+    CONSTRAINT ck_suggestion_date_statut CHECK (
+        (statut_suggestion = 'proposee') = (date_statut_suggestion IS NULL))
 );
 
 -- Une seule suggestion par mois pour une même catégorie dépassée, et une seule pour chacune des deux autres règles.
@@ -373,7 +447,8 @@ CREATE TABLE reponse_support (
     CONSTRAINT ck_reponse_contenu CHECK (char_length(contenu_reponse) >= 1)
 );
 
--- La file d'e-mails (DD §9.4) : aucun secret, chaque lien est créé au moment de l'envoi. Une récupération ne vise aucun
+-- La file d'e-mails (DD §9.4) : aucun secret, chaque lien est créé au moment de l'envoi. Seule une récupération garde
+-- l'adresse IP de sa demande : son résultat va au journal de sécurité avec elle. Une récupération ne vise aucun
 -- compte : elle entre dans la file avant de savoir si l'adresse en a un. Une réponse au support n'en vise pas non
 -- plus : elle part à l'adresse lue dans sa demande au moment de l'envoi. L'e-mail d'effacement n'en vise plus : il
 -- entre dans la file avec l'effacement du compte. Tout autre e-mail vise un compte. Seuls la récupération, le lien
@@ -398,7 +473,7 @@ CREATE TABLE demande_email (
         'recuperation_mdp', 'deblocage', 'changement_email', 'avis_ancienne_adresse',
         'nouvel_appareil', 'changement_mdp', 'desactivation_double_auth', 'utilisation_code_secours',
         'lien_double_auth', 'reponse_support', 'alerte', 'demande_suppression', 'annulation_suppression',
-        'effacement_compte')),
+        'effacement_compte', 'lien_inscription', 'avis_inscription')),
     CONSTRAINT ck_demande_email_essais CHECK (nb_essais_envoi BETWEEN 0 AND 5),
     CONSTRAINT ck_demande_email_compte CHECK (
         (type_demande_email IN ('recuperation_mdp', 'reponse_support', 'effacement_compte')) = (id_utilisateur IS NULL)),
@@ -408,7 +483,9 @@ CREATE TABLE demande_email (
     CONSTRAINT ck_demande_email_minuscules CHECK (adresse_email_demande = lower(adresse_email_demande)),
     CONSTRAINT ck_demande_email_alerte CHECK ((type_demande_email = 'alerte') = (id_alerte IS NOT NULL)),
     CONSTRAINT ck_demande_email_reponse CHECK (
-        (type_demande_email = 'reponse_support') = (id_reponse IS NOT NULL))
+        (type_demande_email = 'reponse_support') = (id_reponse IS NOT NULL)),
+    CONSTRAINT ck_demande_email_ip CHECK (
+        adresse_ip_demande IS NULL OR type_demande_email = 'recuperation_mdp')
 );
 
 -- 5. Index sur les clés étrangères et les recherches fréquentes
@@ -439,6 +516,14 @@ CREATE INDEX ix_demande_statut_date ON demande_support (statut_demande, date_dem
 CREATE INDEX ix_reponse_demande ON reponse_support (id_demande);
 CREATE INDEX ix_demande_email_utilisateur ON demande_email (id_utilisateur);
 CREATE INDEX ix_demande_email_essai ON demande_email (date_prochain_essai);
+CREATE INDEX ix_connexion_attente_utilisateur ON connexion_attente (id_utilisateur);
+CREATE INDEX ix_connexion_attente_expiration ON connexion_attente (date_expiration_attente);
+CREATE INDEX ix_secret_attente_expiration ON secret_attente (date_expiration_secret);
+CREATE INDEX ix_autorisation_attente_utilisateur ON autorisation_attente (id_utilisateur);
+CREATE INDEX ix_autorisation_attente_connexion ON autorisation_attente (id_connexion_renouvelee);
+CREATE INDEX ix_autorisation_attente_expiration ON autorisation_attente (date_expiration_state);
+CREATE INDEX ix_essai_limite_cle_date ON essai_limite (cle_limite, date_essai);
+CREATE INDEX ix_essai_limite_date ON essai_limite (date_essai);
 
 -- 6. Données de référence : les 10 types d'alerte (GR Notif)
 
@@ -459,9 +544,12 @@ INSERT INTO type_alerte (code_type_alerte, libelle_type_alerte, est_desactivable
 -- GR Sacs : supprimer un sac remet son montant dans l'argent disponible.
 -- Ses mouvements avec l'argent disponible disparaissent ; ceux avec un autre sac
 -- gardent l'autre sac (ON DELETE SET NULL), dont le solde ne change donc pas.
-CREATE FUNCTION fn_sac_avant_suppression() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Comme toutes les fonctions de ce script, elle cherche les tables temporaires en dernier et nomme le schéma de chaque
+-- table : une table temporaire de l'application ne peut pas prendre la place d'une vraie table.
+CREATE FUNCTION fn_sac_avant_suppression() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = public, pg_temp AS $$
 BEGIN
-    DELETE FROM mouvement_sac
+    DELETE FROM public.mouvement_sac
     WHERE (id_sac_depart = OLD.id_sac AND id_sac_arrivee IS NULL)
        OR (id_sac_arrivee = OLD.id_sac AND id_sac_depart IS NULL);
     RETURN OLD;
@@ -500,10 +588,11 @@ CREATE TRIGGER tg_utilisateur_avant_suppression
     FOR EACH ROW EXECUTE FUNCTION fn_utilisateur_avant_suppression();
 
 -- GR Notif : les alertes de sécurité ne peuvent pas être désactivées.
-CREATE FUNCTION fn_parametrer_controle() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION fn_parametrer_controle() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = public, pg_temp AS $$
 BEGIN
     IF NOT NEW.alerte_activee AND EXISTS (
-        SELECT 1 FROM type_alerte
+        SELECT 1 FROM public.type_alerte
         WHERE code_type_alerte = NEW.code_type_alerte AND NOT est_desactivable
     ) THEN
         RAISE EXCEPTION 'L''alerte % ne peut pas être désactivée', NEW.code_type_alerte;
@@ -538,13 +627,13 @@ $$;
 -- l'application ne peut pas la lancer (section 8). Elle refuse un compte non confirmé et un rôle que le compte a
 -- déjà, et écrit le changement au journal de sécurité.
 CREATE FUNCTION fn_changer_role(adresse VARCHAR, nouveau_role VARCHAR) RETURNS void LANGUAGE plpgsql
-    SET search_path = public AS $$
+    SET search_path = public, pg_temp AS $$
 DECLARE
     compte      UUID;
     role_actuel VARCHAR;
 BEGIN
     SELECT id_utilisateur, role_utilisateur INTO compte, role_actuel
-    FROM utilisateur
+    FROM public.utilisateur
     WHERE email_utilisateur = lower(adresse) AND email_confirme
     FOR UPDATE;
 
@@ -556,10 +645,37 @@ BEGIN
         RAISE EXCEPTION 'Ce compte a déjà le rôle %', nouveau_role;
     END IF;
 
-    UPDATE utilisateur SET role_utilisateur = nouveau_role WHERE id_utilisateur = compte;
+    UPDATE public.utilisateur SET role_utilisateur = nouveau_role WHERE id_utilisateur = compte;
 
-    INSERT INTO evenement_securite (type_evenement, resultat_evenement, id_utilisateur)
+    INSERT INTO public.evenement_securite (type_evenement, resultat_evenement, id_utilisateur)
     VALUES ('changement_role', 'succes', compte);
+END;
+$$;
+
+-- SS §6 : compte un essai pour cette clé, dans une fenêtre glissante, s'il en reste. Les essais d'une même clé passent un par
+-- un (verrou consultatif de la transaction) : deux requêtes simultanées ne dépassent jamais la limite ensemble. Renvoie aussi,
+-- pour un refus, le moment où un essai se libère. La clé est l'empreinte SHA-256 de la limite et de ce qu'elle compte (adresse
+-- IP, adresse e-mail, utilisateur) : la table ne garde ni adresse IP ni adresse e-mail.
+CREATE FUNCTION fn_compter_essai(cle CHAR(64), instant TIMESTAMPTZ, fenetre INTERVAL, limite INTEGER)
+    RETURNS TABLE (accepte BOOLEAN, essai_libre TIMESTAMPTZ) LANGUAGE plpgsql
+    SET search_path = public, pg_temp AS $$
+DECLARE
+    nombre      INTEGER;
+    plus_ancien TIMESTAMPTZ;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended(cle, 0));
+
+    SELECT count(*), min(date_essai) INTO nombre, plus_ancien
+    FROM public.essai_limite
+    WHERE cle_limite = cle AND date_essai > instant - fenetre;
+
+    IF nombre >= limite THEN
+        RETURN QUERY SELECT FALSE, plus_ancien + fenetre;
+        RETURN;
+    END IF;
+
+    INSERT INTO public.essai_limite (cle_limite, date_essai) VALUES (cle, instant);
+    RETURN QUERY SELECT TRUE, NULL::timestamptz;
 END;
 $$;
 
@@ -584,17 +700,21 @@ REVOKE INSERT, UPDATE ON utilisateur FROM walletflow_app;
 GRANT INSERT (
     id_utilisateur, email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur,
     email_confirme, double_auth_activee, secret_totp_chiffre, canal_notification,
-    nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression)
+    nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression,
+    version_cgu_acceptee, date_acceptation_cgu)
     ON utilisateur TO walletflow_app;
 GRANT UPDATE (
     email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur,
     email_confirme, double_auth_activee, secret_totp_chiffre, canal_notification,
     nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression,
-    dernier_mois_suggestions, dernier_pas_totp)
+    dernier_mois_suggestions, dernier_pas_totp, version_cgu_acceptee, date_acceptation_cgu)
     ON utilisateur TO walletflow_app;
 REVOKE EXECUTE ON FUNCTION fn_effacer_vieux_evenements() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION fn_effacer_vieux_evenements() TO walletflow_app;
 REVOKE EXECUTE ON FUNCTION fn_changer_role(VARCHAR, VARCHAR) FROM PUBLIC;
+REVOKE UPDATE ON essai_limite FROM walletflow_app;
+REVOKE EXECUTE ON FUNCTION fn_compter_essai(CHAR, TIMESTAMPTZ, INTERVAL, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fn_compter_essai(CHAR, TIMESTAMPTZ, INTERVAL, INTEGER) TO walletflow_app;
 
 COMMIT;
 ```
@@ -604,25 +724,30 @@ COMMIT;
 
 **Vérifié par la base de données**
 - Les valeurs possibles, les longueurs minimales et les bornes des montants (contraintes `ck_`).
-- Le secret TOTP rempli seulement quand la double authentification est activée ; la nouvelle adresse seulement pour un jeton de changement d'e-mail ; des essais comptés, 5 au plus, seulement pour le lien qui désactive la double authentification.
+- Le secret TOTP rempli seulement quand la double authentification est activée ; la nouvelle adresse seulement pour un jeton de changement d'e-mail ; des essais du mot de passe comptés, 5 au plus, seulement pour les liens qui le demandent : confirmation de l'inscription, changement d'adresse, désactivation de la double authentification (`ck_jeton_essais_type`).
+- Une empreinte de mot de passe jamais vide (`ck_utilisateur_mot_de_passe`) ; la version des CGU acceptées et sa date remplies ensemble (`ck_utilisateur_cgu`, `ck_utilisateur_version_cgu`).
+- Une date de réponse d'une suggestion seulement après sa réponse (`ck_suggestion_date_statut`).
 - Le pas du dernier code TOTP seulement quand la double authentification est activée, et positif (`ck_utilisateur_pas_totp`) ; une session jamais active avant son ouverture (`ck_session_dates`).
 - La date d'objectif seulement avec un montant ; un ou deux sacs, différents, pour chaque mouvement.
 - Une seule catégorie « Autres » par utilisateur (`ux_categorie_autres`).
+- Une règle de classement qui appartient à l'utilisateur de sa catégorie, et un seul libellé par utilisateur (`fk_regle_categorie`, `ux_regle_libelle`).
 - Une seule suggestion par règle et par mois, et par catégorie pour le dépassement (`ux_suggestion_categorie_mois`, `ux_suggestion_regle_mois`).
 - Une alerte qui ne part qu'une fois, avec exactement ce que son type demande (`ux_alerte_budget`, `ux_alerte_suggestion`, `ux_alerte_sac`, `ux_alerte_autorisation`, `ck_alerte_contenu`).
-- Une demande d'e-mail qui vise un compte, sauf une récupération, une réponse au support ou l'e-mail d'effacement, qui n'en visent aucun, qui ne garde une adresse, en minuscules, que pour une récupération, un changement d'adresse, l'avis à l'ancienne adresse ou l'e-mail d'effacement, et qui n'est liée à une alerte que pour un e-mail d'alerte, et à une réponse que pour une réponse au support (`ck_demande_email_compte`, `ck_demande_email_adresse`, `ck_demande_email_minuscules`, `ck_demande_email_alerte`, `ck_demande_email_reponse`).
+- Une demande d'e-mail qui vise un compte, sauf une récupération, une réponse au support ou l'e-mail d'effacement, qui n'en visent aucun, qui ne garde l'adresse IP que pour une récupération (`ck_demande_email_ip`), une adresse, en minuscules, que pour une récupération, un changement d'adresse, l'avis à l'ancienne adresse ou l'e-mail d'effacement, et qui n'est liée à une alerte que pour un e-mail d'alerte, et à une réponse que pour une réponse au support (`ck_demande_email_compte`, `ck_demande_email_adresse`, `ck_demande_email_minuscules`, `ck_demande_email_alerte`, `ck_demande_email_reponse`).
 - Un compte visé seulement pour une action de l'administrateur (`ck_evenement_vise`).
 - Chaque compte et chaque opération reçus de la banque, enregistrés une seule fois (`ux_compte_externe`, `ux_transaction_externe`).
 - Une alerte non désactivable toujours activée (`tg_parametrer_controle`).
 - La suppression d'un sac et l'effacement d'un compte utilisateur (`tg_sac_avant_suppression`, `tg_utilisateur_avant_suppression` et les règles ON DELETE).
-- Les deux fonctions SECURITY DEFINER, `fn_utilisateur_avant_suppression` et `fn_effacer_vieux_evenements`, cherchent les tables temporaires en dernier et nomment le schéma de leurs tables : une table temporaire de l'application ne peut ni prendre la place d'une vraie table, ni faire exécuter son code avec les droits du propriétaire du script.
+- Toutes les fonctions et tous les déclencheurs cherchent les tables temporaires en dernier et nomment le schéma de leurs tables (`SET search_path = public, pg_temp`) : une table temporaire de l'application ne peut ni prendre la place d'une vraie table, ni faire exécuter son code avec les droits du propriétaire du script (fonctions SECURITY DEFINER), ni faire désactiver une alerte de sécurité (`fn_parametrer_controle`).
+- Les essais comptés par les limites de débit : `fn_compter_essai` compte un essai dans une fenêtre glissante, s'il en reste, un à la fois pour une même clé : deux requêtes simultanées, même sur deux instances de l'API, ne dépassent jamais une limite ensemble (SS §6). Seule l'empreinte de la limite et de ce qu'elle compte est gardée.
+- Ce qui attend en base, effacé avec son compte : les connexions qui attendent leur code, 5 essais au plus (`ck_connexion_attente_codes`), les secrets d'activation, chiffrés, et les autorisations bancaires commencées, dont la connexion renouvelée appartient au même utilisateur (`fk_autorisation_connexion`).
 - Aucun objet créé par l'application dans le schéma `public` : ni table, ni fonction, ni type (section 8 du script, pour PostgreSQL 13 et 14 ; PostgreSQL 15 le fait déjà).
 - Le pas du dernier code TOTP et le mois des dernières suggestions, que l'application peut changer mais n'écrit jamais à l'inscription (droits de `walletflow_app`).
 - Le rôle d'un utilisateur, que l'application ne peut ni choisir ni changer, et le journal de sécurité, auquel elle ne peut qu'ajouter des événements (droits de `walletflow_app`, section 8 du script). Seule la fonction `fn_effacer_vieux_evenements` efface les événements de plus d'un an. Le rôle ne change que par la fonction `fn_changer_role`, lancée avec le compte administrateur de PostgreSQL : elle refuse un compte non confirmé ou qui a déjà ce rôle, et écrit le changement au journal (SS §8).
 
 **Vérifié par l'application**
 - L'appartenance au même utilisateur : la catégorie d'une transaction et son compte, les deux sacs d'un mouvement (SS §4).
-- Un sac jamais négatif et un total des sacs qui ne dépasse pas le solde total. Le contrôle se fait dans la transaction SQL du déplacement, qui réécrit la ligne de l'utilisateur en vérifiant sa version (`xmin`) : de deux déplacements simultanés, le second échoue et refait ses contrôles, pour que deux déplacements ne les contournent pas (SS §5).
+- Un sac jamais négatif et un total des sacs qui ne dépasse pas le solde total. Le contrôle se fait dans la transaction SQL du déplacement, qui écrit le verrou des sacs de l'utilisateur (`verrou_utilisateur`, domaine `sacs`) en vérifiant sa version (`xmin`) : de deux déplacements simultanés, le second échoue et refait ses contrôles, pour que deux déplacements ne les contournent pas (SS §5). Les autres écritures du compte, comme une connexion, ne gênent pas ce verrou. Les demandes de support d'un utilisateur passent de même une par une (domaine `support`).
 - La borne qui dépend de la date du jour : une date d'objectif dans le futur. Une contrainte CHECK ne peut pas la vérifier de façon fiable.
 - La catégorie « Autres » ni renommée ni supprimée, et les transactions d'une catégorie déplacées dans « Autres » avant sa suppression (GR Dépenses).
 - La création des 8 catégories par défaut, dans la même transaction SQL que l'utilisateur (cardinalité 1,n de DISPOSER).
@@ -630,17 +755,18 @@ COMMIT;
 - Un code TOTP qui ne sert qu'une fois : son pas est comparé à `dernier_pas_totp` et noté dans la transaction SQL de l'action qu'il autorise, qui réécrit la ligne de l'utilisateur en vérifiant sa version (`xmin`) : de deux requêtes avec le même code, la seconde échoue, relit le compte et refuse (SS §2).
 - Les plafonds : 10 sessions et 20 appareils par compte, la connexion de trop fermant la session la moins récemment active et le nouvel appareil de trop faisant oublier le moins récemment utilisé (SS §3).
 - Les durées : expiration des jetons, fermeture des sessions après 30 minutes d'inactivité ou 12 heures après leur ouverture, oubli des appareils inutilisés depuis un an sauf le plus récent de chaque compte, mise à jour des comptes jusqu'à 4 fois par jour, rappel 7 jours avant la fin d'une autorisation bancaire, effacement des comptes 30 jours après la demande, effacement des comptes non confirmés une fois leur lien expiré, effacement des demandes de support un an après leur envoi, avec leurs réponses, conservation du journal un an (la tâche appelle `fn_effacer_vieux_evenements`). Ce sont des tâches planifiées.
-- Le calcul des suggestions une fois par mois, la pause de 30 jours après une suggestion ignorée, et l'effacement des suggestions dépassées, au moment du calcul (GR Sacs).
+- Le calcul des suggestions une fois par mois, la pause de 30 jours après une suggestion ignorée, et l'effacement des suggestions dépassées, au moment du calcul (GR Sacs). Une suggestion ignorée est aussi effacée à la fin de sa pause par la tâche des suggestions, même sans calcul.
 - Les alertes : la préférence de l'utilisateur, le passage des seuils de budget après chaque changement des dépenses du mois ou du budget, l'objectif d'un sac après chaque mouvement ou changement d'objectif, et l'effacement de l'alerte d'un sac quand le montant de son objectif change ou disparaît, ou d'une connexion quand son autorisation est renouvelée (GR Notif, GR Dépenses, GR Sacs, GR Comptes).
 - La file d'e-mails : les essais d'envoi, 5 au plus (1 min, 5 min, 30 min, puis 2 h d'attente), et l'effacement d'une demande une fois l'e-mail parti. L'effacement des alertes de budget et de suggestion deux mois après leur mois, et le calcul des suggestions de chaque utilisateur à partir du 5, avec son alerte, sont des tâches planifiées (SS §7, §9).
 - La révocation de l'autorisation chez le prestataire, quand l'utilisateur déconnecte une banque ou demande la suppression de son compte (GR Comptes, GR Suppression).
-- Le support : une demande passe « en cours » à sa première réponse, et seul l'administrateur y répond ou la passe « résolue ». Chaque réponse part par e-mail, à l'adresse lue dans la demande au moment de l'envoi (GR Admin).
-- L'administration : la double authentification activée pour l'administrateur, la recherche d'un compte par son adresse exacte seulement, et le lien qui désactive la double authentification. Ce lien ne sert que si le mot de passe n'a pas changé depuis au moins 7 jours, d'après les événements `changement_mdp` réussis du journal, et ferme alors toutes les sessions du compte. Chaque essai du mot de passe y est enregistré avant sa vérification, en vérifiant la version du jeton (`xmin`) : même lancés en même temps, 5 essais au plus sont vérifiés (GR Admin, GR Auth).
+- Le support : une demande passe « en cours » à chaque réponse, même si elle était « résolue », et seul l'administrateur y répond ou la passe « résolue ». Chaque réponse part par e-mail, à l'adresse lue dans la demande au moment de l'envoi (GR Admin).
+- L'administration : la double authentification activée pour l'administrateur, la recherche d'un compte par son adresse exacte seulement, et le lien qui désactive la double authentification. Ce lien ne sert que si le mot de passe n'a pas changé depuis au moins 7 jours, d'après les événements `changement_mdp` réussis du journal, et ferme alors toutes les sessions du compte. Chaque essai du mot de passe y est enregistré avant sa vérification, en vérifiant la version du jeton (`xmin`) : même lancés en même temps, 5 essais au plus sont vérifiés (GR Admin, GR Auth). Les liens de confirmation de l'inscription et de changement d'adresse comptent leurs essais de la même façon.
+- L'effacement de ce qui n'a plus cours : les attentes expirées et les essais de plus d'un jour, par une tâche horaire.
 
 
 ## 4. Mise en place
 
-1. Créer une base vide, puis y exécuter le script de la section 2 avec un compte administrateur de PostgreSQL.
+1. Créer une base vide, puis y lancer `database/migrate.sh` avec un compte administrateur de PostgreSQL : les migrations de `database/migrations` y passent dans l'ordre, et donnent exactement le schéma de la section 2. Une base existante ne reçoit que ce qui lui manque. Une base créée avant cet outil par le script de la section 2 s'adopte une seule fois avec `database/migrate.sh --baseline`.
 2. Définir le mot de passe de `walletflow_app` à part, par exemple avec `ALTER ROLE walletflow_app PASSWORD '…'`, et le ranger dans les secrets de l'application (SS §7).
 3. Configurer l'application pour qu'elle se connecte avec `walletflow_app`, jamais avec le compte administrateur.
 4. Une fois le compte du responsable créé et confirmé dans l'application, lui donner le rôle d'administrateur avec le compte administrateur de PostgreSQL : `SELECT fn_changer_role('adresse du compte', 'administrateur');` (SS §8).

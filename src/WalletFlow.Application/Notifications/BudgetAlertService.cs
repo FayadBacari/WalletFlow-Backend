@@ -14,9 +14,6 @@ namespace WalletFlow.Application.Notifications;
 // les deux, l'alerte part au prochain changement du mois.
 public class BudgetAlertService
 {
-    // Chaque catégorie a au plus deux alertes par mois : une vérification n'a jamais plus de passages à faire.
-    public const int MaximumAlertsPerCheck = 2 * CategoryRules.MaximumCountPerUser;
-
     private readonly ICategoryRepository categoryRepository;
     private readonly ITransactionRepository transactionRepository;
     private readonly IAlertRepository alertRepository;
@@ -43,28 +40,24 @@ public class BudgetAlertService
     }
 
     // Vérifie les budgets de l'utilisateur, et enregistre les alertes des seuils atteints ce mois-ci, avec leurs e-mails.
-    // Renvoie le nombre d'e-mails mis dans la file. Chaque passage enregistre une seule alerte, dans sa propre transaction :
-    // l'index unique des alertes est alors le seul verrou disputé, et deux vérifications simultanées ne s'attendent jamais
-    // l'une l'autre en boucle. Une vérification que d'autres requêtes empêchent à chaque essai sera refaite au prochain changement.
+    // Renvoie le nombre d'e-mails mis dans la file. Les budgets, les dépenses et les alertes sont lus une seule fois ; puis chaque
+    // alerte qui manque est enregistrée dans sa propre transaction : l'index unique des alertes est alors le seul verrou disputé,
+    // et deux vérifications simultanées ne s'attendent jamais l'une l'autre en boucle. Une alerte que d'autres requêtes empêchent
+    // à chaque essai sera vérifiée de nouveau au prochain changement.
     public async Task<int> CheckAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         var now = clock.GetUtcNow();
         var month = AlertRules.FindBudgetMonth(UsersCalendar.FindToday(now));
         var emailCount = 0;
 
-        for (var pass = 1; pass <= MaximumAlertsPerCheck; pass++)
+        foreach (var missingAlert in await FindMissingAlertsAsync(userId, month, now.UtcDateTime, cancellationToken))
         {
             var outcome = await savingService.SaveWithRetriesAsync(
-                () => PrepareNextAlertAsync(userId, month, now.UtcDateTime, cancellationToken),
-                PassOutcome.NothingLeft,
+                () => PrepareAlertAsync(userId, month, missingAlert, cancellationToken),
+                SaveOutcome.NotSaved,
                 cancellationToken);
 
-            if (outcome == PassOutcome.NothingLeft)
-            {
-                break;
-            }
-
-            if (outcome == PassOutcome.SavedWithEmail)
+            if (outcome == SaveOutcome.SavedWithEmail)
             {
                 emailCount = emailCount + 1;
             }
@@ -73,15 +66,16 @@ public class BudgetAlertService
         return emailCount;
     }
 
-    // Un passage : relit les budgets, les dépenses du mois et les alertes déjà parties, puis prépare la première alerte
-    // qui manque. Le seuil des 100 % passe avant celui des 80 % : l'e-mail qui compte part le premier, et les 80 %
-    // sont ensuite notés sans e-mail. Une autre vérification qui enregistre la même alerte au même instant fait échouer
-    // celle-ci sur l'index unique : le passage suivant relit, et passe à l'alerte suivante.
-    private async Task<PreparedChanges<PassOutcome>> PrepareNextAlertAsync(Guid userId, DateOnly month, DateTime now, CancellationToken cancellationToken = default)
+    // Lit les budgets, les dépenses du mois et les alertes déjà parties, et donne les alertes qui manquent, dans l'ordre où elles
+    // partent. Pour une catégorie à 100 %, l'alerte des 100 % passe avant celle des 80 % : l'e-mail qui compte part, et les 80 %
+    // sont ensuite notés sans e-mail.
+    private async Task<List<MissingAlert>> FindMissingAlertsAsync(Guid userId, DateOnly month, DateTime now, CancellationToken cancellationToken = default)
     {
+        var missingAlerts = new List<MissingAlert>();
+
         if (!await alertRepository.IsEnabledAsync(userId, AlertKind.BudgetReached, cancellationToken))
         {
-            return PreparedChanges<PassOutcome>.NothingToSave(PassOutcome.NothingLeft);
+            return missingAlerts;
         }
 
         var budgetedCategories = (await categoryRepository.FindAllAsync(userId, cancellationToken))
@@ -90,7 +84,7 @@ public class BudgetAlertService
 
         if (budgetedCategories.Count == 0)
         {
-            return PreparedChanges<PassOutcome>.NothingToSave(PassOutcome.NothingLeft);
+            return missingAlerts;
         }
 
         var totals = await transactionRepository.SumByCategoryAndMonthAsync(userId, month, month.AddMonths(1).AddDays(-1), null, cancellationToken);
@@ -107,38 +101,50 @@ public class BudgetAlertService
                 .Where(total => total.CategoryId == category.Id)
                 .Sum(total => total.NetInCents);
             var reachedThreshold = AlertRules.FindReachedBudgetThreshold(monthNetInCents, budgetInCents);
-
-            if (reachedThreshold == null)
-            {
-                continue;
-            }
-
             var hasFirstAlert = HasAlert(sentAlerts, category.Id, AlertRules.FirstBudgetThreshold);
             var hasFullAlert = HasAlert(sentAlerts, category.Id, AlertRules.FullBudgetThreshold);
 
-            if (reachedThreshold == AlertRules.FullBudgetThreshold && !hasFullAlert)
+            if (reachedThreshold == AlertRules.FullBudgetThreshold)
             {
-                alertPreparation.PrepareWithEmail(Alert.ForBudget(userId, category.Id, month, AlertRules.FullBudgetThreshold, now));
-                return PreparedChanges<PassOutcome>.SaveThenReturn(PassOutcome.SavedWithEmail);
-            }
-
-            if (!hasFirstAlert)
-            {
-                var firstAlert = Alert.ForBudget(userId, category.Id, month, AlertRules.FirstBudgetThreshold, now);
-
-                // Après l'e-mail des 100 %, celui des 80 % n'apprendrait rien : il est noté comme passé, sans e-mail.
-                if (hasFullAlert)
+                if (!hasFullAlert)
                 {
-                    alertPreparation.PrepareWithoutEmail(firstAlert);
-                    return PreparedChanges<PassOutcome>.SaveThenReturn(PassOutcome.SavedWithoutEmail);
+                    missingAlerts.Add(new MissingAlert(Alert.ForBudget(userId, category.Id, month, AlertRules.FullBudgetThreshold, now), true));
                 }
 
-                alertPreparation.PrepareWithEmail(firstAlert);
-                return PreparedChanges<PassOutcome>.SaveThenReturn(PassOutcome.SavedWithEmail);
+                // Après l'e-mail des 100 %, celui des 80 % n'apprendrait rien : il est noté comme passé, sans e-mail.
+                if (!hasFirstAlert)
+                {
+                    missingAlerts.Add(new MissingAlert(Alert.ForBudget(userId, category.Id, month, AlertRules.FirstBudgetThreshold, now), false));
+                }
+            }
+            else if (reachedThreshold == AlertRules.FirstBudgetThreshold && !hasFirstAlert)
+            {
+                missingAlerts.Add(new MissingAlert(Alert.ForBudget(userId, category.Id, month, AlertRules.FirstBudgetThreshold, now), true));
             }
         }
 
-        return PreparedChanges<PassOutcome>.NothingToSave(PassOutcome.NothingLeft);
+        return missingAlerts;
+    }
+
+    // Un passage : prépare cette alerte, sauf si une autre vérification l'a enregistrée depuis la lecture. Une autre vérification
+    // qui enregistre la même alerte au même instant fait échouer celle-ci sur l'index unique : le passage suivant la trouve partie.
+    private async Task<PreparedChanges<SaveOutcome>> PrepareAlertAsync(Guid userId, DateOnly month, MissingAlert missingAlert, CancellationToken cancellationToken = default)
+    {
+        var sentAlerts = await alertRepository.FindBudgetAlertsAsync(userId, month, cancellationToken);
+
+        if (HasAlert(sentAlerts, missingAlert.Alert.CategoryId!.Value, missingAlert.Alert.Threshold!.Value))
+        {
+            return PreparedChanges<SaveOutcome>.NothingToSave(SaveOutcome.NotSaved);
+        }
+
+        if (missingAlert.SendsEmail)
+        {
+            alertPreparation.PrepareWithEmail(missingAlert.Alert);
+            return PreparedChanges<SaveOutcome>.SaveThenReturn(SaveOutcome.SavedWithEmail);
+        }
+
+        alertPreparation.PrepareWithoutEmail(missingAlert.Alert);
+        return PreparedChanges<SaveOutcome>.SaveThenReturn(SaveOutcome.SavedWithoutEmail);
     }
 
     // Renvoie vrai si l'alerte de ce seuil est déjà partie pour cette catégorie.
@@ -147,11 +153,14 @@ public class BudgetAlertService
         return sentAlerts.Any(alert => alert.CategoryId == categoryId && alert.Threshold == threshold);
     }
 
-    // Ce qu'un passage a enregistré.
-    private enum PassOutcome
+    // Une alerte qui manque, et si elle part avec son e-mail.
+    private sealed record MissingAlert(Alert Alert, bool SendsEmail);
+
+    // Ce que l'enregistrement d'une alerte a donné.
+    private enum SaveOutcome
     {
-        NothingLeft,       // plus aucune alerte à enregistrer, ou d'autres requêtes l'empêchent à chaque essai
-        SavedWithEmail,    // une alerte, avec son e-mail
+        NotSaved,          // déjà partie, ou d'autres requêtes l'empêchent à chaque essai
+        SavedWithEmail,    // l'alerte, avec son e-mail
         SavedWithoutEmail  // le seuil des 80 % noté comme passé, après celui des 100 %
     }
 }

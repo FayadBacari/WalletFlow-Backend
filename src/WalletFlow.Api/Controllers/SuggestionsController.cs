@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.Suggestions;
 
@@ -39,7 +39,7 @@ public class SuggestionsController : ControllerBase
     // calcule à partir du 5 : la lecture ne change rien (SS §6). Ce sont des données financières : aucun navigateur ni
     // intermédiaire ne doit les garder.
     [HttpGet]
-    [EnableRateLimiting(RateLimitingConfiguration.CostlyReadPolicy)]
+    [RouteLimit(RateLimitingConfiguration.CostlyReadPolicy)]
     [ProducesResponseType<SuggestionListResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> List(CancellationToken cancellationToken = default)
     {
@@ -87,14 +87,14 @@ public class SuggestionsController : ControllerBase
 
         if (result is SuggestionAcceptanceResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Suggestion, suggestionId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Suggestion, suggestionId);
 
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
         if (result is SuggestionAcceptanceResult.BagNotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Bag, request.BagId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Bag, request.BagId);
 
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
@@ -139,7 +139,7 @@ public class SuggestionsController : ControllerBase
 
         if (result is SuggestionDismissalResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Suggestion, suggestionId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Suggestion, suggestionId);
 
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
@@ -153,14 +153,13 @@ public class SuggestionsController : ControllerBase
     }
 
     // Note au journal si la ressource visée est à un autre utilisateur (SS §11). La réponse reste la même dans tous les cas.
-    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid resourceId, CancellationToken cancellationToken = default)
+    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
             SessionClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
-            resourceId,
-            cancellationToken);
+            resourceId);
     }
 
     // Donne le message d'un champ refusé.

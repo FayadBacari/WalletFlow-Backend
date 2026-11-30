@@ -14,12 +14,9 @@ public class TwoFactorActivationService
     private readonly ITwoFactorAuthenticationRepository twoFactorRepository;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
-    private readonly IPasswordHasher passwordHasher;
-    private readonly IBackupCodeHasher backupCodeHasher;
-    private readonly ISecureTokenGenerator tokenGenerator;
-    private readonly IAuthenticatorCodeTool authenticatorCodeTool;
-    private readonly ITotpSecretProtector secretProtector;
-    private readonly IWaitingSecretStore waitingSecretStore;
+    private readonly SessionPasswordCheck passwordCheck;
+    private readonly ActivationSecrets activationSecrets;
+    private readonly BackupCodeIssuing backupCodeIssuing;
     private readonly TwoFactorCodeCheckingService codeCheckingService;
 
     // Reçoit les outils dont l'activation a besoin.
@@ -28,29 +25,23 @@ public class TwoFactorActivationService
         ITwoFactorAuthenticationRepository twoFactorRepository,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
-        IPasswordHasher passwordHasher,
-        IBackupCodeHasher backupCodeHasher,
-        ISecureTokenGenerator tokenGenerator,
-        IAuthenticatorCodeTool authenticatorCodeTool,
-        ITotpSecretProtector secretProtector,
-        IWaitingSecretStore waitingSecretStore,
+        SessionPasswordCheck passwordCheck,
+        ActivationSecrets activationSecrets,
+        BackupCodeIssuing backupCodeIssuing,
         TwoFactorCodeCheckingService codeCheckingService)
     {
         this.accountRepository = accountRepository;
         this.twoFactorRepository = twoFactorRepository;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
-        this.passwordHasher = passwordHasher;
-        this.backupCodeHasher = backupCodeHasher;
-        this.tokenGenerator = tokenGenerator;
-        this.authenticatorCodeTool = authenticatorCodeTool;
-        this.secretProtector = secretProtector;
-        this.waitingSecretStore = waitingSecretStore;
+        this.passwordCheck = passwordCheck;
+        this.activationSecrets = activationSecrets;
+        this.backupCodeIssuing = backupCodeIssuing;
         this.codeCheckingService = codeCheckingService;
     }
 
     // Premier temps : le mot de passe redemandé donne le secret. Une session volée ne peut donc pas enfermer le propriétaire dehors (SS §2).
-    // Rien n'est écrit en base : le secret attend le premier code, en mémoire.
+    // Rien n'est écrit dans le compte : le secret attend le premier code, chiffré, à part (voir ActivationSecrets).
     public async Task<TwoFactorActivationStartResult> StartAsync(Guid userId, string password, IPAddress? ipAddress, CancellationToken cancellationToken = default)
     {
         var account = await accountRepository.FindByIdAsync(userId, cancellationToken);
@@ -65,28 +56,32 @@ public class TwoFactorActivationService
             return new TwoFactorActivationStartResult.AlreadyEnabled();
         }
 
-        var normalizedPassword = PasswordRules.Normalize(password);
+        var passwordOutcome = await passwordCheck.CheckAsync(account.Id, password, account.PasswordHash, cancellationToken);
 
-        if (!await passwordHasher.VerifyAsync(normalizedPassword, account.PasswordHash, cancellationToken))
+        if (passwordOutcome == SessionPasswordCheckOutcome.TooManyChecks)
+        {
+            return new TwoFactorActivationStartResult.TooManyPasswordChecks();
+        }
+
+        if (passwordOutcome == SessionPasswordCheckOutcome.Wrong)
         {
             await securityJournal.SaveEventNowAsync(SecurityEventType.TwoFactorActivation, SecurityEventResult.Failure, userId, ipAddress);
             return new TwoFactorActivationStartResult.WrongPassword();
         }
 
-        var secret = authenticatorCodeTool.GenerateSecret();
-        waitingSecretStore.Save(userId, secret);
+        var started = await activationSecrets.StartAsync(userId, account.Email, cancellationToken);
 
         return new TwoFactorActivationStartResult.Started
         {
-            Secret = secret,
-            SetupLink = authenticatorCodeTool.BuildSetupLink(secret, account.Email)
+            Secret = started.Secret,
+            SetupLink = started.SetupLink
         };
     }
 
     // Second temps : un premier code juste active tout, et les 10 codes de secours sont donnés une seule fois (GR Auth).
     public async Task<TwoFactorActivationFinishResult> FinishAsync(Guid userId, string code, IPAddress? ipAddress, CancellationToken cancellationToken = default)
     {
-        var waitingSecret = waitingSecretStore.Find(userId);
+        var waitingSecret = await activationSecrets.FindWaitingAsync(userId, cancellationToken);
 
         if (waitingSecret == null)
         {
@@ -104,7 +99,7 @@ public class TwoFactorActivationService
     }
 
     // Prépare les codes de secours et le secret chiffré, enregistre le tout avec le premier code noté comme utilisé, puis oublie
-    // le secret en mémoire. Le hachage est lent : il passe avant la lecture du compte, pour que l'écriture suive de près la lecture.
+    // le secret en attente. Le hachage est lent : il passe avant la lecture du compte, pour que l'écriture suive de près la lecture.
     private async Task<TwoFactorActivationFinishResult> SaveThenGiveBackupCodesAsync(
         Guid userId,
         string waitingSecret,
@@ -112,26 +107,25 @@ public class TwoFactorActivationService
         IPAddress? ipAddress,
         CancellationToken cancellationToken = default)
     {
-        var cleanedCodes = GenerateBackupCodes();
-        var backupCodes = await HashBackupCodesAsync(cleanedCodes, userId, cancellationToken);
-        var encryptedSecret = secretProtector.Encrypt(waitingSecret, userId);
+        var backupCodes = await backupCodeIssuing.IssueAsync(userId, cancellationToken);
+        var encryptedSecret = activationSecrets.EncryptForAccount(waitingSecret, userId);
 
         var saved = await TrySaveActivationAsync(
             userId,
             encryptedSecret,
             firstStep,
-            backupCodes,
+            backupCodes.SavedCodes,
             ipAddress,
             cancellationToken);
 
-        waitingSecretStore.Remove(userId);
+        await activationSecrets.ForgetWaitingAsync(userId);
 
         if (!saved)
         {
             return new TwoFactorActivationFinishResult.ActivationMustRestart();
         }
 
-        return new TwoFactorActivationFinishResult.Activated { BackupCodes = FormatBackupCodes(cleanedCodes) };
+        return new TwoFactorActivationFinishResult.Activated { BackupCodes = backupCodes.DisplayedCodes };
     }
 
     // Enregistre l'activation. Si une autre requête a changé le compte, le compte est relu et tout recommence.
@@ -172,48 +166,5 @@ public class TwoFactorActivationService
         securityJournal.PrepareEvent(SecurityEventType.TwoFactorActivation, SecurityEventResult.Success, userId, ipAddress);
 
         return PreparedChanges<bool>.SaveThenReturn(true);
-    }
-
-    // Tire au hasard les 10 codes de secours (GR Auth).
-    private List<string> GenerateBackupCodes()
-    {
-        var cleanedCodes = new List<string>();
-
-        for (var codeNumber = 1; codeNumber <= TwoFactorAuthenticationRules.BackupCodesPerActivation; codeNumber++)
-        {
-            cleanedCodes.Add(tokenGenerator.GenerateBackupCode());
-        }
-
-        return cleanedCodes;
-    }
-
-    // Hache chaque code de secours comme un mot de passe, avec le sel du compte : seule l'empreinte va en base (SS §2).
-    private async Task<List<BackupCode>> HashBackupCodesAsync(List<string> cleanedCodes, Guid userId, CancellationToken cancellationToken = default)
-    {
-        var backupCodes = new List<BackupCode>();
-
-        foreach (var cleanedCode in cleanedCodes)
-        {
-            backupCodes.Add(new BackupCode
-            {
-                CodeHash = await backupCodeHasher.HashAsync(cleanedCode, userId, cancellationToken),
-                UserId = userId
-            });
-        }
-
-        return backupCodes;
-    }
-
-    // Écrit les codes de secours comme ils sont remis à l'utilisateur.
-    private static List<string> FormatBackupCodes(List<string> cleanedCodes)
-    {
-        var displayedCodes = new List<string>();
-
-        foreach (var cleanedCode in cleanedCodes)
-        {
-            displayedCodes.Add(TwoFactorAuthenticationRules.FormatBackupCode(cleanedCode));
-        }
-
-        return displayedCodes;
     }
 }

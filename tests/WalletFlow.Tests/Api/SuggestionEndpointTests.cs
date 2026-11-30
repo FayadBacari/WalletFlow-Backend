@@ -15,6 +15,7 @@ using WalletFlow.Domain.BagsAndSuggestions;
 using WalletFlow.Domain.UsersAndSecurity;
 using static WalletFlow.Tests.Api.LoginRequestTestValues;
 using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using WalletFlow.Tests.Fakes;
 
 namespace WalletFlow.Tests.Api;
 
@@ -221,6 +222,7 @@ public class SuggestionEndpointTests
         Assert.Null(user.Account.LastSuggestionMonth);
         await new SuggestionsBackgroundService(
             api.Services.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             api.Clock,
             new BackgroundTaskHealth(),
             NullLogger<SuggestionsBackgroundService>.Instance).RunPassAsync();

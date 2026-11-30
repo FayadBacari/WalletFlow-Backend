@@ -363,8 +363,8 @@ public class TransactionEndpointTests
     public void MessagesGiveTheRealLimits()
     {
         Assert.Contains(TransactionRules.MaximumLabelLength + " caractères", ErrorMessages.TransactionSearchTextTooLong);
-        Assert.Equal(10_000, TransactionSearchService.MaximumPage);
-        Assert.Contains("1 à 10 000", ErrorMessages.TransactionSearchPageBreaksRules);
+        Assert.Equal(200, TransactionSearchService.MaximumPage);
+        Assert.Contains("1 à 200.", ErrorMessages.TransactionSearchPageBreaksRules);
         Assert.Equal(1_000_000_000, TransactionRules.MaximumAmountInCents);
         Assert.Contains("10 000 000 €", ErrorMessages.TransactionSearchAmountBreaksRules);
     }

@@ -6,6 +6,9 @@ namespace WalletFlow.Api.Filters;
 // Donne la même durée minimale à chaque réponse de la connexion et de l'inscription (SS §2). Une adresse inconnue, un compte
 // non confirmé et un compte confirmé ne demandent pas le même travail en base : sans ce délai, le temps de réponse dirait si un compte
 // utilise l'adresse. Le hachage Argon2id, lui, est déjà fait dans tous les cas.
+// L'inscription n'attend pas son e-mail, qui part ensuite par la file : sa durée ne dépend pas du serveur SMTP, et ce minimum
+// cache la petite différence d'écriture en base. Il ne promet pas une durée égale au-delà de lui : une réponse plus lente,
+// comme un serveur très chargé, le dépasse dans les trois cas.
 public class MinimumAnswerDurationFilter : IAsyncActionFilter
 {
     // Le réglage qui donne la durée minimale, en millisecondes.

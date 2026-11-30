@@ -25,7 +25,7 @@ public static class OpenApiConfiguration
         "La connexion doit recommencer : le 5e code était faux, l'attente a dépassé 5 minutes, ou le compte a changé pendant l'attente.";
     public const string ServerBusyDescription = "Le serveur est très demandé : réessaie après le délai de l'en-tête Retry-After.";
     public const string RegistrationUnavailableDescription =
-        "Le serveur est très demandé, ou l'e-mail de confirmation n'a pas pu partir : réessaie plus tard.";
+        "Le serveur est très demandé, ou l'inscription n'a pas pu être enregistrée : réessaie plus tard.";
     public const string BankUnavailableDescription = "La banque ou le prestataire bancaire ne répond pas : réessaie plus tard.";
 
     private const string JsonMediaType = "application/json";

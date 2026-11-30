@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.TwoFactorAuthentication;
 
 namespace WalletFlow.Api.Controllers;
@@ -14,7 +14,7 @@ namespace WalletFlow.Api.Controllers;
 [ApiController]
 [Route("api/account/two-factor")]
 [Authorize]
-[EnableRateLimiting(RateLimitingConfiguration.TwoFactorSettingsPolicy)]
+[RouteLimit(RateLimitingConfiguration.TwoFactorSettingsPolicy)]
 [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
 public class TwoFactorSettingsController : ControllerBase
 {
@@ -46,6 +46,11 @@ public class TwoFactorSettingsController : ControllerBase
         if (result is TwoFactorActivationStartResult.Started started)
         {
             return Ok(new TwoFactorSecretResponse(started.Secret, started.SetupLink));
+        }
+
+        if (result is TwoFactorActivationStartResult.TooManyPasswordChecks)
+        {
+            return this.AnswerTooManyRequests(RetryDelays.PasswordChecks);
         }
 
         if (result is TwoFactorActivationStartResult.AlreadyEnabled)
@@ -101,6 +106,11 @@ public class TwoFactorSettingsController : ControllerBase
         if (result is TwoFactorDeactivationResult.TwoFactorDeactivated)
         {
             return Ok(new MessageResponse(DeactivatedMessage));
+        }
+
+        if (result is TwoFactorDeactivationResult.TooManyPasswordChecks)
+        {
+            return this.AnswerTooManyRequests(RetryDelays.PasswordChecks);
         }
 
         if (result is TwoFactorDeactivationResult.TwoFactorNotEnabled)

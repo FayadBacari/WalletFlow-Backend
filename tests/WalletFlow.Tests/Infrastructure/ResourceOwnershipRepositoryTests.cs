@@ -71,4 +71,14 @@ public class ResourceOwnershipRepositoryTests
         Assert.Null(await repository.FindOwnerAsync(OwnedResource.Transaction, connection.Id));
         Assert.Null(await repository.FindOwnerAsync(OwnedResource.SupportRequest, account.Id));
     }
+
+    // Une valeur hors de la liste n'est jamais lue comme une opération : la lecture refuse de répondre.
+    [Fact]
+    public async Task UnknownResourceIsRefusedInsteadOfBeingReadAsAnOperation()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            new ResourceOwnershipRepository(databaseContext).FindOwnerAsync((OwnedResource)99, Guid.NewGuid()));
+    }
 }

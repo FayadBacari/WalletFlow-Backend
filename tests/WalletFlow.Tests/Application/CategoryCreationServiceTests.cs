@@ -23,8 +23,8 @@ public class CategoryCreationServiceTests
         Assert.Equal("Abonnements", created.Category.Name);
         Assert.Null(created.Category.MonthlyBudgetInCents);
         Assert.False(created.Category.IsOtherCategory);
-        Assert.Equal(services.UserId, created.Category.UserId);
-        Assert.Contains(created.Category, services.Repository.SavedCategories);
+        var savedCategory = Assert.Single(services.Repository.SavedCategories, category => category.Id == created.Category.Id);
+        Assert.Equal(services.UserId, savedCategory.UserId);
         Assert.Equal(1, services.UnitOfWork.CommittedTransactionCount);
     }
 

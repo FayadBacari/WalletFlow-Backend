@@ -20,102 +20,124 @@ public class User
     private DateOnly? lastSuggestionMonth = null;
     private long? lastAuthenticatorStep = null;
     private NotificationChannel notificationChannel = NotificationChannel.Email;
+    private string? termsVersion = null;
+    private DateTime? termsAcceptedAt = null;
+
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée un compte par le constructeur public, qui vérifie chaque règle.
+    internal User()
+    {
+    }
+
+    // Crée un compte non confirmé (GR Auth) : une adresse valable sous sa forme enregistrée, l'empreinte du mot de passe, et
+    // l'acceptation des CGU que le visiteur vient de donner.
+    public User(string email, string passwordHash, TermsAcceptance termsAcceptance)
+    {
+        if (!EmailAddressRules.IsValid(email) || email != EmailAddressRules.Normalize(email))
+        {
+            throw new ArgumentException("L'adresse e-mail n'est pas valable, ou n'est pas sous sa forme enregistrée.", nameof(email));
+        }
+
+        this.email = email;
+        ReplacePasswordHash(passwordHash);
+        AcceptTerms(termsAcceptance);
+    }
 
     // id_utilisateur
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid Id { get; internal init; } = Guid.NewGuid();
 
     // email_utilisateur : adresse de connexion, toujours en minuscules.
     public string Email
     {
         get => email;
-        init => email = value;
+        internal init => email = value;
     }
 
     // mot_de_passe_hash : empreinte Argon2id du mot de passe, jamais le mot de passe lui-même.
     public string PasswordHash
     {
         get => passwordHash;
-        init => passwordHash = value;
+        internal init => passwordHash = value;
     }
 
     // nom_utilisateur : facultatif.
     public string? LastName
     {
         get => lastName;
-        init => lastName = value;
+        internal init => lastName = value;
     }
 
     // prenom_utilisateur : facultatif.
     public string? FirstName
     {
         get => firstName;
-        init => firstName = value;
+        internal init => firstName = value;
     }
 
     // role_utilisateur : utilisateur par défaut, administrateur seulement depuis le serveur.
-    public UserRole Role { get; init; } = UserRole.User;
+    public UserRole Role { get; internal init; } = UserRole.User;
 
     // email_confirme : le compte n'est actif qu'une fois l'adresse confirmée.
     public bool IsEmailConfirmed
     {
         get => isEmailConfirmed;
-        init => isEmailConfirmed = value;
+        internal init => isEmailConfirmed = value;
     }
 
     // double_auth_activee
     public bool IsTwoFactorEnabled
     {
         get => isTwoFactorEnabled;
-        init => isTwoFactorEnabled = value;
+        internal init => isTwoFactorEnabled = value;
     }
 
     // secret_totp_chiffre : rempli seulement si la double authentification est activée.
     public string? EncryptedTotpSecret
     {
         get => encryptedTotpSecret;
-        init => encryptedTotpSecret = value;
+        internal init => encryptedTotpSecret = value;
     }
 
     // canal_notification : e-mail par défaut.
     public NotificationChannel NotificationChannel
     {
         get => notificationChannel;
-        init => notificationChannel = value;
+        internal init => notificationChannel = value;
     }
 
     // nb_tentatives_echouees : de 0 à 5.
     public short FailedLoginAttemptCount
     {
         get => failedLoginAttemptCount;
-        init => failedLoginAttemptCount = value;
+        internal init => failedLoginAttemptCount = value;
     }
 
     // nb_blocages : sert à doubler la durée de chaque nouveau blocage.
     public short LockoutCount
     {
         get => lockoutCount;
-        init => lockoutCount = value;
+        internal init => lockoutCount = value;
     }
 
     // date_fin_blocage : vide si le compte n'est pas bloqué.
     public DateTime? LockoutEndsAt
     {
         get => lockoutEndsAt;
-        init => lockoutEndsAt = value;
+        internal init => lockoutEndsAt = value;
     }
 
     // date_demande_suppression : vide s'il n'y a pas de demande de suppression.
     public DateTime? DeletionRequestedAt
     {
         get => deletionRequestedAt;
-        init => deletionRequestedAt = value;
+        internal init => deletionRequestedAt = value;
     }
 
     // dernier_mois_suggestions : premier jour du dernier mois dont les suggestions ont été calculées, vide avant le premier calcul.
     public DateOnly? LastSuggestionMonth
     {
         get => lastSuggestionMonth;
-        init => lastSuggestionMonth = value;
+        internal init => lastSuggestionMonth = value;
     }
 
     // dernier_pas_totp : pas de temps (30 secondes) du dernier code de l'application accepté, vide sans double authentification.
@@ -123,7 +145,29 @@ public class User
     public long? LastAuthenticatorStep
     {
         get => lastAuthenticatorStep;
-        init => lastAuthenticatorStep = value;
+        internal init => lastAuthenticatorStep = value;
+    }
+
+    // version_cgu_acceptee : la version des CGU acceptée à l'inscription, vide pour un compte créé avant leur enregistrement.
+    public string? TermsVersion
+    {
+        get => termsVersion;
+        internal init => termsVersion = value;
+    }
+
+    // date_acceptation_cgu : la date de cette acceptation, vide avec la version.
+    public DateTime? TermsAcceptedAt
+    {
+        get => termsAcceptedAt;
+        internal init => termsAcceptedAt = value;
+    }
+
+    // Garde l'acceptation des CGU que le visiteur vient de donner : à l'inscription, et à une nouvelle inscription d'un compte
+    // pas encore confirmé, qui remplace aussi son mot de passe (GR Auth).
+    public void AcceptTerms(TermsAcceptance acceptance)
+    {
+        termsVersion = acceptance.Version;
+        termsAcceptedAt = acceptance.AcceptedAt;
     }
 
     // Renvoie vrai si un code de l'application de ce pas de temps peut servir : la double authentification est activée, et

@@ -34,4 +34,9 @@ public abstract class DataExportResult
     public sealed class AccountGone : DataExportResult
     {
     }
+
+    // Le compte a déjà fait ses 10 vérifications du mot de passe de l'heure : rien n'a été vérifié (voir SessionPasswordCheck).
+    public sealed class TooManyPasswordChecks : DataExportResult
+    {
+    }
 }

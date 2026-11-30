@@ -13,11 +13,11 @@ public class DataExportServiceTests
 {
     private readonly TwoFactorServicesWithFakeTools tools = new TwoFactorServicesWithFakeTools();
     private readonly FakeDataExportRepository exportRepository = new FakeDataExportRepository();
-    private readonly InMemoryDataExportLimiter limiter;
+    private readonly FakeAttemptCounter limiter;
 
     public DataExportServiceTests()
     {
-        limiter = new InMemoryDataExportLimiter(tools.Clock);
+        limiter = new FakeAttemptCounter(tools.Clock);
     }
 
     // Demande le fichier, avec ce mot de passe et ce code.
@@ -184,6 +184,23 @@ public class DataExportServiceTests
         Assert.IsType<DataExportResult.WrongPasswordOrCode>(result);
         Assert.DoesNotContain(tools.TwoFactorRepository.SavedBackupCodes, savedCode => savedCode.UsedAt != null);
         Assert.Empty(exportRepository.ReadUserIds);
+    }
+
+    // SS §7 : la tâche de rotation qui rechiffre le même secret pendant la vérification ne fait rien refuser : le secret déchiffré
+    // est toujours celui qui a servi au contrôle (voir TwoFactorRecheck).
+    [Fact]
+    public async Task SecretOnlyReEncryptedMeanwhileStillLetsTheBackupCodeServe()
+    {
+        var activatedAccount = tools.AddActivatedAccount();
+        var account = activatedAccount.UserAccount;
+        exportRepository.SaveDataFor(account.Id, AccountEmail);
+        var sameSecret = tools.SecretProtector.Decrypt(account.EncryptedTotpSecret!, account.Id);
+        tools.PasswordHasher.OnPasswordVerified = () => account.ReplaceEncryptedTotpSecret(tools.SecretProtector.Encrypt(sameSecret, account.Id));
+
+        var result = await ExportAsync(account.Id, AccountPassword, activatedAccount.BackupCodes[0]);
+
+        Assert.IsType<DataExportResult.Exported>(result);
+        Assert.Single(tools.TwoFactorRepository.SavedBackupCodes, savedCode => savedCode.UsedAt != null);
     }
 
     // SS §6 : 3 essais par heure, bons ou mauvais ; le 4e est refusé avant même le mot de passe. Une session volée ne peut donc

@@ -1,6 +1,7 @@
 using WalletFlow.Application.Suggestions;
 using WalletFlow.Domain.BagsAndSuggestions;
 using static WalletFlow.Tests.Application.SuggestionServices;
+using WalletFlow.Application.Bags;
 
 namespace WalletFlow.Tests.Application;
 
@@ -46,11 +47,12 @@ public class SuggestionAnswerServicesTests
         var result = await AcceptAsync(30_000);
 
         var movement = Assert.IsType<SuggestionAcceptanceResult.Accepted>(result).Movement;
-        Assert.Equal(movement, Assert.Single(SavedMovements));
+        var savedMovement = Assert.Single(SavedMovements);
+        Assert.Equal(BagMovementView.Of(savedMovement), movement);
         Assert.Null(movement.SourceBagId);
         Assert.Equal(savingsBag.Id, movement.DestinationBagId);
         Assert.Equal(30_000, movement.AmountInCents);
-        Assert.Equal(suggestion.Id, movement.SavingsSuggestionId);
+        Assert.Equal(suggestion.Id, savedMovement.SavingsSuggestionId);
         Assert.Equal(services.Now, movement.MovedAt);
         Assert.Equal(SuggestionStatus.Accepted, suggestion.Status);
         Assert.Equal(services.Now, suggestion.StatusChangedAt);

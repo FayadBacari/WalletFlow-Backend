@@ -6,7 +6,9 @@ using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence.TableConfigurations.AccountsAndCategories;
 using WalletFlow.Infrastructure.Persistence.TableConfigurations.BagsAndSuggestions;
 using WalletFlow.Infrastructure.Persistence.TableConfigurations.NotificationsAndSupport;
+using WalletFlow.Infrastructure.Persistence.Rows;
 using WalletFlow.Infrastructure.Persistence.TableConfigurations.UsersAndSecurity;
+using WalletFlow.Infrastructure.Persistence.TableConfigurations.Waiting;
 
 namespace WalletFlow.Infrastructure.Persistence;
 
@@ -48,6 +50,14 @@ public class WalletFlowDatabaseContext : DbContext
     public DbSet<SupportRequest> SupportRequests => Set<SupportRequest>();
     public DbSet<SupportResponse> SupportResponses => Set<SupportResponse>();
 
+    // Ce qui attend entre deux requêtes, ce que les limites comptent, et les verrous par domaine : toutes les instances de l'API
+    // les partagent (migration 002).
+    public DbSet<WaitingLoginRow> WaitingLogins => Set<WaitingLoginRow>();
+    public DbSet<WaitingSecretRow> WaitingSecrets => Set<WaitingSecretRow>();
+    public DbSet<PendingBankAuthorizationRow> PendingBankAuthorizations => Set<PendingBankAuthorizationRow>();
+    public DbSet<CountedAttemptRow> CountedAttempts => Set<CountedAttemptRow>();
+    public DbSet<UserLockRow> UserLocks => Set<UserLockRow>();
+
     // Une écriture immédiate (journal d'un refus, remplacement d'un lien) appelle SaveChangesAsync, qui enregistre tout ce qui attend.
     // Elle refuse donc de partir si des changements attendent l'unité de travail : ils ne partent qu'avec elle (voir IDatabaseUnitOfWork).
     public void ThrowIfChangesArePending()
@@ -85,5 +95,11 @@ public class WalletFlowDatabaseContext : DbContext
         modelBuilder.ApplyConfiguration(new EmailRequestTableConfiguration());
         modelBuilder.ApplyConfiguration(new SupportRequestTableConfiguration());
         modelBuilder.ApplyConfiguration(new SupportResponseTableConfiguration());
+
+        modelBuilder.ApplyConfiguration(new WaitingLoginTableConfiguration());
+        modelBuilder.ApplyConfiguration(new WaitingSecretTableConfiguration());
+        modelBuilder.ApplyConfiguration(new PendingBankAuthorizationTableConfiguration());
+        modelBuilder.ApplyConfiguration(new CountedAttemptTableConfiguration());
+        modelBuilder.ApplyConfiguration(new UserLockTableConfiguration());
     }
 }

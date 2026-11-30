@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.AccountDeletion;
 using WalletFlow.Domain.AccountsAndCategories;
 
@@ -31,7 +31,7 @@ public class AccountDeletionController : ControllerBase
     // du compte. La session en cours est fermée avec les autres : son cookie est effacé. La réponse donne le jour de Paris où le
     // compte sera effacé.
     [HttpPost("delete")]
-    [EnableRateLimiting(RateLimitingConfiguration.AccountDeletionPolicy)]
+    [RouteLimit(RateLimitingConfiguration.AccountDeletionPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<AccountDeletionResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.ServerBusyDescription)]
@@ -51,6 +51,11 @@ public class AccountDeletionController : ControllerBase
             Response.Cookies.Delete(SessionCookiesConfiguration.SessionCookieName, SessionCookiesConfiguration.CreateSessionCookieOptions());
             var erasureDay = DateOnly.FromDateTime(UsersCalendar.ConvertToUsersTime(requested.ErasesAt));
             return Ok(new AccountDeletionResponse(DeletionRequestedMessage, erasureDay));
+        }
+
+        if (result is AccountDeletionResult.TooManyPasswordChecks)
+        {
+            return this.AnswerTooManyRequests(RetryDelays.PasswordChecks);
         }
 
         if (result is AccountDeletionResult.AccountGone)

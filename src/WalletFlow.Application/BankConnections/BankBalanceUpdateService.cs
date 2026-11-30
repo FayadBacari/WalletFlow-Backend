@@ -1,3 +1,4 @@
+using WalletFlow.Application.Security;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Transactions;
@@ -10,9 +11,13 @@ namespace WalletFlow.Application.BankConnections;
 // Quand de nouvelles opérations arrivent, les seuils de budget de l'utilisateur sont vérifiés juste après.
 public class BankBalanceUpdateService
 {
+    // Le temps laissé en tout aux lectures chez le prestataire quand l'utilisateur demande la mise à jour : chaque appel peut
+    // attendre 30 secondes, et la page ne doit pas attendre une banque lente au-delà de celui-ci.
+    public static readonly TimeSpan UserReadingDeadline = TimeSpan.FromSeconds(40);
+
     private readonly IBankDataProvider bankProvider;
     private readonly IBankConnectionRepository connectionRepository;
-    private readonly IBankUpdateLimiter updateLimiter;
+    private readonly IAttemptCounter attemptCounter;
     private readonly BankTransactionArrival transactionArrival;
     private readonly BudgetAlertService budgetAlerts;
     private readonly DatabaseChangesSavingService savingService;
@@ -23,7 +28,7 @@ public class BankBalanceUpdateService
     public BankBalanceUpdateService(
         IBankDataProvider bankProvider,
         IBankConnectionRepository connectionRepository,
-        IBankUpdateLimiter updateLimiter,
+        IAttemptCounter attemptCounter,
         BankTransactionArrival transactionArrival,
         BudgetAlertService budgetAlerts,
         DatabaseChangesSavingService savingService,
@@ -31,26 +36,35 @@ public class BankBalanceUpdateService
     {
         this.bankProvider = bankProvider;
         this.connectionRepository = connectionRepository;
-        this.updateLimiter = updateLimiter;
+        this.attemptCounter = attemptCounter;
         this.transactionArrival = transactionArrival;
         this.budgetAlerts = budgetAlerts;
         this.savingService = savingService;
         this.clock = clock;
     }
 
-    // Met à jour toutes les connexions de l'utilisateur, qui est là : une fois par minute au plus (SS §6).
+    // Met à jour toutes les connexions de l'utilisateur, qui est là : une fois par minute au plus (SS §6). Les lectures chez le
+    // prestataire ont UserReadingDeadline en tout : une connexion qui n'a pas été lue à temps garde son dernier solde, avec sa
+    // date, comme une banque qui ne répond pas, et la tâche de fond la mettra à jour.
     public async Task<BankUpdateResult> UpdateForUserAsync(Guid userId, UserPresence presence, CancellationToken cancellationToken = default)
     {
-        if (!updateLimiter.TryCountUpdate(userId))
+        if (!(await attemptCounter.TryCountAsync(AttemptLimits.BankUpdatePerUser, userId.ToString(), cancellationToken)).IsAccepted)
         {
             return new BankUpdateResult.TooManyUpdates();
         }
 
         var connections = await connectionRepository.FindConnectionsAsync(userId, cancellationToken);
+        using var readingDeadline = new CancellationTokenSource(UserReadingDeadline, clock);
+        using var reading = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, readingDeadline.Token);
 
         foreach (var connection in connections)
         {
-            await UpdateConnectionAsync(connection.Id, presence, cancellationToken);
+            if (readingDeadline.IsCancellationRequested)
+            {
+                break;
+            }
+
+            await ReadThenSaveAsync(connection.Id, presence, reading.Token, cancellationToken);
         }
 
         return new BankUpdateResult.Updated();
@@ -59,6 +73,13 @@ public class BankBalanceUpdateService
     // Met à jour une connexion : lit sa session, ses soldes et ses opérations chez le prestataire, puis enregistre le résultat.
     // Sans l'utilisateur (presence null), la lecture compte dans les 4 lectures par jour de la banque.
     public async Task UpdateConnectionAsync(Guid connectionId, UserPresence? presence, CancellationToken cancellationToken = default)
+    {
+        await ReadThenSaveAsync(connectionId, presence, cancellationToken, cancellationToken);
+    }
+
+    // Lit la connexion chez le prestataire, avec le jeton des lectures, puis enregistre le résultat, avec celui de la requête. Une
+    // lecture arrêtée par son délai, et non par la requête, ne change rien : le dernier solde reste, avec sa date.
+    private async Task ReadThenSaveAsync(Guid connectionId, UserPresence? presence, CancellationToken readingToken, CancellationToken cancellationToken)
     {
         var connection = await connectionRepository.FindConnectionByIdAsync(connectionId, cancellationToken);
 
@@ -69,9 +90,18 @@ public class BankBalanceUpdateService
 
         var now = clock.GetUtcNow().UtcDateTime;
         var readSessionId = connection.ExternalConnectionId;
-        var reading = connection.HasAuthorizationEnded(now)
-            ? new BankReading(BankReadingOutcome.SessionEnded, new Dictionary<Guid, int>(), new Dictionary<Guid, List<ReceivedTransaction>>())
-            : await ReadBankAsync(connection, presence, UsersCalendar.FindToday(clock.GetUtcNow()), cancellationToken);
+        BankReading reading;
+
+        try
+        {
+            reading = connection.HasAuthorizationEnded(now)
+                ? new BankReading(BankReadingOutcome.SessionEnded, new Dictionary<Guid, int>(), new Dictionary<Guid, List<ReceivedTransaction>>())
+                : await ReadBankAsync(connection, presence, UsersCalendar.FindToday(clock.GetUtcNow()), readingToken);
+        }
+        catch (OperationCanceledException) when (readingToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
 
         if (reading.Outcome == BankReadingOutcome.TryLater)
         {

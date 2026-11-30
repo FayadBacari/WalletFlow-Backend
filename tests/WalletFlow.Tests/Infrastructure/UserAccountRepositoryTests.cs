@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using WalletFlow.Application.Emails;
 using WalletFlow.Domain.AccountsAndCategories;
+using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence;
 using WalletFlow.Infrastructure.Persistence.Repositories;
@@ -48,27 +50,24 @@ public class UserAccountRepositoryTests
         var repository = new UserAccountRepository(databaseContext);
         var newUser = CreateUser(emailAddress);
 
-        await repository.TryAddAccountAsync(
-            newUser,
-            DefaultCategories.CreateForUser(newUser.Id),
-            CreateEmailToken(newUser, EmailTokenType.SignupConfirmation, expiresAt));
+        repository.PrepareNewAccount(newUser, DefaultCategories.CreateForUser(newUser.Id));
+        databaseContext.EmailTokens.Add(CreateEmailToken(newUser, EmailTokenType.SignupConfirmation, expiresAt));
+        Assert.True(await TrySaveChangesAsync(databaseContext));
 
         databaseContext.ChangeTracker.Clear();
         return newUser;
     }
 
     [Fact]
-    public async Task NewAccountIsReallySavedWithItsCategoriesAndItsConfirmationToken()
+    public async Task NewAccountIsReallySavedWithItsCategories()
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
         var repository = new UserAccountRepository(databaseContext);
         var newUser = CreateUser("test-depot-enregistrement@exemple.test");
 
-        var saved = await repository.TryAddAccountAsync(
-            newUser,
-            DefaultCategories.CreateForUser(newUser.Id),
-            CreateConfirmationToken(newUser));
+        repository.PrepareNewAccount(newUser, DefaultCategories.CreateForUser(newUser.Id));
+        var saved = await TrySaveChangesAsync(databaseContext);
 
         Assert.True(saved);
 
@@ -86,11 +85,6 @@ public class UserAccountRepositoryTests
             .Where(row => row.UserId == newUser.Id)
             .ToListAsync();
         Assert.Equal(8, reloadedCategories.Count);
-
-        var reloadedToken = await databaseContext.EmailTokens.SingleAsync(row =>
-            row.UserId == newUser.Id);
-        Assert.Equal(EmailTokenType.SignupConfirmation, reloadedToken.Type);
-        Assert.Equal(DateTimeKind.Utc, reloadedToken.ExpiresAt.Kind);
     }
 
     [Fact]
@@ -98,14 +92,8 @@ public class UserAccountRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var repository = new UserAccountRepository(databaseContext);
-        var newUser = CreateUser("test-depot-codes@exemple.test");
+        var newUser = await SaveAccountAsync(databaseContext, "test-depot-codes@exemple.test", Now.AddHours(24));
         var userId = newUser.Id;
-
-        await repository.TryAddAccountAsync(
-            newUser,
-            DefaultCategories.CreateForUser(userId),
-            CreateConfirmationToken(newUser));
 
         var roleCode = await databaseContext.Database
             .SqlQuery<string>($"SELECT role_utilisateur AS \"Value\" FROM utilisateur WHERE id_utilisateur = {userId}")
@@ -149,14 +137,10 @@ public class UserAccountRepositoryTests
         var firstUser = CreateUser("test-depot-doublon@exemple.test");
         var secondUser = CreateUser("test-depot-doublon@exemple.test");
 
-        var firstSaved = await repository.TryAddAccountAsync(
-            firstUser,
-            DefaultCategories.CreateForUser(firstUser.Id),
-            CreateConfirmationToken(firstUser));
-        var secondSaved = await repository.TryAddAccountAsync(
-            secondUser,
-            DefaultCategories.CreateForUser(secondUser.Id),
-            CreateConfirmationToken(secondUser));
+        repository.PrepareNewAccount(firstUser, DefaultCategories.CreateForUser(firstUser.Id));
+        var firstSaved = await TrySaveChangesAsync(databaseContext);
+        repository.PrepareNewAccount(secondUser, DefaultCategories.CreateForUser(secondUser.Id));
+        var secondSaved = await TrySaveChangesAsync(databaseContext);
 
         Assert.True(firstSaved);
         Assert.False(secondSaved);
@@ -184,15 +168,13 @@ public class UserAccountRepositoryTests
         // La base refuse une adresse en majuscules (contrainte ck_utilisateur_email).
         var user = CreateUser("Test-Depot-Majuscules@Exemple.test");
 
-        await Assert.ThrowsAsync<DbUpdateException>(() => repository.TryAddAccountAsync(
-            user,
-            DefaultCategories.CreateForUser(user.Id),
-            CreateConfirmationToken(user)));
+        repository.PrepareNewAccount(user, DefaultCategories.CreateForUser(user.Id));
+        await Assert.ThrowsAsync<DbUpdateException>(() => TrySaveChangesAsync(databaseContext));
     }
 
-    // L'ancien lien disparaît et le nouveau le remplace, dans la même transaction (GR Auth, SS §2).
+    // L'ancien lien disparaît avec l'ancien mot de passe, dans la même transaction : il ne marche plus (GR Auth, SS §2).
     [Fact]
-    public async Task ReplacingPasswordOfUnconfirmedAccountAlsoReplacesItsToken()
+    public async Task ReplacingPasswordOfUnconfirmedAccountAlsoRemovesItsConfirmationLink()
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
@@ -200,10 +182,9 @@ public class UserAccountRepositoryTests
         await SaveAccountAsync(databaseContext, "test-depot-remplacement@exemple.test", Now.AddHours(24));
 
         var account = await repository.FindByEmailAsync("test-depot-remplacement@exemple.test");
-        var newToken = CreateConfirmationToken(account!);
 
         account!.ReplacePasswordHash("nouvelle-empreinte");
-        await repository.PrepareConfirmationTokenReplacementAsync(newToken);
+        await repository.PrepareConfirmationLinksRemovalAsync(account.Id);
         var saved = await TrySaveChangesAsync(databaseContext);
 
         Assert.True(saved);
@@ -213,10 +194,7 @@ public class UserAccountRepositoryTests
             row.Email == "test-depot-remplacement@exemple.test");
         Assert.Equal("nouvelle-empreinte", reloadedUser.PasswordHash);
         Assert.False(reloadedUser.IsEmailConfirmed);
-
-        var reloadedToken = await databaseContext.EmailTokens.SingleAsync(row =>
-            row.UserId == reloadedUser.Id);
-        Assert.Equal(newToken.Id, reloadedToken.Id);
+        Assert.False(await databaseContext.EmailTokens.AnyAsync(row => row.UserId == reloadedUser.Id));
     }
 
     // Le remplacement n'efface que les liens de confirmation : les autres liens du compte restent.
@@ -234,11 +212,12 @@ public class UserAccountRepositoryTests
 
         var account = await repository.FindByEmailAsync("test-depot-autres-jetons@exemple.test");
         account!.ReplacePasswordHash("nouvelle-empreinte");
-        await repository.PrepareConfirmationTokenReplacementAsync(CreateConfirmationToken(account));
+        await repository.PrepareConfirmationLinksRemovalAsync(account.Id);
         Assert.True(await TrySaveChangesAsync(databaseContext));
         databaseContext.ChangeTracker.Clear();
 
-        Assert.True(await databaseContext.EmailTokens.AnyAsync(row => row.Id == otherToken.Id));
+        var remainingToken = await databaseContext.EmailTokens.SingleAsync(row => row.UserId == savedAccount.Id);
+        Assert.Equal(otherToken.Id, remainingToken.Id);
     }
 
     // Le risque le plus grave : un inconnu remplace le mot de passe d'un compte confirmé au même instant.
@@ -256,7 +235,7 @@ public class UserAccountRepositoryTests
         await databaseContext.Database.ExecuteSqlAsync($"UPDATE utilisateur SET email_confirme = TRUE WHERE id_utilisateur = {savedAccount.Id}");
 
         account!.ReplacePasswordHash("empreinte-d-un-inconnu");
-        await repository.PrepareConfirmationTokenReplacementAsync(CreateConfirmationToken(account));
+        await repository.PrepareConfirmationLinksRemovalAsync(account.Id);
         var saved = await TrySaveChangesAsync(databaseContext);
 
         Assert.False(saved);
@@ -440,6 +419,32 @@ public class UserAccountRepositoryTests
         await repository.DeleteExpiredUnconfirmedAccountsAsync(Now);
 
         Assert.False(await databaseContext.Users.AnyAsync(row => row.Id == expiredAccount.Id));
+    }
+
+    // Un compte non confirmé dont le lien attend encore dans la file n'a pas encore reçu son lien : il reste. Une fois la demande
+    // sortie de la file sans lien valable, par exemple après son dernier essai raté, il part au passage suivant (GR Auth).
+    [Fact]
+    public async Task CleanupKeepsUnconfirmedAccountWhoseLinkWaitsInTheQueue()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
+        var repository = new UserAccountRepository(databaseContext);
+        var waitingAccount = CreateUser("test-depot-lien-en-attente@exemple.test");
+        var emailRequests = new EmailRequestRepository(databaseContext, new EmailRequestWakeUp());
+        var linkRequest = EmailRequest.ForSignupConfirmationLink(waitingAccount.Id, Now);
+        repository.PrepareNewAccount(waitingAccount, DefaultCategories.CreateForUser(waitingAccount.Id));
+        emailRequests.PrepareRequest(linkRequest);
+        emailRequests.PrepareRequest(EmailRequest.ForNewDevice(waitingAccount.Id, Now));
+        Assert.True(await TrySaveChangesAsync(databaseContext));
+        databaseContext.ChangeTracker.Clear();
+
+        await repository.DeleteExpiredUnconfirmedAccountsAsync(Now);
+        Assert.True(await databaseContext.Users.AnyAsync(row => row.Id == waitingAccount.Id));
+
+        await databaseContext.EmailRequests.Where(row => row.Id == linkRequest.Id).ExecuteDeleteAsync();
+        await repository.DeleteExpiredUnconfirmedAccountsAsync(Now);
+        Assert.False(await databaseContext.Users.AnyAsync(row => row.Id == waitingAccount.Id));
+        Assert.False(await databaseContext.EmailRequests.AnyAsync(row => row.UserId == waitingAccount.Id));
     }
 
     // Enregistre directement un compte confirmé, avec ce secret chiffré s'il en a un.

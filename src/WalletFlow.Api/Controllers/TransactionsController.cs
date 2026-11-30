@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.Transactions;
 
@@ -39,7 +39,7 @@ public class TransactionsController : ControllerBase
     // GET api/transactions : cherche par libellé, montant, dates, compte et catégorie ; les plus récentes d'abord, 50 par page.
     // Ce sont des données financières : aucun navigateur ni intermédiaire ne doit les garder.
     [HttpGet]
-    [EnableRateLimiting(RateLimitingConfiguration.CostlyReadPolicy)]
+    [RouteLimit(RateLimitingConfiguration.CostlyReadPolicy)]
     [ProducesResponseType<TransactionPageResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Search([FromQuery] TransactionSearchRequest request, CancellationToken cancellationToken = default)
     {
@@ -58,8 +58,8 @@ public class TransactionsController : ControllerBase
         if (result is TransactionSearchResult.Found found)
         {
             // Le compte ou la catégorie d'un autre ne filtre rien de visible, mais la tentative est notée.
-            await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId, cancellationToken);
-            await RecordForeignAccessAsync(OwnedResource.Category, request.CategoryId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId);
+            await RecordForeignAccessAsync(OwnedResource.Category, request.CategoryId);
             var items = found.Page.Items.Select(CreateResponse).ToList();
             return Ok(new TransactionPageResponse(items, page, TransactionSearchService.PageSize, found.Page.TotalCount));
         }
@@ -105,13 +105,13 @@ public class TransactionsController : ControllerBase
 
         if (result is TransactionCategoryChangeResult.TransactionNotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Transaction, transactionId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Transaction, transactionId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
         if (result is TransactionCategoryChangeResult.CategoryNotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Category, request.CategoryId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Category, request.CategoryId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -141,7 +141,7 @@ public class TransactionsController : ControllerBase
 
         if (result is TransactionTransferResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Transaction, transactionId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Transaction, transactionId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -149,14 +149,13 @@ public class TransactionsController : ControllerBase
     }
 
     // Note au journal si la ressource visée est à un autre utilisateur (SS §11). La réponse reste la même dans tous les cas.
-    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId, CancellationToken cancellationToken = default)
+    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
             SessionClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
-            resourceId,
-            cancellationToken);
+            resourceId);
     }
 
     // Donne le message d'un champ refusé.

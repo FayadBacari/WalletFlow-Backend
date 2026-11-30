@@ -7,6 +7,7 @@ using WalletFlow.Application.Security;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Security;
 using WalletFlow.Tests.Fakes;
+using WalletFlow.Application.UserAccounts;
 
 namespace WalletFlow.Tests.Application;
 
@@ -35,8 +36,11 @@ public class TwoFactorServicesWithFakeTools
     public RandomSecureTokenGenerator TokenGenerator { get; } = new RandomSecureTokenGenerator();
     public OtpNetAuthenticatorCodeTool AuthenticatorCodeTool { get; } = new OtpNetAuthenticatorCodeTool();
     public AesGcmTotpSecretProtector SecretProtector { get; set; } = new AesGcmTotpSecretProtector(TwoFactorTestTools.CreateEncryptionKey());
-    public InMemoryWaitingLoginStore WaitingLoginStore { get; }
-    public InMemoryWaitingSecretStore WaitingSecretStore { get; }
+    public FakeWaitingLoginStore WaitingLoginStore { get; }
+    public FakeWaitingSecretStore WaitingSecretStore { get; }
+
+    // Le compteur des mots de passe redemandés dans une session (voir SessionPasswordCheck), à part des autres limites des tests.
+    public FakeAttemptCounter PasswordCheckCounter { get; }
 
     // Relie les faux accès à la fausse unité de travail, et donne aux outils en mémoire la fausse horloge.
     public TwoFactorServicesWithFakeTools()
@@ -49,8 +53,9 @@ public class TwoFactorServicesWithFakeTools
             EmailRequests,
             BankRepository);
         BankRepository.Users = AccountRepository.SavedUsers;
-        WaitingLoginStore = new InMemoryWaitingLoginStore(Clock);
-        WaitingSecretStore = new InMemoryWaitingSecretStore(Clock);
+        WaitingLoginStore = new FakeWaitingLoginStore(Clock);
+        WaitingSecretStore = new FakeWaitingSecretStore(Clock);
+        PasswordCheckCounter = new FakeAttemptCounter(Clock);
     }
 
     // Crée le service qui enregistre les changements, avec ses réessais.
@@ -63,6 +68,12 @@ public class TwoFactorServicesWithFakeTools
     public SecurityJournalService CreateSecurityJournal()
     {
         return new SecurityJournalService(SecurityEventRepository, Clock);
+    }
+
+    // Crée la vérification des mots de passe redemandés dans une session, avec son plafond par compte.
+    public SessionPasswordCheck CreateSessionPasswordCheck()
+    {
+        return new SessionPasswordCheck(PasswordHasher, PasswordCheckCounter);
     }
 
     // Crée le service qui vérifie les codes.
@@ -82,11 +93,11 @@ public class TwoFactorServicesWithFakeTools
         return new UserSessionOpeningService(
             AccountRepository,
             SessionRepository,
-            TwoFactorRepository,
             EmailRequests,
             CreateSavingService(),
             CreateSecurityJournal(),
             TokenGenerator,
+            new TwoFactorRecheck(TwoFactorRepository, EmailRequests, SecretProtector),
             Clock);
     }
 
@@ -99,8 +110,7 @@ public class TwoFactorServicesWithFakeTools
             CreateSecurityJournal(),
             EmailRequests,
             PasswordHasher,
-            TokenGenerator,
-            WaitingLoginStore,
+            new WaitingLogins(WaitingLoginStore, TokenGenerator),
             CreateSessionOpeningService(),
             Clock);
     }
@@ -111,8 +121,7 @@ public class TwoFactorServicesWithFakeTools
         return new TwoFactorLoginService(
             AccountRepository,
             CreateSecurityJournal(),
-            TokenGenerator,
-            WaitingLoginStore,
+            new WaitingLogins(WaitingLoginStore, TokenGenerator),
             CreateCodeCheckingService(),
             CreateSessionOpeningService());
     }
@@ -125,12 +134,9 @@ public class TwoFactorServicesWithFakeTools
             TwoFactorRepository,
             CreateSavingService(),
             CreateSecurityJournal(),
-            PasswordHasher,
-            BackupCodeHasher,
-            TokenGenerator,
-            AuthenticatorCodeTool,
-            SecretProtector,
-            WaitingSecretStore,
+            CreateSessionPasswordCheck(),
+            new ActivationSecrets(AuthenticatorCodeTool, WaitingSecretStore, SecretProtector),
+            new BackupCodeIssuing(TokenGenerator, BackupCodeHasher),
             CreateCodeCheckingService());
     }
 
@@ -139,12 +145,11 @@ public class TwoFactorServicesWithFakeTools
     {
         return new TwoFactorDeactivationService(
             AccountRepository,
-            TwoFactorRepository,
             CreateSavingService(),
             CreateSecurityJournal(),
-            PasswordHasher,
+            CreateSessionPasswordCheck(),
             CreateCodeCheckingService(),
-            EmailRequests,
+            new TwoFactorRemoval(TwoFactorRepository, EmailRequests),
             Clock);
     }
 
@@ -153,10 +158,8 @@ public class TwoFactorServicesWithFakeTools
     {
         return new TwoFactorSupportLinkService(
             AccountRepository,
-            TwoFactorRepository,
             SessionRepository,
-            SecurityEventRepository,
-            EmailRequests,
+            new TwoFactorRemoval(TwoFactorRepository, EmailRequests),
             CreateSavingService(),
             CreateSecurityJournal(),
             PasswordHasher,
@@ -173,8 +176,7 @@ public class TwoFactorServicesWithFakeTools
             EmailRequests,
             CreateSavingService(),
             CreateSecurityJournal(),
-            PasswordHasher,
-            BreachedPasswordChecker,
+            new NewPasswordPolicy(PasswordHasher, BreachedPasswordChecker),
             TokenGenerator,
             Clock);
     }

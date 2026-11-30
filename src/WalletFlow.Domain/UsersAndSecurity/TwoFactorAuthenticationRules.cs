@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace WalletFlow.Domain.UsersAndSecurity;
 
 // Règles de la double authentification (GR Auth, SS §2 et §6).
@@ -9,9 +12,8 @@ public static class TwoFactorAuthenticationRules
     public const int BackupCodeLength = 10;
     public const int BackupCodeDashPosition = 5;
 
-    // Le lien du support qui désactive la double authentification (GR Auth, SS §2) : 5 essais du mot de passe au plus,
-    // et seulement si le mot de passe n'a pas changé depuis au moins 7 jours.
-    public const int MaximumSupportLinkPasswordTries = 5;
+    // Le lien du support qui désactive la double authentification (GR Auth, SS §2) : 5 essais du mot de passe au plus (voir
+    // EmailToken.MaximumPasswordTries), et seulement si le mot de passe n'a pas changé depuis au moins 7 jours.
     public static readonly TimeSpan MinimumPasswordAgeForSupportLink = TimeSpan.FromDays(7);
 
     // 32 caractères possibles sur 10 positions, soit 50 bits aléatoires par code.
@@ -29,21 +31,32 @@ public static class TwoFactorAuthenticationRules
         return lastPasswordChange == null || lastPasswordChange <= now - MinimumPasswordAgeForSupportLink;
     }
 
-    // Écrit un code comme le serveur le compare : les applications l'affichent avec un espace,
-    // les codes de secours sont remis avec un tiret, et la casse ne compte pas.
+    // Le signe moins (U+2212), qu'un copier-coller peut donner à la place d'un tiret.
+    private const char MinusSign = (char)0x2212;
+
+    // Écrit un code comme le serveur le compare : les applications l'affichent avec un espace, les codes de secours sont remis
+    // avec un tiret, et un copier-coller peut apporter un autre blanc ou un autre tiret. La casse ne compte pas. L'alphabet des
+    // codes de secours n'a ni O, ni I, ni L : tapés par erreur, ils se lisent 0, 1 et 1, comme dans l'alphabet de Crockford.
     public static string CleanCode(string typedCode)
     {
-        var cleanedCode = "";
+        var cleanedCode = new StringBuilder(typedCode.Length);
 
         foreach (var character in typedCode)
         {
-            if (character != ' ' && character != '-')
+            if (char.IsWhiteSpace(character) || char.GetUnicodeCategory(character) == UnicodeCategory.DashPunctuation || character == MinusSign)
             {
-                cleanedCode = cleanedCode + char.ToUpperInvariant(character);
+                continue;
             }
+
+            cleanedCode.Append(char.ToUpperInvariant(character) switch
+            {
+                'O' => '0',
+                'I' or 'L' => '1',
+                var upperCharacter => upperCharacter
+            });
         }
 
-        return cleanedCode;
+        return cleanedCode.ToString();
     }
 
     // Renvoie vrai si le texte a la forme d'un code d'application : 6 chiffres, sans chiffre d'une autre écriture.

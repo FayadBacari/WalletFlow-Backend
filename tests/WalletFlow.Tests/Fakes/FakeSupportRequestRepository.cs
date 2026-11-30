@@ -26,7 +26,7 @@ public class FakeSupportRequestRepository : ISupportRequestRepository, ITransact
 
         public List<SupportResponse> SavedResponses { get; set; } = new List<SupportResponse>();
 
-        public List<User> CommittedUserChecks { get; set; } = new List<User>();
+        public List<Guid> CommittedLockChecks { get; set; } = new List<Guid>();
 
         public SupportRequest? RequestSavedAfterCount { get; set; } = null;
 
@@ -34,28 +34,28 @@ public class FakeSupportRequestRepository : ISupportRequestRepository, ITransact
 
         public bool IsDown { get; set; } = false;
 
-        public int UserRowVersion { get; set; } = 0;
+        public int SupportLockVersion { get; set; } = 0;
     }
 
     private readonly List<SupportRequest> preparedRequests = new List<SupportRequest>();
-    private readonly List<User> checkedUsers = new List<User>();
+    private readonly List<Guid> checkedLocks = new List<Guid>();
     private readonly ReadCopies<User> readUsers = new ReadCopies<User>();
     private Action? concurrentChanges = null;
 
-    // La version de la ligne de l'utilisateur lue par cette vue. Celle de la base (Store.UserRowVersion), comme xmin dans la vraie
-    // base, change à chaque enregistrement qui écrit cette ligne, et quand une autre requête simulée enregistre une demande.
-    private int? userRowVersionAtRead = null;
+    // La version du verrou du support lue par cette vue. Celle de la base (Store.SupportLockVersion), comme xmin dans la vraie
+    // base, change à chaque enregistrement qui écrit ce verrou, et quand une autre requête simulée enregistre une demande.
+    private int? lockVersionAtRead = null;
 
     // Ce que la fausse base contient.
     public List<User> SavedUsers => store.SavedUsers;
     public List<SupportRequest> SavedRequests => store.SavedRequests;
     public List<SupportResponse> SavedResponses => store.SavedResponses;
 
-    // Ce que les tests vérifient : les comptes dont la ligne a été réécrite par un enregistrement réussi.
-    public List<User> CommittedUserChecks => store.CommittedUserChecks;
+    // Ce que les tests vérifient : les utilisateurs dont le verrou du support a été écrit par un enregistrement réussi.
+    public List<Guid> CommittedLockChecks => store.CommittedLockChecks;
 
     // Simule une autre requête qui enregistre cette demande juste après le compte des demandes : le nombre lu est déjà
-    // ancien, et la ligne de l'utilisateur change de version.
+    // ancien, et le verrou du support change de version.
     public SupportRequest? RequestSavedAfterCount
     {
         get => store.RequestSavedAfterCount;
@@ -101,31 +101,29 @@ public class FakeSupportRequestRepository : ISupportRequestRepository, ITransact
         return new FakeSupportRequestRepository(store);
     }
 
-    // Lit la ligne de l'utilisateur, et note sa version.
-    public Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken = default)
+    // Lit le verrou du support : note sa version, et dit si le compte existe.
+    public Task<bool> ReadSupportLockAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         ThrowIfDown();
 
         lock (pendingChangesLock)
         {
-            userRowVersionAtRead = store.UserRowVersion;
-            var user = SavedUsers.SingleOrDefault(saved => saved.Id == userId);
-
-            if (user != null)
-            {
-                readUsers.Keep(user);
-            }
-
-            return Task.FromResult(user);
+            lockVersionAtRead = store.SupportLockVersion;
+            return Task.FromResult(SavedUsers.Any(saved => saved.Id == userId));
         }
     }
 
-    // Note le compte dont la ligne sera réécrite.
-    public void PrepareUserCheck(User user)
+    // Note l'utilisateur dont le verrou du support sera écrit. Comme la vraie base, refuse un verrou qui n'a pas été lu.
+    public void PrepareSupportLockCheck(Guid userId)
     {
         lock (pendingChangesLock)
         {
-            checkedUsers.Add(user);
+            if (lockVersionAtRead == null)
+            {
+                throw new InvalidOperationException("Le verrou de l'utilisateur doit être lu avant les contrôles qu'il protège.");
+            }
+
+            checkedLocks.Add(userId);
         }
     }
 
@@ -143,7 +141,7 @@ public class FakeSupportRequestRepository : ISupportRequestRepository, ITransact
             {
                 RequestSavedAfterCount = null;
                 SavedRequests.Add(otherRequest);
-                store.UserRowVersion = store.UserRowVersion + 1;
+                store.SupportLockVersion = store.SupportLockVersion + 1;
             }
 
             return Task.FromResult(count);
@@ -250,7 +248,7 @@ public class FakeSupportRequestRepository : ISupportRequestRepository, ITransact
     {
         lock (pendingChangesLock)
         {
-            if (IsDown && (preparedRequests.Count > 0 || checkedUsers.Count > 0))
+            if (IsDown && (preparedRequests.Count > 0 || checkedLocks.Count > 0))
             {
                 throw new InvalidOperationException(FailureDetail);
             }
@@ -262,11 +260,11 @@ public class FakeSupportRequestRepository : ISupportRequestRepository, ITransact
     {
         lock (pendingChangesLock)
         {
-            var isUserWritten = checkedUsers.Count > 0;
+            var isUserWritten = checkedLocks.Count > 0;
             var isWriting = preparedRequests.Count > 0 || isUserWritten;
 
-            // Le contrôle de la ligne de l'utilisateur échoue si une autre requête l'a écrite depuis sa lecture.
-            if (isUserWritten && userRowVersionAtRead != store.UserRowVersion)
+            // Le contrôle du verrou du support échoue si une autre requête l'a écrit depuis sa lecture.
+            if (isUserWritten && lockVersionAtRead != store.SupportLockVersion)
             {
                 return true;
             }
@@ -318,10 +316,10 @@ public class FakeSupportRequestRepository : ISupportRequestRepository, ITransact
         {
             SavedRequests.AddRange(preparedRequests);
 
-            if (checkedUsers.Count > 0)
+            if (checkedLocks.Count > 0)
             {
-                CommittedUserChecks.AddRange(checkedUsers);
-                store.UserRowVersion = store.UserRowVersion + 1;
+                CommittedLockChecks.AddRange(checkedLocks);
+                store.SupportLockVersion = store.SupportLockVersion + 1;
             }
 
             ClearTracking();
@@ -341,8 +339,8 @@ public class FakeSupportRequestRepository : ISupportRequestRepository, ITransact
     private void ClearTracking()
     {
         preparedRequests.Clear();
-        checkedUsers.Clear();
+        checkedLocks.Clear();
         readUsers.Clear();
-        userRowVersionAtRead = null;
+        lockVersionAtRead = null;
     }
 }

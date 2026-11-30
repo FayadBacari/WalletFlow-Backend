@@ -13,7 +13,7 @@ public abstract class CategoryRenameResult
     // La catégorie porte son nouveau nom.
     public sealed class Renamed : CategoryRenameResult
     {
-        public required Category Category { get; init; }
+        public required CategoryView Category { get; init; }
     }
 
     // La catégorie n'existe pas, ou elle est à un autre utilisateur.

@@ -52,6 +52,8 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
 
         public int LinkUseConflicts { get; set; } = 0;
 
+        public int RegistrationConflicts { get; set; } = 0;
+
         public int LoginCounterConflicts { get; set; } = 0;
 
         public int SupportLinkTryConflicts { get; set; } = 0;
@@ -72,7 +74,8 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
     private readonly ReadCopies<User> readAccounts = new ReadCopies<User>();
     private readonly ReadCopies<EmailToken> readTokens = new ReadCopies<EmailToken>();
     private readonly List<User> accountsUnderCheck = new List<User>();
-    private readonly List<EmailToken> preparedSignupTokens = new List<EmailToken>();
+    private readonly List<(User Account, List<Category> Categories)> preparedAccounts = new List<(User Account, List<Category> Categories)>();
+    private readonly List<Guid> accountsLosingSignupLinks = new List<Guid>();
     private readonly List<Guid> accountsLosingOldAddressLinks = new List<Guid>();
     private readonly List<Guid> accountsLosingAllLinks = new List<Guid>();
     private readonly List<User> accountsToErase = new List<User>();
@@ -167,6 +170,13 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
     {
         get => store.LinkUseConflicts;
         set => store.LinkUseConflicts = value;
+    }
+
+    // D'autres requêtes changent l'adresse juste avant l'enregistrement d'une inscription : un conflit chacune.
+    public int RegistrationConflicts
+    {
+        get => store.RegistrationConflicts;
+        set => store.RegistrationConflicts = value;
     }
 
     // D'autres requêtes comptent leur essai juste avant l'enregistrement : un conflit chacune.
@@ -315,23 +325,13 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
         return Task.FromResult<EmailToken?>(null);
     }
 
-    // Garde tout de suite le nouveau compte en mémoire, sauf si l'adresse vient d'être prise.
-    public Task<bool> TryAddAccountAsync(
-        User newAccount,
-        List<Category> categories,
-        EmailToken confirmationToken,
-        CancellationToken cancellationToken = default)
+    // Garde de côté le nouveau compte et ses catégories : ils n'entreront en mémoire qu'avec les autres changements.
+    public void PrepareNewAccount(User newAccount, List<Category> categories)
     {
-        if (ConcurrentAccount != null)
+        lock (pendingChangesLock)
         {
-            SavedUsers.Add(ConcurrentAccount);
-            return Task.FromResult(false);
+            preparedAccounts.Add((newAccount, categories));
         }
-
-        SavedUsers.Add(newAccount);
-        SavedCategories.AddRange(categories);
-        SavedEmailTokens.Add(confirmationToken);
-        return Task.FromResult(true);
     }
 
     // Garde tout de suite le nouveau jeton en mémoire, et retire l'ancien du même type et du même compte.
@@ -344,12 +344,12 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
         return Task.CompletedTask;
     }
 
-    // Garde de côté le nouveau lien de confirmation : il ne remplacera les anciens qu'avec les autres changements.
-    public Task PrepareConfirmationTokenReplacementAsync(EmailToken newToken, CancellationToken cancellationToken = default)
+    // Garde de côté l'effacement des liens de confirmation du compte : il ne se fera qu'avec les autres changements.
+    public Task PrepareConfirmationLinksRemovalAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         lock (pendingChangesLock)
         {
-            preparedSignupTokens.Add(newToken);
+            accountsLosingSignupLinks.Add(accountId);
         }
 
         return Task.CompletedTask;
@@ -459,10 +459,25 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
             var usedToken = FindTokenUsedSinceRead();
             var countedAccount = FindAccountCountedSinceRead();
 
-            // Une confirmation passe avant le nouveau mot de passe d'une nouvelle inscription.
-            if (preparedSignupTokens.Count > 0 && ConfirmBeforePasswordChange)
+            // Une autre inscription prend l'adresse du nouveau compte juste avant son enregistrement : l'unicité de l'adresse le refuse.
+            if (preparedAccounts.Count > 0 && ConcurrentAccount is User concurrentAccount)
             {
-                var accountId = preparedSignupTokens[0].UserId;
+                ConcurrentAccount = null;
+                concurrentChanges = () => SavedUsers.Add(concurrentAccount);
+                return true;
+            }
+
+            // Une autre requête change l'adresse que cette inscription enregistre.
+            if ((preparedAccounts.Count > 0 || accountsLosingSignupLinks.Count > 0) && RegistrationConflicts > 0)
+            {
+                RegistrationConflicts = RegistrationConflicts - 1;
+                return true;
+            }
+
+            // Une confirmation passe avant le nouveau mot de passe d'une nouvelle inscription.
+            if (accountsLosingSignupLinks.Count > 0 && ConfirmBeforePasswordChange)
+            {
+                var accountId = accountsLosingSignupLinks[0];
                 concurrentChanges = () => ConfirmLikeOtherRequest(accountId);
                 return true;
             }
@@ -576,7 +591,8 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
         }
     }
 
-    // Garde les changements : le nouveau lien de confirmation remplace les anciens, et l'essai compté est noté.
+    // Garde les changements : le nouveau compte entre avec ses catégories, les anciens liens de confirmation partent, et l'essai
+    // compté est noté.
     public void Commit()
     {
         lock (pendingChangesLock)
@@ -586,12 +602,17 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
                 LoginCounterSaveCount = LoginCounterSaveCount + 1;
             }
 
-            foreach (var newSignupToken in preparedSignupTokens)
+            foreach (var (account, categories) in preparedAccounts)
+            {
+                SavedUsers.Add(account);
+                SavedCategories.AddRange(categories);
+            }
+
+            foreach (var accountId in accountsLosingSignupLinks)
             {
                 SavedEmailTokens.RemoveAll(token =>
-                    token.UserId == newSignupToken.UserId
+                    token.UserId == accountId
                     && token.Type == EmailTokenType.SignupConfirmation);
-                SavedEmailTokens.Add(newSignupToken);
             }
 
             foreach (var accountId in accountsLosingOldAddressLinks)
@@ -684,7 +705,8 @@ public class FakeUserAccountRepository : IUserAccountRepository, ITransactionalF
     {
         readAccounts.Clear();
         readTokens.Clear();
-        preparedSignupTokens.Clear();
+        preparedAccounts.Clear();
+        accountsLosingSignupLinks.Clear();
         accountsLosingOldAddressLinks.Clear();
         accountsLosingAllLinks.Clear();
         accountsToErase.Clear();

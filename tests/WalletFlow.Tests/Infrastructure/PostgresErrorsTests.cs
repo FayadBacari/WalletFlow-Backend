@@ -88,7 +88,7 @@ public class PostgresErrorsTests
                 """)
             .ToListAsync();
 
-        Assert.Equal(28, names.Count);
+        Assert.Equal(32, names.Count);
         Assert.All(names, name => Assert.Contains(name, databaseNames));
     }
 

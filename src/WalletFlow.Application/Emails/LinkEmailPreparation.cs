@@ -9,13 +9,15 @@ using static WalletFlow.Application.Emails.EmailRequestFields;
 
 namespace WalletFlow.Application.Emails;
 
-// Prépare les e-mails de la file qui portent un lien à usage unique : récupération du mot de passe, déblocage, changement
-// d'adresse et désactivation de la double authentification (SS §2 et §9). Le lien est créé au moment de l'essai : la file
-// n'en garde aucun, et le lien d'un nouvel essai remplace celui de l'essai raté.
+// Prépare les e-mails de la file qui portent un lien à usage unique : confirmation de l'inscription, récupération du mot de
+// passe, déblocage, changement d'adresse et désactivation de la double authentification (SS §2 et §9), avec les avis qui
+// remplacent un lien quand l'adresse est déjà prise. Le lien est créé au moment de l'essai : la file n'en garde aucun, et le
+// lien d'un nouvel essai remplace celui de l'essai raté.
 public class LinkEmailPreparation
 {
     private readonly IUserAccountRepository accountRepository;
     private readonly ISecureTokenGenerator tokenGenerator;
+    private readonly IAccountRegistrationEmails registrationEmails;
     private readonly IAccountRecoveryEmails recoveryEmails;
     private readonly IAccountChangeEmails changeEmails;
     private readonly PublicWebsiteSettings websiteSettings;
@@ -25,6 +27,7 @@ public class LinkEmailPreparation
     public LinkEmailPreparation(
         IUserAccountRepository accountRepository,
         ISecureTokenGenerator tokenGenerator,
+        IAccountRegistrationEmails registrationEmails,
         IAccountRecoveryEmails recoveryEmails,
         IAccountChangeEmails changeEmails,
         PublicWebsiteSettings websiteSettings,
@@ -32,10 +35,47 @@ public class LinkEmailPreparation
     {
         this.accountRepository = accountRepository;
         this.tokenGenerator = tokenGenerator;
+        this.registrationEmails = registrationEmails;
         this.recoveryEmails = recoveryEmails;
         this.changeEmails = changeEmails;
         this.websiteSettings = websiteSettings;
         this.clock = clock;
+    }
+
+    // Prépare le lien qui confirme l'adresse d'une inscription, vers la page du site qui demande aussi le mot de passe (SS §9).
+    // Un compte effacé depuis, ou déjà confirmé par un lien précédent, ne reçoit rien : il n'y a plus rien à confirmer.
+    public async Task<EmailToSend> PrepareSignupLinkAsync(EmailRequest request, CancellationToken cancellationToken = default)
+    {
+        var account = await accountRepository.FindByIdAsync(ReadUserId(request), cancellationToken);
+        if (account == null || account.IsEmailConfirmed)
+        {
+            return EmailToSend.Nothing(request.UserId);
+        }
+
+        var linkToken = await ReplaceLinkAsync(
+            account.Id,
+            EmailTokenType.SignupConfirmation,
+            EmailTokenValidityDurations.SignupConfirmationLink,
+            null,
+            cancellationToken);
+        var linkEmail = registrationEmails.CreateConfirmationEmail(
+            account.Email,
+            websiteSettings.BuildLink("/confirm-email", linkToken.Token));
+
+        return EmailToSend.Send(linkEmail, account.Id);
+    }
+
+    // Prépare l'avis au propriétaire d'une adresse déjà confirmée qu'une inscription vient d'utiliser (SS §2). Il part à
+    // l'adresse du compte ; un compte effacé depuis ne reçoit rien.
+    public async Task<EmailToSend> PrepareSignupAttemptNoticeAsync(EmailRequest request, CancellationToken cancellationToken = default)
+    {
+        var account = await accountRepository.FindByIdAsync(ReadUserId(request), cancellationToken);
+        if (account == null)
+        {
+            return EmailToSend.Nothing(request.UserId);
+        }
+
+        return EmailToSend.Send(registrationEmails.CreateAddressAlreadyUsedEmail(account.Email), account.Id);
     }
 
     // Choisit l'e-mail selon l'état du compte. Une adresse sans compte ne reçoit rien, et laisse une trace sans identifiant.
@@ -150,15 +190,9 @@ public class LinkEmailPreparation
     {
         var linkToken = tokenGenerator.GenerateToken();
 
-        await accountRepository.ReplaceTokenAsync(new EmailToken
-        {
-            Type = linkType,
-            TokenHash = linkToken.Hash,
-            ExpiresAt = clock.GetUtcNow().UtcDateTime + validity,
-            NewEmail = newEmail,
-            UserId = accountId
-        },
-        cancellationToken);
+        await accountRepository.ReplaceTokenAsync(
+            new EmailToken(linkType, linkToken.Hash, clock.GetUtcNow().UtcDateTime + validity, accountId, newEmail),
+            cancellationToken);
 
         return linkToken;
     }

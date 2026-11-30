@@ -54,6 +54,7 @@ public sealed class AlertBackgroundTasksTests : IDisposable
 
         return new SuggestionsBackgroundService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             services.Bank.Clock,
             new BackgroundTaskHealth(),
             new Logger<SuggestionsBackgroundService>(new LoggerFactory(new ILoggerProvider[] { loggerProvider })));
@@ -65,6 +66,7 @@ public sealed class AlertBackgroundTasksTests : IDisposable
 
         return new AlertsBackgroundService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             services.Bank.Clock,
             new BackgroundTaskHealth(),
             new Logger<AlertsBackgroundService>(new LoggerFactory(new ILoggerProvider[] { loggerProvider })));

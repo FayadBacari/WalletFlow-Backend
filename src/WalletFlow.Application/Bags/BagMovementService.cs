@@ -57,7 +57,7 @@ public class BagMovementService
             cancellationToken);
     }
 
-    // Un passage. La ligne de l'utilisateur est lue d'abord, puis réécrite avec le mouvement : si un autre déplacement
+    // Un passage. Le verrou des sacs de l'utilisateur est lu d'abord, puis écrit avec le mouvement : si un autre déplacement
     // de cet utilisateur est enregistré entre-temps, cet enregistrement échoue, et le passage suivant refait les contrôles
     // sur les soldes à jour. Deux déplacements ne peuvent donc pas passer ensemble les contrôles des montants.
     private async Task<PreparedChanges<BagMovementResult>> PrepareMovementAsync(
@@ -67,9 +67,7 @@ public class BagMovementService
         int amountInCents,
         CancellationToken cancellationToken = default)
     {
-        var user = await bagRepository.FindUserAsync(userId, cancellationToken);
-
-        if (user == null)
+        if (!await bagRepository.ReadBagsLockAsync(userId, cancellationToken))
         {
             return PreparedChanges<BagMovementResult>.NothingToSave(new BagMovementResult.NotSaved());
         }
@@ -82,13 +80,7 @@ public class BagMovementService
             return PreparedChanges<BagMovementResult>.NothingToSave(problem);
         }
 
-        var movement = new BagMovement
-        {
-            AmountInCents = amountInCents,
-            MovedAt = now,
-            SourceBagId = sourceBagId,
-            DestinationBagId = destinationBagId
-        };
+        var movement = new BagMovement(amountInCents, now, sourceBagId, destinationBagId);
 
         bagRepository.PrepareMovement(movement);
 
@@ -97,8 +89,8 @@ public class BagMovementService
             await goalAlerts.PrepareAfterArrivalAsync(userId, arrivalBagId, amountInCents, now, cancellationToken);
         }
 
-        bagRepository.PrepareUserCheck(user);
+        bagRepository.PrepareBagsLockCheck(userId);
 
-        return PreparedChanges<BagMovementResult>.SaveThenReturn(new BagMovementResult.Moved { Movement = movement });
+        return PreparedChanges<BagMovementResult>.SaveThenReturn(new BagMovementResult.Moved { Movement = BagMovementView.Of(movement) });
     }
 }

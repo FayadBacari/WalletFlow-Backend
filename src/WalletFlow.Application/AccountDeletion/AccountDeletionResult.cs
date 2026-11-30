@@ -28,4 +28,9 @@ public abstract class AccountDeletionResult
     public sealed class AccountGone : AccountDeletionResult
     {
     }
+
+    // Le compte a déjà fait ses 10 vérifications du mot de passe de l'heure : rien n'a été vérifié (voir SessionPasswordCheck).
+    public sealed class TooManyPasswordChecks : AccountDeletionResult
+    {
+    }
 }

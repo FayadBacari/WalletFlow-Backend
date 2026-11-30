@@ -15,23 +15,20 @@ namespace WalletFlow.Application.Administration;
 public class AdminTwoFactorLinkService
 {
     private readonly IUserAccountRepository accountRepository;
-    private readonly ISecurityEventRepository securityEvents;
     private readonly IEmailRequestRepository emailRequests;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
     private readonly TimeProvider clock;
 
-    // Reçoit l'accès aux comptes et au journal, la file d'e-mails, l'enregistrement avec réessai, le journal et l'horloge.
+    // Reçoit l'accès aux comptes, la file d'e-mails, l'enregistrement avec réessai, le journal et l'horloge.
     public AdminTwoFactorLinkService(
         IUserAccountRepository accountRepository,
-        ISecurityEventRepository securityEvents,
         IEmailRequestRepository emailRequests,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
         TimeProvider clock)
     {
         this.accountRepository = accountRepository;
-        this.securityEvents = securityEvents;
         this.emailRequests = emailRequests;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
@@ -64,15 +61,13 @@ public class AdminTwoFactorLinkService
         }
 
         var now = clock.GetUtcNow().UtcDateTime;
-        var lastPasswordChange = await securityEvents.FindLastSuccessAsync(SecurityEventType.PasswordChange, account.Id, cancellationToken);
-
-        if (!TwoFactorAuthenticationRules.IsPasswordOldEnoughForSupportLink(lastPasswordChange, now))
+        if (!await securityJournal.IsPasswordOldEnoughForSupportLinkAsync(account.Id, cancellationToken))
         {
             return PreparedChanges<AdminTwoFactorLinkResult>.NothingToSave(new AdminTwoFactorLinkResult.PasswordChangedRecently());
         }
 
         accountRepository.PrepareUnchangedCheck(account);
-        emailRequests.PrepareRequest(EmailRequest.ForTwoFactorDeactivationLink(account.Id, ipAddress, now));
+        emailRequests.PrepareRequest(EmailRequest.ForTwoFactorDeactivationLink(account.Id, now));
         securityJournal.PrepareAdminAction(administratorId, account.Id, ipAddress);
 
         return PreparedChanges<AdminTwoFactorLinkResult>.SaveThenReturn(new AdminTwoFactorLinkResult.Sent());

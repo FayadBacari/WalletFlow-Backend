@@ -9,27 +9,33 @@ public class SupportRequest
 {
     private SupportRequestStatus status = SupportRequestStatus.Sent;
 
+    // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
+    // Domain. Le code de l'application crée une demande par ses méthodes de création, qui vérifient chaque règle.
+    internal SupportRequest()
+    {
+    }
+
     // id_demande
-    public Guid Id { get; init; } = Guid.NewGuid();
+    public Guid Id { get; internal init; } = Guid.NewGuid();
 
     // message_demande : contenu non fiable, toujours affiché comme du texte.
-    public string Message { get; init; } = string.Empty;
+    public string Message { get; internal init; } = string.Empty;
 
     // email_contact : obligatoire quand la demande vient d'un visiteur.
-    public string? ContactEmail { get; init; }
+    public string? ContactEmail { get; internal init; }
 
     // statut_demande : envoyée par défaut, « en cours » dès une réponse, « résolue » quand l'administrateur la marque ainsi.
     public SupportRequestStatus Status
     {
         get => status;
-        init => status = value;
+        internal init => status = value;
     }
 
     // date_demande : donnée par l'horloge de l'application. La demande est effacée un an après, avec ses réponses (GR Admin).
-    public required DateTime SentAt { get; init; }
+    public DateTime SentAt { get; internal init; }
 
     // id_utilisateur : vide quand la demande vient d'un visiteur.
-    public Guid? UserId { get; init; }
+    public Guid? UserId { get; internal init; }
 
     // L'utilisateur connecté écrit ce message, déjà sous sa forme enregistrée (GR Admin).
     public static SupportRequest FromUser(Guid userId, string message, DateTime now)

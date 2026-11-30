@@ -188,6 +188,16 @@ public class FakeSuggestionRepository : ISuggestionRepository, ITransactionalFak
         }
     }
 
+    // Efface tout de suite les suggestions ignorées à ce moment ou avant, comme la vraie base.
+    public Task<int> DeleteIgnoredBeforeAsync(DateTime ignoredBefore, CancellationToken cancellationToken = default)
+    {
+        lock (pendingChangesLock)
+        {
+            return Task.FromResult(SavedSuggestions.RemoveAll(suggestion =>
+                suggestion.Status == SuggestionStatus.Ignored && suggestion.StatusChangedAt <= ignoredBefore));
+        }
+    }
+
     // Garde l'effacement de côté : il ne sera fait qu'avec les autres changements.
     public void PrepareDeletion(SavingsSuggestion suggestion)
     {

@@ -206,8 +206,8 @@ public class AccountDeletionEndpointTests
     [Fact]
     public void DeletionLimitLastsExactlyOneHour()
     {
-        var deletionLimit = RateLimitingConfiguration.CreatePasswordChangeLimit();
+        var deletionLimit = RateLimitingConfiguration.AccountDeletionLimit;
 
-        Assert.Equal((10, TimeSpan.FromHours(1)), (deletionLimit.PermitLimit, deletionLimit.Window));
+        Assert.Equal((10, TimeSpan.FromHours(1)), (deletionLimit.Maximum, deletionLimit.Window));
     }
 }

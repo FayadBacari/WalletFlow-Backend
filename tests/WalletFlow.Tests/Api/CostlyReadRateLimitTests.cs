@@ -1,16 +1,16 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Domain.AccountsAndCategories;
 using static WalletFlow.Tests.Api.LoginRequestTestValues;
 using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using WalletFlow.Api.Filters;
 
 namespace WalletFlow.Tests.Api;
 
-// Vérifie la limite des lectures coûteuses : 60 par minute et par session, toutes ces routes ensemble (SS §6).
+// Vérifie la limite des lectures coûteuses : 60 par minute et par utilisateur, toutes ces routes ensemble (SS §6).
 public class CostlyReadRateLimitTests
 {
     private const string OtherUserEmail = "autre-utilisateur@exemple.test";
@@ -33,8 +33,8 @@ public class CostlyReadRateLimitTests
         return client;
     }
 
-    // La 61e lecture coûteuse de la minute reçoit « trop de requêtes », quelle que soit la route, et seulement pour cette session :
-    // une autre session lit encore, et les autres routes de la même session aussi.
+    // La 61e lecture coûteuse de la minute reçoit « trop de requêtes », quelle que soit la route, et seulement pour cet utilisateur :
+    // un autre utilisateur lit encore, et les autres routes du même utilisateur aussi.
     [Fact]
     public async Task SixtyFirstCostlyReadOfTheMinuteIsRefused()
     {
@@ -57,6 +57,39 @@ public class CostlyReadRateLimitTests
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/categories")).StatusCode);
     }
 
+    // La limite suit l'utilisateur, et non sa session : ouvrir d'autres sessions ne lui donne pas d'autres lectures.
+    [Fact]
+    public async Task SecondSessionOfTheSameUserSharesTheLimit()
+    {
+        using var api = new ApiFactoryWithFakes();
+        var client = await LogInAsync(api);
+        var secondSession = CreateBrowserClient(api);
+        await LogInThenGetCsrfTokenAsync(secondSession);
+
+        for (var readNumber = 0; readNumber < 60; readNumber++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/bags")).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await secondSession.GetAsync("/api/bags")).StatusCode);
+    }
+
+    // Chaque route limitée nomme une limite connue : un nom mal écrit ferait tomber la route en panne au lieu de la limiter.
+    [Fact]
+    public void EveryLimitedRouteNamesAKnownLimit()
+    {
+        using var api = new ApiFactoryWithFakes();
+        var routeProvider = api.Services.GetRequiredService<IActionDescriptorCollectionProvider>();
+        var names = routeProvider.ActionDescriptors.Items
+            .Select(route => route.EndpointMetadata.OfType<RouteLimitAttribute>().LastOrDefault()?.PolicyName)
+            .OfType<string>()
+            .Distinct()
+            .ToList();
+
+        Assert.Equal(RateLimitingConfiguration.RouteLimitNames.Count, names.Count);
+        Assert.All(names, name => Assert.Equal(name, RateLimitingConfiguration.FindRouteLimit(name).Limit.Name));
+    }
+
     // Chaque lecture coûteuse déclare cette limite : une nouvelle route coûteuse ne peut pas l'oublier sans que ce test le voie.
     [Fact]
     public void EveryCostlyReadDeclaresTheLimit()
@@ -67,7 +100,7 @@ public class CostlyReadRateLimitTests
 
         foreach (var route in routeProvider.ActionDescriptors.Items)
         {
-            var policy = route.EndpointMetadata.OfType<EnableRateLimitingAttribute>().LastOrDefault()?.PolicyName;
+            var policy = route.EndpointMetadata.OfType<RouteLimitAttribute>().LastOrDefault()?.PolicyName;
 
             if (policy == RateLimitingConfiguration.CostlyReadPolicy)
             {
@@ -79,7 +112,7 @@ public class CostlyReadRateLimitTests
         var expectedRoutes = new List<string>(CostlyRoutes);
         expectedRoutes.Sort(StringComparer.Ordinal);
         Assert.Equal(expectedRoutes, limitedRoutes);
-        Assert.Equal(60, RateLimitingConfiguration.CreateCostlyReadLimit().PermitLimit);
-        Assert.Equal(TimeSpan.FromMinutes(1), RateLimitingConfiguration.CreateCostlyReadLimit().Window);
+        Assert.Equal(60, RateLimitingConfiguration.CostlyReadLimit.Maximum);
+        Assert.Equal(TimeSpan.FromMinutes(1), RateLimitingConfiguration.CostlyReadLimit.Window);
     }
 }

@@ -10,10 +10,12 @@ using WalletFlow.Domain.NotificationsAndSupport;
 namespace WalletFlow.Application.Suggestions;
 
 // Cas d'utilisation : calcule les suggestions d'épargne du mois évalué d'un utilisateur (GR Sacs). Elles portent sur le dernier
-// mois complet, à Paris, et sont calculées une seule fois, à partir du 5 du mois suivant : par la tâche de fond, ou par la
-// première lecture si elle arrive avant. Une opération que la banque transmet après le calcul ne les change plus.
+// mois complet, à Paris, et sont calculées une seule fois, à partir du 5 du mois suivant, par la tâche de fond seulement : lire
+// la liste ne calcule rien (SS §6). Une opération que la banque transmet après le calcul ne les change plus.
 // Au même calcul, les suggestions restées sans réponse des mois d'avant sont effacées, comme les suggestions ignorées dont
-// la pause de 30 jours est finie (DD §8). Si le calcul propose au moins une suggestion, l'alerte du mois part avec lui.
+// la pause de 30 jours est finie (DD §8). Ces dernières sont aussi effacées à chaque passage de la tâche, même sans calcul : un
+// utilisateur sans opération nouvelle n'a plus de calcul. Si le calcul propose au moins une suggestion, l'alerte du mois part
+// avec lui.
 public class SuggestionCalculationService
 {
     // Le nombre d'utilisateurs que la tâche de fond lit à la fois.
@@ -60,6 +62,13 @@ public class SuggestionCalculationService
         return await suggestionRepository.FindUsersToCalculateAsync(month, afterUserId, count, cancellationToken);
     }
 
+    // Efface, chez tous les utilisateurs, les suggestions ignorées dont la pause de 30 jours est finie (DD §8), et renvoie leur
+    // nombre.
+    public async Task<int> DeleteEndedPausesAsync(CancellationToken cancellationToken = default)
+    {
+        return await suggestionRepository.DeleteIgnoredBeforeAsync(clock.GetUtcNow().UtcDateTime - SuggestionRules.IgnoredPause, cancellationToken);
+    }
+
     // Calcule les suggestions de ce mois, le mois évalué que l'appelant vient de lire, si ce n'est pas encore fait.
     // Renvoie vrai si le mois vient d'être calculé. Un calcul que d'autres requêtes empêchent à chaque essai sera refait plus tard.
     public async Task<bool> CalculateAsync(Guid userId, DateOnly month, CancellationToken cancellationToken = default)
@@ -70,11 +79,17 @@ public class SuggestionCalculationService
             cancellationToken);
     }
 
-    // Un passage du calcul. La ligne de l'utilisateur est lue d'abord, puis réécrite avec le mois calculé, en vérifiant sa version :
-    // si une autre lecture calcule le même mois au même instant, un seul des deux enregistrements passe, et l'autre trouve
-    // le mois déjà noté. Un déplacement d'argent enregistré entre-temps fait aussi refaire le calcul, avec l'argent disponible à jour.
+    // Un passage du calcul. Le verrou des sacs de l'utilisateur est lu d'abord, puis sa ligne, et tous deux sont écrits avec le mois
+    // calculé, en vérifiant leur version : si une autre lecture calcule le même mois au même instant, un seul des deux
+    // enregistrements passe, et l'autre trouve le mois déjà noté. Un déplacement d'argent enregistré entre-temps, qui écrit le
+    // verrou des sacs, fait aussi refaire le calcul, avec l'argent disponible à jour.
     private async Task<PreparedChanges<bool>> PrepareCalculationAsync(Guid userId, DateOnly month, DateTime now, CancellationToken cancellationToken = default)
     {
+        if (!await bagRepository.ReadBagsLockAsync(userId, cancellationToken))
+        {
+            return PreparedChanges<bool>.NothingToSave(false);
+        }
+
         var user = await bagRepository.FindUserAsync(userId, cancellationToken);
 
         if (user == null || (user.LastSuggestionMonth is DateOnly notedMonth && notedMonth >= month))
@@ -138,6 +153,7 @@ public class SuggestionCalculationService
         }
 
         user.NoteSuggestionMonth(month);
+        bagRepository.PrepareBagsLockCheck(userId);
 
         return PreparedChanges<bool>.SaveThenReturn(true);
     }
@@ -207,13 +223,6 @@ public class SuggestionCalculationService
     // Crée une suggestion proposée de l'utilisateur.
     private static SavingsSuggestion CreateSuggestion(Guid userId, SuggestionRule rule, DateOnly month, int savingsInCents, Guid? categoryId)
     {
-        return new SavingsSuggestion
-        {
-            Rule = rule,
-            Month = month,
-            MonthlySavingsInCents = savingsInCents,
-            UserId = userId,
-            CategoryId = categoryId
-        };
+        return new SavingsSuggestion(rule, month, savingsInCents, userId, categoryId);
     }
 }

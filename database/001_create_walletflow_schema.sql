@@ -25,6 +25,8 @@ CREATE TABLE utilisateur (
     date_demande_suppression TIMESTAMPTZ,
     dernier_mois_suggestions DATE,
     dernier_pas_totp         BIGINT,
+    version_cgu_acceptee     VARCHAR(20),
+    date_acceptation_cgu     TIMESTAMPTZ,
     CONSTRAINT ck_utilisateur_email CHECK (email_utilisateur = lower(email_utilisateur)),
     CONSTRAINT ck_utilisateur_nom CHECK (char_length(nom_utilisateur) >= 1),
     CONSTRAINT ck_utilisateur_prenom CHECK (char_length(prenom_utilisateur) >= 1),
@@ -35,7 +37,10 @@ CREATE TABLE utilisateur (
     CONSTRAINT ck_utilisateur_mois_suggestions CHECK (EXTRACT(DAY FROM dernier_mois_suggestions) = 1),
     CONSTRAINT ck_utilisateur_tentatives CHECK (nb_tentatives_echouees BETWEEN 0 AND 5),
     CONSTRAINT ck_utilisateur_blocages CHECK (nb_blocages BETWEEN 0 AND 8),
-    CONSTRAINT ck_utilisateur_pas_totp CHECK (dernier_pas_totp IS NULL OR (double_auth_activee AND dernier_pas_totp > 0))
+    CONSTRAINT ck_utilisateur_pas_totp CHECK (dernier_pas_totp IS NULL OR (double_auth_activee AND dernier_pas_totp > 0)),
+    CONSTRAINT ck_utilisateur_mot_de_passe CHECK (char_length(mot_de_passe_hash) >= 1),
+    CONSTRAINT ck_utilisateur_version_cgu CHECK (char_length(version_cgu_acceptee) >= 1),
+    CONSTRAINT ck_utilisateur_cgu CHECK ((version_cgu_acceptee IS NULL) = (date_acceptation_cgu IS NULL))
 );
 
 CREATE TABLE code_secours (
@@ -63,7 +68,8 @@ CREATE TABLE jeton (
         (type_jeton = 'changement_email') = (nouvel_email IS NOT NULL)),
     CONSTRAINT ck_jeton_nouvel_email_minuscules CHECK (nouvel_email = lower(nouvel_email)),
     CONSTRAINT ck_jeton_essais CHECK (nb_essais_jeton BETWEEN 0 AND 5),
-    CONSTRAINT ck_jeton_essais_type CHECK (nb_essais_jeton = 0 OR type_jeton = 'desactivation_double_auth')
+    CONSTRAINT ck_jeton_essais_type CHECK (
+        nb_essais_jeton = 0 OR type_jeton IN ('confirmation_inscription', 'changement_email', 'desactivation_double_auth'))
 );
 
 -- Un appareil inutilisé depuis un an est oublié, sauf le plus récent du compte ; un compte en garde 20 au plus (SS §3).
@@ -105,6 +111,46 @@ CREATE TABLE evenement_securite (
     CONSTRAINT ck_evenement_vise CHECK (type_evenement = 'action_admin' OR id_utilisateur_vise IS NULL)
 );
 
+-- Une connexion dont le mot de passe est bon attend son code 5 minutes au plus, avec 5 codes au plus (SS §2). Elle garde
+-- l'empreinte SHA-256 de l'empreinte du mot de passe vérifié : un changement de mot de passe pendant l'attente l'annule.
+CREATE TABLE connexion_attente (
+    empreinte_jeton_attente CHAR(64)    PRIMARY KEY,
+    empreinte_mdp_verifie   CHAR(64)    NOT NULL,
+    nb_codes_essayes        SMALLINT    NOT NULL DEFAULT 0,
+    date_expiration_attente TIMESTAMPTZ NOT NULL,
+    id_utilisateur          UUID        NOT NULL
+        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    CONSTRAINT ck_connexion_attente_codes CHECK (nb_codes_essayes BETWEEN 0 AND 5)
+);
+
+-- Le secret d'une activation de la double authentification attend son premier code 10 minutes au plus, chiffré comme
+-- celui d'un compte activé (SS §2 et §7).
+CREATE TABLE secret_attente (
+    id_utilisateur         UUID         PRIMARY KEY
+        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    secret_chiffre_attente VARCHAR(255) NOT NULL,
+    date_expiration_secret TIMESTAMPTZ  NOT NULL
+);
+
+-- Les essais comptés par les limites de débit (SS §6), dans une fenêtre glissante. La clé est une empreinte : la table ne
+-- garde ni adresse IP ni adresse e-mail. Les essais de plus d'un jour sont effacés chaque jour.
+CREATE TABLE essai_limite (
+    id_essai   BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cle_limite CHAR(64)    NOT NULL,
+    date_essai TIMESTAMPTZ NOT NULL
+);
+
+-- Les écritures d'un même utilisateur dans un même domaine passent une par une : chacune réécrit la ligne de son domaine,
+-- et la seconde de deux écritures simultanées recommence sur les données à jour (sacs et suggestions, demandes de support).
+CREATE TABLE verrou_utilisateur (
+    id_utilisateur UUID        NOT NULL
+        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    domaine_verrou VARCHAR(10) NOT NULL,
+    version_verrou BIGINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (id_utilisateur, domaine_verrou),
+    CONSTRAINT ck_verrou_domaine CHECK (domaine_verrou IN ('sacs', 'support'))
+);
+
 -- 2. Banques, comptes, transactions et catégories (GR Comptes, GR Dépenses)
 
 CREATE TABLE connexion_bancaire (
@@ -115,8 +161,26 @@ CREATE TABLE connexion_bancaire (
     date_expiration_autorisation TIMESTAMPTZ  NOT NULL,
     id_utilisateur               UUID         NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    date_mise_a_jour_fond        TIMESTAMPTZ,
+    CONSTRAINT ux_connexion_utilisateur UNIQUE (id_connexion, id_utilisateur),
     CONSTRAINT ck_connexion_banque CHECK (char_length(nom_banque) >= 1),
     CONSTRAINT ck_connexion_statut CHECK (statut_connexion IN ('active', 'en_erreur', 'expiree'))
+);
+
+-- Une autorisation commencée attend le retour de la banque 15 minutes au plus ; un utilisateur en a 5 au plus (SS §7).
+-- Une connexion à renouveler appartient toujours à l'utilisateur de l'autorisation.
+CREATE TABLE autorisation_attente (
+    empreinte_state         CHAR(64)     PRIMARY KEY,
+    nom_banque_attente      VARCHAR(100) NOT NULL,
+    date_debut_attente      TIMESTAMPTZ  NOT NULL,
+    date_expiration_state   TIMESTAMPTZ  NOT NULL,
+    id_connexion_renouvelee UUID,
+    id_utilisateur          UUID         NOT NULL
+        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    CONSTRAINT fk_autorisation_connexion FOREIGN KEY (id_connexion_renouvelee, id_utilisateur)
+        REFERENCES connexion_bancaire (id_connexion, id_utilisateur) ON DELETE CASCADE,
+    CONSTRAINT ck_autorisation_banque CHECK (char_length(nom_banque_attente) >= 1),
+    CONSTRAINT ck_autorisation_dates CHECK (date_debut_attente < date_expiration_state)
 );
 
 CREATE TABLE compte_bancaire (
@@ -139,6 +203,7 @@ CREATE TABLE categorie (
     est_categorie_autres BOOLEAN     NOT NULL DEFAULT FALSE,
     id_utilisateur       UUID        NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
+    CONSTRAINT ux_categorie_utilisateur UNIQUE (id_categorie, id_utilisateur),
     CONSTRAINT ck_categorie_nom CHECK (char_length(nom_categorie) >= 1),
     CONSTRAINT ck_categorie_budget CHECK (budget_mensuel BETWEEN 1 AND 1000000000)
 );
@@ -167,13 +232,19 @@ CREATE TABLE transaction (
         montant_transaction <> 0 AND montant_transaction BETWEEN -1000000000 AND 1000000000)
 );
 
+-- Une règle appartient à l'utilisateur de sa catégorie (clé étrangère sur les deux colonnes) : un utilisateur a une seule
+-- règle par libellé.
 CREATE TABLE regle_classement (
     id_regle_classement UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
     libelle_regle       VARCHAR(255) NOT NULL,
-    id_categorie        UUID         NOT NULL
-        REFERENCES categorie (id_categorie) ON DELETE CASCADE,
+    id_categorie        UUID         NOT NULL,
+    id_utilisateur      UUID         NOT NULL,
+    CONSTRAINT fk_regle_categorie FOREIGN KEY (id_categorie, id_utilisateur)
+        REFERENCES categorie (id_categorie, id_utilisateur) ON DELETE CASCADE,
     CONSTRAINT ck_regle_libelle CHECK (char_length(libelle_regle) >= 1)
 );
+
+CREATE UNIQUE INDEX ux_regle_libelle ON regle_classement (id_utilisateur, libelle_regle);
 
 -- 3. Sacs et suggestions (GR Sacs)
 
@@ -207,7 +278,9 @@ CREATE TABLE suggestion (
     CONSTRAINT ck_suggestion_statut CHECK (
         statut_suggestion IN ('proposee', 'acceptee', 'ignoree')),
     CONSTRAINT ck_suggestion_categorie CHECK (
-        id_categorie IS NULL OR regle_suggestion = 'depassement_categorie')
+        id_categorie IS NULL OR regle_suggestion = 'depassement_categorie'),
+    CONSTRAINT ck_suggestion_date_statut CHECK (
+        (statut_suggestion = 'proposee') = (date_statut_suggestion IS NULL))
 );
 
 -- Une seule suggestion par mois pour une même catégorie dépassée, et une seule pour chacune des deux autres règles.
@@ -315,7 +388,8 @@ CREATE TABLE reponse_support (
     CONSTRAINT ck_reponse_contenu CHECK (char_length(contenu_reponse) >= 1)
 );
 
--- La file d'e-mails (DD §9.4) : aucun secret, chaque lien est créé au moment de l'envoi. Une récupération ne vise aucun
+-- La file d'e-mails (DD §9.4) : aucun secret, chaque lien est créé au moment de l'envoi. Seule une récupération garde
+-- l'adresse IP de sa demande : son résultat va au journal de sécurité avec elle. Une récupération ne vise aucun
 -- compte : elle entre dans la file avant de savoir si l'adresse en a un. Une réponse au support n'en vise pas non
 -- plus : elle part à l'adresse lue dans sa demande au moment de l'envoi. L'e-mail d'effacement n'en vise plus : il
 -- entre dans la file avec l'effacement du compte. Tout autre e-mail vise un compte. Seuls la récupération, le lien
@@ -340,7 +414,7 @@ CREATE TABLE demande_email (
         'recuperation_mdp', 'deblocage', 'changement_email', 'avis_ancienne_adresse',
         'nouvel_appareil', 'changement_mdp', 'desactivation_double_auth', 'utilisation_code_secours',
         'lien_double_auth', 'reponse_support', 'alerte', 'demande_suppression', 'annulation_suppression',
-        'effacement_compte')),
+        'effacement_compte', 'lien_inscription', 'avis_inscription')),
     CONSTRAINT ck_demande_email_essais CHECK (nb_essais_envoi BETWEEN 0 AND 5),
     CONSTRAINT ck_demande_email_compte CHECK (
         (type_demande_email IN ('recuperation_mdp', 'reponse_support', 'effacement_compte')) = (id_utilisateur IS NULL)),
@@ -350,7 +424,9 @@ CREATE TABLE demande_email (
     CONSTRAINT ck_demande_email_minuscules CHECK (adresse_email_demande = lower(adresse_email_demande)),
     CONSTRAINT ck_demande_email_alerte CHECK ((type_demande_email = 'alerte') = (id_alerte IS NOT NULL)),
     CONSTRAINT ck_demande_email_reponse CHECK (
-        (type_demande_email = 'reponse_support') = (id_reponse IS NOT NULL))
+        (type_demande_email = 'reponse_support') = (id_reponse IS NOT NULL)),
+    CONSTRAINT ck_demande_email_ip CHECK (
+        adresse_ip_demande IS NULL OR type_demande_email = 'recuperation_mdp')
 );
 
 -- 5. Index sur les clés étrangères et les recherches fréquentes
@@ -381,6 +457,14 @@ CREATE INDEX ix_demande_statut_date ON demande_support (statut_demande, date_dem
 CREATE INDEX ix_reponse_demande ON reponse_support (id_demande);
 CREATE INDEX ix_demande_email_utilisateur ON demande_email (id_utilisateur);
 CREATE INDEX ix_demande_email_essai ON demande_email (date_prochain_essai);
+CREATE INDEX ix_connexion_attente_utilisateur ON connexion_attente (id_utilisateur);
+CREATE INDEX ix_connexion_attente_expiration ON connexion_attente (date_expiration_attente);
+CREATE INDEX ix_secret_attente_expiration ON secret_attente (date_expiration_secret);
+CREATE INDEX ix_autorisation_attente_utilisateur ON autorisation_attente (id_utilisateur);
+CREATE INDEX ix_autorisation_attente_connexion ON autorisation_attente (id_connexion_renouvelee);
+CREATE INDEX ix_autorisation_attente_expiration ON autorisation_attente (date_expiration_state);
+CREATE INDEX ix_essai_limite_cle_date ON essai_limite (cle_limite, date_essai);
+CREATE INDEX ix_essai_limite_date ON essai_limite (date_essai);
 
 -- 6. Données de référence : les 10 types d'alerte (GR Notif)
 
@@ -401,9 +485,12 @@ INSERT INTO type_alerte (code_type_alerte, libelle_type_alerte, est_desactivable
 -- GR Sacs : supprimer un sac remet son montant dans l'argent disponible.
 -- Ses mouvements avec l'argent disponible disparaissent ; ceux avec un autre sac
 -- gardent l'autre sac (ON DELETE SET NULL), dont le solde ne change donc pas.
-CREATE FUNCTION fn_sac_avant_suppression() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Comme toutes les fonctions de ce script, elle cherche les tables temporaires en dernier et nomme le schéma de chaque
+-- table : une table temporaire de l'application ne peut pas prendre la place d'une vraie table.
+CREATE FUNCTION fn_sac_avant_suppression() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = public, pg_temp AS $$
 BEGIN
-    DELETE FROM mouvement_sac
+    DELETE FROM public.mouvement_sac
     WHERE (id_sac_depart = OLD.id_sac AND id_sac_arrivee IS NULL)
        OR (id_sac_arrivee = OLD.id_sac AND id_sac_depart IS NULL);
     RETURN OLD;
@@ -442,10 +529,11 @@ CREATE TRIGGER tg_utilisateur_avant_suppression
     FOR EACH ROW EXECUTE FUNCTION fn_utilisateur_avant_suppression();
 
 -- GR Notif : les alertes de sécurité ne peuvent pas être désactivées.
-CREATE FUNCTION fn_parametrer_controle() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION fn_parametrer_controle() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = public, pg_temp AS $$
 BEGIN
     IF NOT NEW.alerte_activee AND EXISTS (
-        SELECT 1 FROM type_alerte
+        SELECT 1 FROM public.type_alerte
         WHERE code_type_alerte = NEW.code_type_alerte AND NOT est_desactivable
     ) THEN
         RAISE EXCEPTION 'L''alerte % ne peut pas être désactivée', NEW.code_type_alerte;
@@ -480,13 +568,13 @@ $$;
 -- l'application ne peut pas la lancer (section 8). Elle refuse un compte non confirmé et un rôle que le compte a
 -- déjà, et écrit le changement au journal de sécurité.
 CREATE FUNCTION fn_changer_role(adresse VARCHAR, nouveau_role VARCHAR) RETURNS void LANGUAGE plpgsql
-    SET search_path = public AS $$
+    SET search_path = public, pg_temp AS $$
 DECLARE
     compte      UUID;
     role_actuel VARCHAR;
 BEGIN
     SELECT id_utilisateur, role_utilisateur INTO compte, role_actuel
-    FROM utilisateur
+    FROM public.utilisateur
     WHERE email_utilisateur = lower(adresse) AND email_confirme
     FOR UPDATE;
 
@@ -498,10 +586,37 @@ BEGIN
         RAISE EXCEPTION 'Ce compte a déjà le rôle %', nouveau_role;
     END IF;
 
-    UPDATE utilisateur SET role_utilisateur = nouveau_role WHERE id_utilisateur = compte;
+    UPDATE public.utilisateur SET role_utilisateur = nouveau_role WHERE id_utilisateur = compte;
 
-    INSERT INTO evenement_securite (type_evenement, resultat_evenement, id_utilisateur)
+    INSERT INTO public.evenement_securite (type_evenement, resultat_evenement, id_utilisateur)
     VALUES ('changement_role', 'succes', compte);
+END;
+$$;
+
+-- SS §6 : compte un essai pour cette clé, dans une fenêtre glissante, s'il en reste. Les essais d'une même clé passent un par
+-- un (verrou consultatif de la transaction) : deux requêtes simultanées ne dépassent jamais la limite ensemble. Renvoie aussi,
+-- pour un refus, le moment où un essai se libère. La clé est l'empreinte SHA-256 de la limite et de ce qu'elle compte (adresse
+-- IP, adresse e-mail, utilisateur) : la table ne garde ni adresse IP ni adresse e-mail.
+CREATE FUNCTION fn_compter_essai(cle CHAR(64), instant TIMESTAMPTZ, fenetre INTERVAL, limite INTEGER)
+    RETURNS TABLE (accepte BOOLEAN, essai_libre TIMESTAMPTZ) LANGUAGE plpgsql
+    SET search_path = public, pg_temp AS $$
+DECLARE
+    nombre      INTEGER;
+    plus_ancien TIMESTAMPTZ;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended(cle, 0));
+
+    SELECT count(*), min(date_essai) INTO nombre, plus_ancien
+    FROM public.essai_limite
+    WHERE cle_limite = cle AND date_essai > instant - fenetre;
+
+    IF nombre >= limite THEN
+        RETURN QUERY SELECT FALSE, plus_ancien + fenetre;
+        RETURN;
+    END IF;
+
+    INSERT INTO public.essai_limite (cle_limite, date_essai) VALUES (cle, instant);
+    RETURN QUERY SELECT TRUE, NULL::timestamptz;
 END;
 $$;
 
@@ -526,16 +641,20 @@ REVOKE INSERT, UPDATE ON utilisateur FROM walletflow_app;
 GRANT INSERT (
     id_utilisateur, email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur,
     email_confirme, double_auth_activee, secret_totp_chiffre, canal_notification,
-    nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression)
+    nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression,
+    version_cgu_acceptee, date_acceptation_cgu)
     ON utilisateur TO walletflow_app;
 GRANT UPDATE (
     email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur,
     email_confirme, double_auth_activee, secret_totp_chiffre, canal_notification,
     nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression,
-    dernier_mois_suggestions, dernier_pas_totp)
+    dernier_mois_suggestions, dernier_pas_totp, version_cgu_acceptee, date_acceptation_cgu)
     ON utilisateur TO walletflow_app;
 REVOKE EXECUTE ON FUNCTION fn_effacer_vieux_evenements() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION fn_effacer_vieux_evenements() TO walletflow_app;
 REVOKE EXECUTE ON FUNCTION fn_changer_role(VARCHAR, VARCHAR) FROM PUBLIC;
+REVOKE UPDATE ON essai_limite FROM walletflow_app;
+REVOKE EXECUTE ON FUNCTION fn_compter_essai(CHAR, TIMESTAMPTZ, INTERVAL, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fn_compter_essai(CHAR, TIMESTAMPTZ, INTERVAL, INTEGER) TO walletflow_app;
 
 COMMIT;

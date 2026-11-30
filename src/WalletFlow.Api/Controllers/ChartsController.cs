@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.Charts;
 using WalletFlow.Application.Security;
 
@@ -40,7 +40,7 @@ public class ChartsController : ControllerBase
     // GET api/charts/categories : la répartition des dépenses par catégorie entre deux dates comprises, la plus grande d'abord.
     // Ce sont des données financières : aucun navigateur ni intermédiaire ne doit les garder.
     [HttpGet("categories")]
-    [EnableRateLimiting(RateLimitingConfiguration.CostlyReadPolicy)]
+    [RouteLimit(RateLimitingConfiguration.CostlyReadPolicy)]
     [ProducesResponseType<CategoryExpenseChartResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ReadCategoryExpenses([FromQuery] ChartPeriodRequest request, CancellationToken cancellationToken = default)
     {
@@ -50,7 +50,7 @@ public class ChartsController : ControllerBase
         }
 
         var result = await categoryExpenseService.ReadAsync(SessionClaims.ReadUserId(User), from, to, request.AccountId, cancellationToken);
-        await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId, cancellationToken);
+        await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId);
 
         if (result is ChartPeriodResult<List<CategoryExpense>>.Found found)
         {
@@ -66,7 +66,7 @@ public class ChartsController : ControllerBase
 
     // GET api/charts/months : les revenus, les dépenses et l'épargne de chaque mois que touche la période, dans l'ordre.
     [HttpGet("months")]
-    [EnableRateLimiting(RateLimitingConfiguration.CostlyReadPolicy)]
+    [RouteLimit(RateLimitingConfiguration.CostlyReadPolicy)]
     [ProducesResponseType<MonthlyTotalsChartResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ReadMonthlyTotals([FromQuery] ChartPeriodRequest request, CancellationToken cancellationToken = default)
     {
@@ -76,7 +76,7 @@ public class ChartsController : ControllerBase
         }
 
         var result = await monthlyTotalsService.ReadAsync(SessionClaims.ReadUserId(User), from, to, request.AccountId, cancellationToken);
-        await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId, cancellationToken);
+        await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId);
 
         if (result is ChartPeriodResult<List<MonthTotals>>.Found found)
         {
@@ -93,12 +93,12 @@ public class ChartsController : ControllerBase
     // GET api/charts/comparison : le mois en cours, tel qu'il est, face à la moyenne des 3 mois complets d'avant,
     // catégorie par catégorie, avec le budget de chaque catégorie et la part déjà dépensée.
     [HttpGet("comparison")]
-    [EnableRateLimiting(RateLimitingConfiguration.CostlyReadPolicy)]
+    [RouteLimit(RateLimitingConfiguration.CostlyReadPolicy)]
     [ProducesResponseType<MonthComparisonResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ReadComparison([FromQuery] ChartAccountRequest request, CancellationToken cancellationToken = default)
     {
         var comparison = await comparisonService.ReadAsync(SessionClaims.ReadUserId(User), request.AccountId, cancellationToken);
-        await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId, cancellationToken);
+        await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId);
         var categories = comparison.Categories
             .Select(category => new CategoryComparisonResponse(
                 category.CategoryId,
@@ -136,14 +136,13 @@ public class ChartsController : ControllerBase
     }
 
     // Note au journal si la ressource visée est à un autre utilisateur (SS §11). La réponse reste la même dans tous les cas.
-    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId, CancellationToken cancellationToken = default)
+    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
             SessionClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
-            resourceId,
-            cancellationToken);
+            resourceId);
     }
 
     // Refuse une période à l'envers, ou trop longue, sur le champ To.

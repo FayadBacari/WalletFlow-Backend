@@ -203,11 +203,20 @@ jobs:
             image --input /scan/image.tar --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
             --exit-code 1 --no-progress
 
+      # Les failles hautes ou critiques sans correctif publié n'arrêtent pas la vérification : personne ne peut encore les
+      # corriger. Elles sont quand même listées dans le journal de la vérification, pour être suivies jusqu'à leur correctif.
+      - name: Lister les failles connues sans correctif (Trivy 0.76.2)
+        run: |
+          docker run --rm --volume "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" \
+            ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --input /scan/image.tar --scanners vuln --severity HIGH,CRITICAL \
+            --exit-code 0 --no-progress
+
       # ZAP attaque l'API route par route : il en lit la liste dans la description OpenAPI, que l'API ne publie qu'en
       # développement. La même image démarre donc un instant en développement pour la donner, et pour créer le compte
       # d'administrateur de l'attaque (voir .zap/session-admin.py) : ses e-mails vont dans un dossier, d'où le script lit le
-      # lien de confirmation, et le rôle se donne par fn_changer_role. Elle s'arrête avant le démarrage en production : la garde
-      # de l'instance unique refuserait deux instances sur la même base. Les deux reçoivent la même clé jetable de chiffrement
+      # lien de confirmation, et le rôle se donne par fn_changer_role. Elle sert le port 8081, sans port de santé à part, et
+      # s'arrête avant le démarrage en production, qui prend ce port pour ses points de santé. Les deux reçoivent la même clé jetable de chiffrement
       # des secrets de double authentification : la production doit relire celui que le développement a enregistré. ZAP ne
       # reçoit pas la déconnexion : elle fermerait la session de l'attaque au premier passage.
       - name: Lire la description OpenAPI et créer le compte de l'attaque
@@ -219,6 +228,7 @@ jobs:
             --volume "$RUNNER_TEMP/courriels:/tmp/courriels" \
             --env ASPNETCORE_ENVIRONMENT=Development \
             --env ASPNETCORE_HTTP_PORTS=8081 \
+            --env HealthPort= \
             --env ConnectionStrings__WalletFlowDatabase="Host=localhost;Port=5432;Database=walletflow;Username=walletflow_app" \
             --env TwoFactorSecretEncryptionKey="$(cat "$RUNNER_TEMP/secrets/totp.key")" \
             --env LocalEmailsFolder=/tmp/courriels \
@@ -251,67 +261,115 @@ jobs:
           PY
           cp .zap/rules.tsv .zap/hook.py .zap/adresse-variable.js "$RUNNER_TEMP/zap/"
 
-      # L'image démarre en production, avec des secrets jetables créés pour ce passage : aucun n'est écrit dans le dépôt. Les
-      # clés du jeton anti-CSRF vont dans un dossier en mémoire, chiffrées avec un certificat jetable, et la clé de la banque et
-      # celle du certificat sont lues en lecture seule. Le nom du prestataire bancaire mène à la machine elle-même : pendant
-      # l'attaque, les routes des banques échouent tout de suite, sans jamais appeler le vrai prestataire.
-      - name: Démarrer l'image en production
+      # L'image démarre en production, en deux instances sur la même base, comme derrière un répartiteur de charge, avec des
+      # secrets jetables créés pour ce passage : aucun n'est écrit dans le dépôt. Les clés du jeton anti-CSRF vont dans un volume
+      # en mémoire que les deux instances partagent, chiffrées avec un certificat jetable : la première crée la clé à son
+      # démarrage, la seconde ne démarre qu'ensuite et la lit au lieu d'en créer une autre. La clé de la banque et celle du
+      # certificat sont lues en lecture seule. Le nom du prestataire bancaire mène à la machine elle-même : pendant l'attaque,
+      # les routes et la tâche de fond des banques échouent tout de suite, sans jamais appeler le vrai prestataire.
+      - name: Démarrer l'image en production, en deux instances
         run: |
           mkdir -p "$RUNNER_TEMP/banque" "$RUNNER_TEMP/certificat"
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/banque/cle.pem" 2> /dev/null
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=WalletFlow CI" \
             -keyout "$RUNNER_TEMP/certificat/cle.pem" -out "$RUNNER_TEMP/certificat/certificat.pem" 2> /dev/null
           chmod 644 "$RUNNER_TEMP/banque/cle.pem" "$RUNNER_TEMP/certificat/cle.pem"
-          docker run --detach --name walletflow --network host \
-            --add-host api.enablebanking.com:127.0.0.1 \
-            --mount type=tmpfs,destination=/cles,tmpfs-mode=1777 \
-            --volume "$RUNNER_TEMP/banque:/banque:ro" \
-            --volume "$RUNNER_TEMP/certificat:/certificat:ro" \
-            --env ASPNETCORE_HTTP_PORTS=8080 \
-            --env ConnectionStrings__WalletFlowDatabase="Host=localhost;Port=5432;Database=walletflow;Username=walletflow_app" \
-            --env TwoFactorSecretEncryptionKey="$(cat "$RUNNER_TEMP/secrets/totp.key")" \
-            --env PublicWebsiteAddress=https://walletflow.test \
-            --env "AllowedHosts=walletflow.test;localhost" \
-            --env EnableBanking__ApplicationId=application-de-la-ci \
-            --env EnableBanking__PrivateKeyPath=/banque/cle.pem \
-            --env Smtp__Host=smtp.walletflow.test \
-            --env Smtp__Username=compte-de-la-ci \
-            --env Smtp__Password="$(openssl rand -hex 16)" \
-            --env Smtp__SenderAddress=noreply@walletflow.test \
-            --env DataProtection__KeysFolder=/cles \
-            --env DataProtection__CertificatePath=/certificat/certificat.pem \
-            --env DataProtection__CertificateKeyPath=/certificat/cle.pem \
-            walletflow-backend:ci
-
-      # L'API doit se dire vivante, puis prête : la base répond. Elle ne tourne pas avec les droits de l'administrateur du
-      # conteneur, ne nomme pas son serveur web, et refuse un autre nom que celui du site.
-      - name: Sonder les points de santé
-        run: |
+          docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=mode=1777 walletflow-cles > /dev/null
+          smtp_password="$(openssl rand -hex 16)"
+          # Démarre une instance sous ce nom, avec ce port pour l'API et celui-ci pour ses points de santé.
+          start_instance() {
+            docker run --detach --name "$1" --network host \
+              --add-host api.enablebanking.com:127.0.0.1 \
+              --mount type=volume,source=walletflow-cles,destination=/cles \
+              --volume "$RUNNER_TEMP/banque:/banque:ro" \
+              --volume "$RUNNER_TEMP/certificat:/certificat:ro" \
+              --env "ASPNETCORE_HTTP_PORTS=$2;$3" \
+              --env HealthPort="$3" \
+              --env ConnectionStrings__WalletFlowDatabase="Host=localhost;Port=5432;Database=walletflow;Username=walletflow_app" \
+              --env TwoFactorSecretEncryptionKey="$(cat "$RUNNER_TEMP/secrets/totp.key")" \
+              --env PublicWebsiteAddress=https://walletflow.test \
+              --env "AllowedHosts=walletflow.test;localhost" \
+              --env EnableBanking__ApplicationId=application-de-la-ci \
+              --env EnableBanking__PrivateKeyPath=/banque/cle.pem \
+              --env Smtp__Host=smtp.walletflow.test \
+              --env Smtp__Username=compte-de-la-ci \
+              --env Smtp__Password="$smtp_password" \
+              --env Smtp__SenderAddress=noreply@walletflow.test \
+              --env DataProtection__KeysFolder=/cles \
+              --env DataProtection__CertificatePath=/certificat/certificat.pem \
+              --env DataProtection__CertificateKeyPath=/certificat/cle.pem \
+              walletflow-backend:ci > /dev/null
+          }
+          start_instance walletflow 8080 8081
           for attempt in $(seq 1 30); do
-            if curl --silent --fail --header "Host: walletflow.test" http://localhost:8080/health/live > /dev/null; then
+            if docker exec walletflow ls /cles 2> /dev/null | grep --quiet '^key-'; then
               break
             fi
-            sleep 2
+            sleep 1
           done
-          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8080/health/live
-          echo
-          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8080/health/ready
-          echo
-          curl --silent --show-error --fail --header "Host: walletflow.test" http://localhost:8080/health/tasks
-          echo
-          test "$(docker exec walletflow id -u)" != "0"
-          # Sous « set -e », une ligne qui commence par « ! » ne fait jamais échouer l'étape : d'où ce « if ».
-          if curl --silent --head --header "Host: walletflow.test" http://localhost:8080/health/live | grep --quiet --ignore-case "^server:"; then
-            echo "La réponse nomme le serveur web."
+          if ! docker exec walletflow ls /cles | grep --quiet '^key-'; then
+            echo "La première instance n'a pas créé la clé du jeton anti-CSRF."
+            docker logs walletflow
             exit 1
           fi
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: site-piege.example' http://localhost:8080/health/live)" = "400"
+          start_instance walletflow-2 8090 8091
 
-      # Le compte de l'attaque se connecte avec sa double authentification : sa session, ses cookies et son jeton anti-CSRF vont
+      # Chaque instance doit se dire vivante, puis prête : la base répond. Ses points de santé ne répondent que sur son port de
+      # santé, que le proxy ne publie pas, et ce port ne sert rien d'autre. La sonde de l'image (HEALTHCHECK) répond aussi.
+      # L'API ne tourne pas avec les droits de l'administrateur du conteneur, ne nomme pas son serveur web, et refuse un autre
+      # nom que celui du site.
+      - name: Sonder les points de santé des deux instances
+        run: |
+          for instance in walletflow:8080:8081 walletflow-2:8090:8091; do
+            IFS=: read -r name port health_port <<< "$instance"
+            for attempt in $(seq 1 30); do
+              if curl --silent --fail --header "Host: walletflow.test" "http://localhost:$health_port/health/live" > /dev/null; then
+                break
+              fi
+              sleep 2
+            done
+            curl --silent --show-error --fail --header "Host: walletflow.test" "http://localhost:$health_port/health/live"
+            echo
+            curl --silent --show-error --fail --header "Host: walletflow.test" "http://localhost:$health_port/health/ready"
+            echo
+            curl --silent --show-error --fail --header "Host: walletflow.test" "http://localhost:$health_port/health/tasks"
+            echo
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: walletflow.test' "http://localhost:$port/health/ready")" = "404"
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: walletflow.test' "http://localhost:$health_port/api/account/csrf-token")" = "404"
+            docker exec "$name" dotnet WalletFlow.Api.dll --sonde-sante
+            test "$(docker exec "$name" id -u)" != "0"
+            # Sous « set -e », une ligne qui commence par « ! » ne fait jamais échouer l'étape : d'où ce « if ».
+            if curl --silent --head --header "Host: walletflow.test" "http://localhost:$health_port/health/live" | grep --quiet --ignore-case "^server:"; then
+              echo "La réponse de $name nomme le serveur web."
+              exit 1
+            fi
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: site-piege.example' "http://localhost:$health_port/health/live")" = "400"
+          done
+
+      # Les deux instances comptent les mêmes essais : la limite de l'inscription, 5 par heure et par adresse IP (SS §6), se
+      # partage entre elles. Les essais alternent d'une instance à l'autre, depuis une adresse de documentation (RFC 5737) que
+      # l'attaque n'utilise jamais. Leur corps est vide : la limite compte l'essai avant de lire la demande, qui est refusée
+      # sans rien écrire. Le sixième essai est refusé, quelle que soit l'instance qui le reçoit.
+      - name: Vérifier que les deux instances partagent les limites de débit
+        run: |
+          # Envoie un essai d'inscription à ce port, et affiche le code de la réponse.
+          signup_attempt() {
+            curl --silent --output /dev/null --write-out '%{http_code}' --request POST \
+              --header "Host: walletflow.test" --header "X-Forwarded-For: 203.0.113.7" --header "X-Forwarded-Proto: https" \
+              --header "Content-Type: application/json" --data '{}' "http://localhost:$1/api/account/register"
+          }
+          for port in 8080 8090 8080 8090 8080; do
+            test "$(signup_attempt "$port")" = "400"
+          done
+          test "$(signup_attempt 8090)" = "429"
+          echo "La limite de l'inscription se partage entre les deux instances."
+
+      # Le compte de l'attaque se connecte avec sa double authentification : son mot de passe va à la première instance, son
+      # code à la seconde, qui retrouve en base la connexion qui l'attend. Sa session, ses cookies et son jeton anti-CSRF vont
       # dans un fichier que lit le crochet de ZAP. Le script vérifie d'abord que la session atteint l'administration.
       - name: Connecter le compte d'administrateur de l'attaque
         run: |
-          python3 .zap/session-admin.py connecter --api http://localhost:8080 \
+          python3 .zap/session-admin.py connecter --api http://localhost:8080 --api-code http://localhost:8090 \
             --account "$RUNNER_TEMP/secrets/compte-zap.json" --session "$RUNNER_TEMP/zap/session.json"
 
       # OWASP ZAP attaque l'API en marche, en production, sur chaque route de la description : injections, en-têtes, réponses qui
@@ -328,22 +386,35 @@ jobs:
             zap-api-scan.py -t openapi.json -f openapi -c rules.tsv -l WARN --hook=/zap/wrk/hook.py \
             -z "-config scanner.maxScanDurationInMins=20"
 
-      # Fermée pendant l'attaque, la session aurait laissé la fin de l'attaque sans connexion, et donc arrêtée aux refus.
+      # Fermée pendant l'attaque, la session aurait laissé la fin de l'attaque sans connexion, et donc arrêtée aux refus. Les
+      # deux instances la reconnaissent.
       - name: Vérifier que la session a tenu pendant l'attaque
         if: success() || failure()
-        run: python3 .zap/session-admin.py verifier --api http://localhost:8080 --session "$RUNNER_TEMP/zap/session.json"
+        run: |
+          python3 .zap/session-admin.py verifier --api http://localhost:8080 --session "$RUNNER_TEMP/zap/session.json"
+          python3 .zap/session-admin.py verifier --api http://localhost:8090 --session "$RUNNER_TEMP/zap/session.json"
 
-      # Aucune requête de l'attaque ne doit faire d'exception imprévue, sur aucune route : chacune va au journal de l'API, alors
-      # qu'une requête refusée par le serveur, comme un corps trop gros, n'y va plus. Ce contrôle ne dépend d'aucune règle de ZAP.
+      # La seconde instance ferme la session avec le jeton anti-CSRF que la première a donné, puis la première la refuse :
+      # les sessions et les clés du jeton sont bien partagées.
+      - name: Fermer la session sur une instance, et la voir refusée par l'autre
+        run: |
+          python3 .zap/session-admin.py fermer --api http://localhost:8090 --other-api http://localhost:8080 \
+            --session "$RUNNER_TEMP/zap/session.json"
+
+      # Aucune requête de l'attaque ne doit faire d'exception imprévue, sur aucune route et sur aucune des deux instances : chacune
+      # va au journal de l'API, alors qu'une requête refusée par le serveur, comme un corps trop gros, n'y va plus. Ce contrôle ne
+      # dépend d'aucune règle de ZAP.
       - name: Vérifier que l'attaque n'a fait aucune exception imprévue
         if: success() || failure()
         run: |
-          failures="$(docker logs walletflow 2>&1 | grep -c 'ExceptionHandlerMiddleware' || true)"
-          if [ "$failures" != "0" ]; then
-            echo "L'attaque a fait $failures exception(s) imprévue(s) :"
-            docker logs walletflow 2>&1 | grep -A8 'ExceptionHandlerMiddleware'
-            exit 1
-          fi
+          for name in walletflow walletflow-2; do
+            failures="$(docker logs "$name" 2>&1 | grep -c 'ExceptionHandlerMiddleware' || true)"
+            if [ "$failures" != "0" ]; then
+              echo "L'attaque a fait $failures exception(s) imprévue(s) sur $name :"
+              docker logs "$name" 2>&1 | grep -A8 'ExceptionHandlerMiddleware'
+              exit 1
+            fi
+          done
           echo "Aucune exception imprévue pendant l'attaque."
 
       # L'API coupe le chiffrement GSS de la connexion à la base (voir DatabaseConnectionString) : l'image, qui n'a pas Kerberos,
@@ -351,16 +422,23 @@ jobs:
       - name: Vérifier que le journal n'a aucun message sur Kerberos
         if: success() || failure()
         run: |
-          if docker logs walletflow 2>&1 | grep --quiet 'libgssapi'; then
-            echo "Npgsql a essayé le chiffrement GSS :"
-            docker logs walletflow 2>&1 | grep -B2 -A2 'libgssapi'
-            exit 1
-          fi
+          for name in walletflow walletflow-2; do
+            if docker logs "$name" 2>&1 | grep --quiet 'libgssapi'; then
+              echo "Npgsql a essayé le chiffrement GSS sur $name :"
+              docker logs "$name" 2>&1 | grep -B2 -A2 'libgssapi'
+              exit 1
+            fi
+          done
           echo "Aucun message sur Kerberos au journal."
 
-      - name: Afficher le journal de l'API en cas d'échec
+      - name: Afficher le journal des deux instances en cas d'échec
         if: failure()
-        run: docker logs walletflow
+        run: |
+          for name in walletflow walletflow-2; do
+            echo "::group::Journal de $name"
+            docker logs "$name" 2>&1 || true
+            echo "::endgroup::"
+          done
 
   backup:
     name: Sauvegarde, restauration et migrations

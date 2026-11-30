@@ -108,7 +108,7 @@ public class AdminSupportService
         request.NoteResponse();
         administrationRepository.PrepareRequestCheck(request);
         administrationRepository.PrepareResponse(response);
-        emailRequests.PrepareRequest(EmailRequest.ForSupportResponse(response, ipAddress));
+        emailRequests.PrepareRequest(EmailRequest.ForSupportResponse(response));
         securityJournal.PrepareAdminAction(administratorId, request.UserId, ipAddress);
 
         return PreparedChanges<bool?>.SaveThenReturn(true);

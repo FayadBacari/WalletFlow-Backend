@@ -486,7 +486,7 @@ public class BagEndpointTests
 
     [Theory]
     [InlineData("0")]
-    [InlineData("10001")]
+    [InlineData("201")]
     public async Task HistoryPageOutsideTheLimitsIsRefusedOnThePageField(string page)
     {
         using var api = new ApiFactoryWithFakes();
@@ -643,7 +643,7 @@ public class BagEndpointTests
         Assert.Equal(1_000_000_000, BagRules.MaximumAmountInCents);
         Assert.Contains("10 000 000 €", ErrorMessages.BagGoalAmountBreaksRules);
         Assert.Contains("10 000 000 €", ErrorMessages.MovementAmountBreaksRules);
-        Assert.Equal(10_000, BagHistoryService.MaximumPage);
-        Assert.Contains("1 à 10 000", ErrorMessages.BagHistoryPageBreaksRules);
+        Assert.Equal(200, BagHistoryService.MaximumPage);
+        Assert.Contains("1 à 200.", ErrorMessages.BagHistoryPageBreaksRules);
     }
 }

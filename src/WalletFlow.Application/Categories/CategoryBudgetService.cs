@@ -57,6 +57,6 @@ public class CategoryBudgetService
 
         category.ReplaceMonthlyBudget(monthlyBudgetInCents);
 
-        return PreparedChanges<CategoryBudgetResult>.SaveThenReturn(new CategoryBudgetResult.Changed { Category = category });
+        return PreparedChanges<CategoryBudgetResult>.SaveThenReturn(new CategoryBudgetResult.Changed { Category = CategoryView.Of(category) });
     }
 }

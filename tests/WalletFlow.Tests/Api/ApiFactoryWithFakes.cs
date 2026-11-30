@@ -49,6 +49,12 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
     public FakeTimeProvider Clock { get; } = new FakeTimeProvider();
     public MemoryLoggerProvider LoggerProvider { get; } = new MemoryLoggerProvider();
 
+    // Ce que la vraie base garde en attente, et les essais comptés par les limites, sur l'horloge des tests.
+    public FakeAttemptCounter AttemptCounter { get; }
+    public FakeWaitingLoginStore WaitingLogins { get; }
+    public FakeWaitingSecretStore WaitingSecrets { get; }
+    public FakeBankAuthorizationStore BankAuthorizations { get; }
+
     // La clé qui chiffre les secrets : les tests n'ont pas besoin de la connaître à l'avance, et aucune clé n'entre dans Git.
     public string TotpEncryptionKey { get; } = TwoFactorTestTools.CreateEncryptionKey();
 
@@ -73,6 +79,10 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
         OwnershipRepository = new FakeResourceOwnershipRepository(
             CategoryRepository, BankRepository, BagRepository, SuggestionRepository, SupportRepository);
         EmailRequests = new FakeEmailRequestRepository(EmailWakeUp);
+        AttemptCounter = new FakeAttemptCounter(Clock);
+        WaitingLogins = new FakeWaitingLoginStore(Clock);
+        WaitingSecrets = new FakeWaitingSecretStore(Clock);
+        BankAuthorizations = new FakeBankAuthorizationStore(Clock, BankRepository.HasConnectionOf);
         UnitOfWork = new FakeDatabaseUnitOfWork(
             AccountRepository,
             SessionRepository,
@@ -117,6 +127,10 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
             services.AddSingleton<IDatabaseHealth>(DatabaseHealth);
             services.AddSingleton<IResourceOwnershipRepository>(OwnershipRepository);
             services.AddSingleton<IDataExportRepository>(ExportRepository);
+            services.AddSingleton<IAttemptCounter>(AttemptCounter);
+            services.AddSingleton<IWaitingLoginStore>(WaitingLogins);
+            services.AddSingleton<IWaitingSecretStore>(WaitingSecrets);
+            services.AddSingleton<IBankAuthorizationStore>(BankAuthorizations);
             services.AddSingleton(EmailWakeUp);
             services.AddSingleton<IBankDataProvider>(BankProvider);
             services.AddSingleton<IEmailSender>(EmailSender);

@@ -45,8 +45,8 @@ public class BagCreationService
             cancellationToken);
     }
 
-    // Un passage : lit d'abord la ligne de l'utilisateur, compte ses sacs, puis prépare le nouveau sac.
-    // La ligne de l'utilisateur est réécrite en même temps : de deux créations simultanées, la seconde échoue et recompte.
+    // Un passage : lit d'abord le verrou des sacs de l'utilisateur, compte ses sacs, puis prépare le nouveau sac.
+    // Le verrou est écrit en même temps : de deux créations simultanées, la seconde échoue et recompte.
     // Deux créations ne peuvent donc pas passer ensemble le contrôle du nombre maximum.
     private async Task<PreparedChanges<BagCreationResult>> PrepareNewBagAsync(
         Guid userId,
@@ -56,9 +56,7 @@ public class BagCreationService
         DateOnly today,
         CancellationToken cancellationToken = default)
     {
-        var user = await bagRepository.FindUserAsync(userId, cancellationToken);
-
-        if (user == null)
+        if (!await bagRepository.ReadBagsLockAsync(userId, cancellationToken))
         {
             return PreparedChanges<BagCreationResult>.NothingToSave(new BagCreationResult.NotSaved());
         }
@@ -68,14 +66,10 @@ public class BagCreationService
             return PreparedChanges<BagCreationResult>.NothingToSave(new BagCreationResult.TooManyBags());
         }
 
-        var newBag = new Bag
-        {
-            Name = name,
-            UserId = userId
-        };
+        var newBag = new Bag(name, userId);
         newBag.ReplaceGoal(targetAmountInCents, targetDate, today);
         bagRepository.PrepareBag(newBag);
-        bagRepository.PrepareUserCheck(user);
+        bagRepository.PrepareBagsLockCheck(userId);
 
         return PreparedChanges<BagCreationResult>.SaveThenReturn(
             new BagCreationResult.Created { Bag = BagView.Create(newBag, 0) });

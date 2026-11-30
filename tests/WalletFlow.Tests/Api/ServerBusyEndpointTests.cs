@@ -108,7 +108,7 @@ public class ServerBusyEndpointTests
     {
         using var api = new ApiFactoryWithSaturableArgon();
         var client = api.CreateClient();
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(RegistrationEndpoint, new { email = Email, password = ValidPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(RegistrationEndpoint, new { email = Email, password = ValidPassword, acceptsTerms = true, confirmsAdult = true })).StatusCode);
         var token = await WaitForLinkTokenAsync(api, Email);
         api.IsSaturated = true;
 

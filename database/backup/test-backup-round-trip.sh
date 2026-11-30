@@ -93,8 +93,9 @@ BEGIN
     VALUES ('Vacances', compte)
     RETURNING id_sac INTO sac_vacances;
 
-    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, id_utilisateur)
-    VALUES ('argent_disponible', DATE '2026-10-01', 3000, 'acceptee', compte)
+    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
+                            id_utilisateur)
+    VALUES ('argent_disponible', DATE '2026-10-01', 3000, 'acceptee', now(), compte)
     RETURNING id_suggestion INTO suggestion_acceptee;
 
     INSERT INTO mouvement_sac (montant_mouvement, id_sac_arrivee, id_suggestion)
@@ -148,8 +149,8 @@ ok "les sauvegardes de plus de 30 jours sont effacées, les autres restent"
 TARGET_DATABASE="$restored_db" BACKUP_FILE="$backup" BACKUP_CERTIFICATE="$work/certificat.pem" \
     BACKUP_PRIVATE_KEY="$work/cle-privee.pem" "$here/restore-database.sh" > /dev/null
 
-if [ -z "$(schema_of "$source_db")" ] || ! diff <(schema_of "$source_db") <(schema_of "$restored_db") > /dev/null; then
-    fail "le schéma restauré diffère de la source"
+if [ -z "$(schema_of "$source_db")" ] || ! diff <(schema_of "$source_db") <(schema_of "$restored_db") > "$work/ecart-schema.txt"; then
+    fail "le schéma restauré diffère de la source : $(head -20 "$work/ecart-schema.txt")"
 fi
 if ! diff <(dump_of --data-only "$source_db") <(dump_of --data-only "$restored_db") > /dev/null; then
     fail "les données restaurées diffèrent de la source"

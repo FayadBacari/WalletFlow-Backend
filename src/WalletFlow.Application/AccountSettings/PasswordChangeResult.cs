@@ -33,4 +33,9 @@ public abstract class PasswordChangeResult
     public sealed class WrongPasswordOrCode : PasswordChangeResult
     {
     }
+
+    // Le compte a déjà fait ses 10 vérifications du mot de passe de l'heure : rien n'a été vérifié (voir SessionPasswordCheck).
+    public sealed class TooManyPasswordChecks : PasswordChangeResult
+    {
+    }
 }

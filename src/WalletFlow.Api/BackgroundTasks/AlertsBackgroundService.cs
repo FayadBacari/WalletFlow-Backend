@@ -11,13 +11,15 @@ public class AlertsBackgroundService : RecurringBackgroundService
 
     private readonly ILogger<AlertsBackgroundService> logger;
 
-    // Reçoit de quoi créer un accès à la base pour chaque étape, l'horloge, le bilan de santé des tâches et le journal technique.
+    // Reçoit de quoi créer un accès à la base pour chaque étape, les verrous des tâches, l'horloge, le bilan de santé des tâches
+    // et le journal technique.
     public AlertsBackgroundService(
         IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
         TimeProvider clock,
         BackgroundTaskHealth health,
         ILogger<AlertsBackgroundService> logger)
-        : base(scopeFactory, clock, PassInterval, health)
+        : base(scopeFactory, locks, clock, PassInterval, health)
     {
         this.logger = logger;
     }

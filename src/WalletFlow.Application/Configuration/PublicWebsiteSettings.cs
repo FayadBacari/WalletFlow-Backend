@@ -9,7 +9,8 @@ public class PublicWebsiteSettings
 
     public string PublicWebsiteAddress { get; }
 
-    // Refuse une adresse absente ou qui n'est pas en HTTPS.
+    // Refuse une adresse absente, qui n'est pas une adresse absolue en HTTPS, ou qui porte autre chose qu'un nom de site et son
+    // port : un chemin, une requête, un fragment ou un nom d'utilisateur fausseraient chaque lien construit ici.
     public PublicWebsiteSettings(string? websiteAddress)
     {
         if (string.IsNullOrWhiteSpace(websiteAddress))
@@ -17,12 +18,20 @@ public class PublicWebsiteSettings
             throw new InvalidOperationException("Le réglage « PublicWebsiteAddress » est absent.");
         }
 
-        if (!websiteAddress.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        if (!Uri.TryCreate(websiteAddress, UriKind.Absolute, out var address)
+            || address.Scheme != Uri.UriSchemeHttps
+            || address.Host.Length == 0
+            || address.UserInfo.Length != 0
+            || address.AbsolutePath != "/"
+            || address.Query.Length != 0
+            || address.Fragment.Length != 0
+            || websiteAddress.Trim() != websiteAddress)
         {
-            throw new InvalidOperationException("Le réglage « PublicWebsiteAddress » doit commencer par https://.");
+            throw new InvalidOperationException(
+                "Le réglage « PublicWebsiteAddress » doit être l'adresse du site en HTTPS, sans chemin, comme https://walletflow.fr.");
         }
 
-        PublicWebsiteAddress = websiteAddress.TrimEnd('/');
+        PublicWebsiteAddress = address.GetLeftPart(UriPartial.Authority);
     }
 
     // Donne l'adresse fixe d'une page du site, par exemple celle où la banque renvoie l'utilisateur (SS §7).

@@ -49,7 +49,7 @@ public class RegistrationRequestSizeLimitTests
         var client = LocalProxyClient.Create(api);
         var longestEmailAddress = new string('a', 64) + "@" + new string('b', 63) + "." + new string('c', 63) + "." + new string('d', 58) + ".fr";
         var longestValidPassword = "Aa1!" + string.Concat(Enumerable.Repeat("\\ud83d\\ude00", 124));
-        var biggestValidBody = "{\"email\":\"" + longestEmailAddress + "\",\"password\":\"" + longestValidPassword + "\"}";
+        var biggestValidBody = "{\"email\":\"" + longestEmailAddress + "\",\"password\":\"" + longestValidPassword + "\",\"acceptsTerms\":true,\"confirmsAdult\":true}";
 
         var response = await client.PostAsync(
             RegistrationEndpoint,

@@ -24,7 +24,7 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
 
         public List<BagMovement> SavedMovements { get; set; } = new List<BagMovement>();
 
-        public List<User> CommittedUserChecks { get; set; } = new List<User>();
+        public List<Guid> CommittedLockChecks { get; set; } = new List<Guid>();
 
         public BagMovement? MovementSavedBeforeSave { get; set; } = null;
 
@@ -38,29 +38,29 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
 
         public Bag? BagCreatedAfterCount { get; set; } = null;
 
-        public int UserRowVersion { get; set; } = 0;
+        public int BagsLockVersion { get; set; } = 0;
     }
 
     private readonly List<Bag> preparedBags = new List<Bag>();
     private readonly List<BagMovement> preparedMovements = new List<BagMovement>();
     private readonly List<Bag> preparedDeletions = new List<Bag>();
-    private readonly List<User> checkedUsers = new List<User>();
+    private readonly List<Guid> checkedLocks = new List<Guid>();
     private readonly ReadCopies<Bag> readBags = new ReadCopies<Bag>();
     private readonly ReadCopies<User> readUsers = new ReadCopies<User>();
     private Action? concurrentChanges = null;
 
-    // La version de la ligne de l'utilisateur lue par cette vue. Celle de la base (Store.UserRowVersion), comme xmin dans la vraie
-    // base, change quand une autre requête simulée enregistre un mouvement ou un sac. Le contrôle de la ligne échoue si elle a
-    // changé depuis sa lecture.
-    private int? userRowVersionAtRead = null;
+    // La version du verrou des sacs lue par cette vue. Celle de la base (Store.BagsLockVersion), comme xmin dans la vraie base,
+    // change quand une autre requête simulée enregistre un mouvement ou un sac. Le contrôle du verrou échoue s'il a changé depuis
+    // sa lecture.
+    private int? lockVersionAtRead = null;
 
     // Ce que la fausse base contient. La liste des comptes peut être celle du faux dépôt des comptes, où l'inscription écrit.
     public List<User> SavedUsers => store.SavedUsers;
     public List<Bag> SavedBags => store.SavedBags;
     public List<BagMovement> SavedMovements => store.SavedMovements;
 
-    // Ce que les tests vérifient : les comptes dont la ligne a été réécrite par un enregistrement réussi.
-    public List<User> CommittedUserChecks => store.CommittedUserChecks;
+    // Ce que les tests vérifient : les utilisateurs dont le verrou des sacs a été écrit par un enregistrement réussi.
+    public List<Guid> CommittedLockChecks => store.CommittedLockChecks;
 
     // Simule une autre requête qui enregistre ce mouvement juste avant l'enregistrement d'un déplacement ou d'une création :
     // elle a réécrit la ligne de l'utilisateur, dont la version a changé.
@@ -176,7 +176,7 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
             {
                 BagCreatedAfterCount = null;
                 SavedBags.Add(createdBag);
-                store.UserRowVersion = store.UserRowVersion + 1;
+                store.BagsLockVersion = store.BagsLockVersion + 1;
             }
 
             return Task.FromResult(count);
@@ -200,7 +200,7 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
             {
                 MovementSavedAfterBalancesRead = null;
                 SavedMovements.Add(savedMovement);
-                store.UserRowVersion = store.UserRowVersion + 1;
+                store.BagsLockVersion = store.BagsLockVersion + 1;
             }
 
             return Task.FromResult(balances);
@@ -251,12 +251,21 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
         }
     }
 
-    // Cherche le compte gardé, et retient la version de sa ligne au moment de cette lecture.
+    // Lit le verrou des sacs : retient sa version au moment de cette lecture, et dit si le compte existe.
+    public Task<bool> ReadBagsLockAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        lock (pendingChangesLock)
+        {
+            lockVersionAtRead = store.BagsLockVersion;
+            return Task.FromResult(SavedUsers.Any(saved => saved.Id == userId));
+        }
+    }
+
+    // Cherche le compte gardé.
     public Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         lock (pendingChangesLock)
         {
-            userRowVersionAtRead = store.UserRowVersion;
             var user = SavedUsers.SingleOrDefault(saved => saved.Id == userId);
 
             // Une transaction annulée remet aussi le compte comme il était, par exemple le dernier mois des suggestions.
@@ -269,12 +278,18 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
         }
     }
 
-    // Note le compte dont la ligne sera réécrite : les conflits de ce faux dépôt sont simulés par ses réglages.
-    public void PrepareUserCheck(User user)
+    // Note l'utilisateur dont le verrou des sacs sera écrit : les conflits de ce faux dépôt sont simulés par ses réglages. Comme la
+    // vraie base, refuse un verrou qui n'a pas été lu.
+    public void PrepareBagsLockCheck(Guid userId)
     {
         lock (pendingChangesLock)
         {
-            checkedUsers.Add(user);
+            if (lockVersionAtRead == null)
+            {
+                throw new InvalidOperationException("Le verrou de l'utilisateur doit être lu avant les contrôles qu'il protège.");
+            }
+
+            checkedLocks.Add(userId);
         }
     }
 
@@ -323,15 +338,15 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
             // Un compte changé depuis sa lecture, par exemple le dernier mois des suggestions, est réécrit avec sa version,
             // comme un compte contrôlé.
             var changedUser = readUsers.FindChangedSinceRead((copy, current) => copy.LastSuggestionMonth != current.LastSuggestionMonth);
-            var isUserWritten = checkedUsers.Count > 0 || changedUser != null;
+            var isUserWritten = checkedLocks.Count > 0 || changedUser != null;
             var isWriting = preparedBags.Count > 0
                 || preparedMovements.Count > 0
                 || preparedDeletions.Count > 0
                 || isUserWritten
                 || changedBag != null;
 
-            // Le contrôle de la ligne de l'utilisateur échoue si une autre requête l'a écrite depuis sa lecture.
-            if (isUserWritten && userRowVersionAtRead != store.UserRowVersion)
+            // Le contrôle du verrou des sacs échoue si une autre requête l'a écrit depuis sa lecture.
+            if (isUserWritten && lockVersionAtRead != store.BagsLockVersion)
             {
                 return true;
             }
@@ -407,7 +422,7 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
         {
             SavedBags.AddRange(preparedBags);
             SavedMovements.AddRange(preparedMovements);
-            CommittedUserChecks.AddRange(checkedUsers);
+            CommittedLockChecks.AddRange(checkedLocks);
 
             foreach (var deletedBag in preparedDeletions)
             {
@@ -474,9 +489,9 @@ public class FakeBagRepository : IBagRepository, ITransactionalFakeRepository
         preparedBags.Clear();
         preparedMovements.Clear();
         preparedDeletions.Clear();
-        checkedUsers.Clear();
+        checkedLocks.Clear();
         readBags.Clear();
         readUsers.Clear();
-        userRowVersionAtRead = null;
+        lockVersionAtRead = null;
     }
 }

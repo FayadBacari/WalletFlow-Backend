@@ -1,21 +1,24 @@
 using WalletFlow.Api.Configuration;
+using WalletFlow.Application.Security;
 using WalletFlow.Domain.BagsAndSuggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
-using WalletFlow.Infrastructure.BankData;
-using WalletFlow.Infrastructure.Security;
 
 namespace WalletFlow.Tests.Api;
 
 // Vérifie les délais de l'en-tête Retry-After : chacun reste la fenêtre de sa limite, et s'écrit en secondes arrondies au-dessus.
 public class RetryDelaysTests
 {
-    // Chaque délai d'une limite propre à une action reste égal à la fenêtre que compte cette limite.
+    // Chaque délai d'une limite propre à une action reste égal à la fenêtre que compte cette limite : les trois limites par adresse
+    // e-mail partagent le même délai.
     [Fact]
     public void EachDelayIsTheWindowOfItsLimit()
     {
-        Assert.Equal(InMemoryEmailAddressRequestLimiter.CountingWindow, RetryDelays.PerEmailAddress);
-        Assert.Equal(InMemoryDataExportLimiter.Window, RetryDelays.DataExport);
-        Assert.Equal(InMemoryBankUpdateLimiter.UpdateInterval, RetryDelays.BankUpdate);
+        Assert.Equal(AttemptLimits.SignupPerEmailAddress.Window, RetryDelays.PerEmailAddress);
+        Assert.Equal(AttemptLimits.RecoveryPerEmailAddress.Window, RetryDelays.PerEmailAddress);
+        Assert.Equal(AttemptLimits.EmailChangePerNewAddress.Window, RetryDelays.PerEmailAddress);
+        Assert.Equal(AttemptLimits.DataExportPerUser.Window, RetryDelays.DataExport);
+        Assert.Equal(AttemptLimits.BankUpdatePerUser.Window, RetryDelays.BankUpdate);
+        Assert.Equal(AttemptLimits.PasswordCheckPerAccount.Window, RetryDelays.PasswordChecks);
         Assert.Equal(SupportRules.RequestDay, RetryDelays.SupportRequests);
         Assert.Equal(BagRules.MovementDay, RetryDelays.BagMovements);
     }

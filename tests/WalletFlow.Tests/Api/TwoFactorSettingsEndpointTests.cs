@@ -318,9 +318,9 @@ public class TwoFactorSettingsEndpointTests
     [Fact]
     public void LimitOfTheSettingsRequestsIsWrittenWithItsExactValues()
     {
-        var settingsLimit = RateLimitingConfiguration.CreateTwoFactorSettingsLimit();
+        var settingsLimit = RateLimitingConfiguration.TwoFactorSettingsLimit;
 
-        Assert.Equal(10, settingsLimit.PermitLimit);
+        Assert.Equal(10, settingsLimit.Maximum);
         Assert.Equal(TimeSpan.FromHours(1), settingsLimit.Window);
     }
 

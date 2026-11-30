@@ -35,9 +35,13 @@ public class FakeBankConnectionRepository : IBankConnectionRepository, ITransact
 
         public Guid? FailingConnectionId { get; set; } = null;
 
+        public bool FailsWhenCheckingAccounts { get; set; } = false;
+
         public bool FailsWhenListingRevocations { get; set; } = false;
 
         public List<User> Users { get; set; } = new List<User>();
+
+        public Dictionary<Guid, DateTime> BackgroundUpdateStarts { get; } = new Dictionary<Guid, DateTime>();
     }
 
     private readonly List<BankConnection> preparedConnections = new List<BankConnection>();
@@ -95,6 +99,13 @@ public class FakeBankConnectionRepository : IBankConnectionRepository, ITransact
     {
         get => store.FailingConnectionId;
         set => store.FailingConnectionId = value;
+    }
+
+    // Simule une panne de la base quand un compte reçu est cherché dans les autres connexions de l'utilisateur.
+    public bool FailsWhenCheckingAccounts
+    {
+        get => store.FailsWhenCheckingAccounts;
+        set => store.FailsWhenCheckingAccounts = value;
     }
 
     // Simule une panne de la base au moment de lister les connexions à révoquer.
@@ -202,9 +213,42 @@ public class FakeBankConnectionRepository : IBankConnectionRepository, ITransact
         }
     }
 
+    // Vrai si cette connexion est enregistrée et appartient à cet utilisateur, comme le vérifie la clé étrangère
+    // fk_autorisation_connexion de la vraie base.
+    public bool HasConnectionOf(Guid connectionId, Guid userId)
+    {
+        lock (pendingChangesLock)
+        {
+            return SavedConnections.Any(connection => connection.Id == connectionId && connection.UserId == userId);
+        }
+    }
+
+    // Note le départ d'une mise à jour en arrière-plan comme la vraie base : seulement pour une connexion qui existe, et dont le
+    // départ précédent date d'au moins 6 heures.
+    public Task<bool> TryStartBackgroundUpdateAsync(Guid connectionId, DateTime now, CancellationToken cancellationToken = default)
+    {
+        lock (pendingChangesLock)
+        {
+            if (!SavedConnections.Any(connection => connection.Id == connectionId)
+                || (store.BackgroundUpdateStarts.TryGetValue(connectionId, out var previousStart)
+                    && previousStart > now - BankConnectionRules.BackgroundUpdateInterval))
+            {
+                return Task.FromResult(false);
+            }
+
+            store.BackgroundUpdateStarts[connectionId] = now;
+            return Task.FromResult(true);
+        }
+    }
+
     // Cherche ce compte dans les autres connexions de l'utilisateur.
     public Task<bool> IsAccountConnectedElsewhereAsync(Guid userId, string stableId, Guid? exceptConnectionId, CancellationToken cancellationToken = default)
     {
+        if (FailsWhenCheckingAccounts)
+        {
+            throw new InvalidOperationException("Base en panne pour ce test.");
+        }
+
         lock (pendingChangesLock)
         {
             var isConnected = SavedAccounts.Any(account =>

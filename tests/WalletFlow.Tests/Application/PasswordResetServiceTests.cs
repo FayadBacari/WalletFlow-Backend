@@ -35,8 +35,7 @@ public class PasswordResetServiceTests
             emailRequests,
             new DatabaseChangesSavingService(new FakeDatabaseUnitOfWork(accountRepository, sessionRepository, securityEventRepository, emailRequests)),
             new SecurityJournalService(securityEventRepository, clock),
-            passwordHasher,
-            breachedPasswordChecker,
+            new NewPasswordPolicy(passwordHasher, breachedPasswordChecker),
             new FakeSecureTokenGenerator(),
             clock);
     }
@@ -394,7 +393,7 @@ public class PasswordResetServiceTests
         var alert = Assert.Single(emailRequests.SavedRequests);
         Assert.Equal(EmailRequestType.PasswordChange, alert.Type);
         Assert.Equal(account.Id, alert.UserId);
-        Assert.Equal(IpAddress, alert.IpAddress);
+        Assert.Null(alert.IpAddress);
         Assert.Null(alert.EmailAddress);
         Assert.Equal(clock.GetUtcNow().UtcDateTime, alert.RequestedAt);
     }

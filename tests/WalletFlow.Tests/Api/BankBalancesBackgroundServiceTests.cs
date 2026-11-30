@@ -40,6 +40,7 @@ public sealed class BankBalancesBackgroundServiceTests : IDisposable
     {
         return new BankBalancesBackgroundService(
             api.Services.GetRequiredService<IServiceScopeFactory>(),
+            new FakeBackgroundTaskLocks(),
             api.Clock,
             new BackgroundTaskHealth(),
             new Logger<BankBalancesBackgroundService>(loggerFactory));

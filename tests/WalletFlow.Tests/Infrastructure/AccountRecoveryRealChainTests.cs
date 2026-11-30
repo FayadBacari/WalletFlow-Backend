@@ -13,6 +13,9 @@ using WalletFlow.Infrastructure.Security;
 using WalletFlow.Tests.Fakes;
 using static WalletFlow.Tests.Api.RegistrationRequestTestValues;
 using static WalletFlow.Tests.Infrastructure.LocalTestDatabase;
+using WalletFlow.Infrastructure.Persistence.Waiting;
+using WalletFlow.Application.TwoFactorAuthentication;
+using WalletFlow.Application.UserAccounts;
 
 namespace WalletFlow.Tests.Infrastructure;
 
@@ -60,16 +63,15 @@ public class AccountRecoveryRealChainTests
             CreateSecurityJournal(databaseContext, clock),
             CreateEmailRequestRepository(databaseContext),
             passwordHasher,
-            tokenGenerator,
-            new InMemoryWaitingLoginStore(clock),
+            new WaitingLogins(new DatabaseWaitingLoginStore(databaseContext, clock), tokenGenerator),
             new UserSessionOpeningService(
                 new UserAccountRepository(databaseContext),
                 new UserSessionRepository(databaseContext),
-                new TwoFactorAuthenticationRepository(databaseContext),
                 CreateEmailRequestRepository(databaseContext),
                 CreateSavingService(databaseContext),
                 CreateSecurityJournal(databaseContext, clock),
                 tokenGenerator,
+                new TwoFactorRecheck(new TwoFactorAuthenticationRepository(databaseContext), CreateEmailRequestRepository(databaseContext), new AesGcmTotpSecretProtector(TwoFactorTestTools.CreateEncryptionKey())),
                 clock),
             clock);
 
@@ -104,24 +106,7 @@ public class AccountRecoveryRealChainTests
     {
         foreach (var request in await FindRequestsOfThisTestAsync(databaseContext))
         {
-            var accountRepository = new UserAccountRepository(databaseContext);
-            var websiteSettings = new PublicWebsiteSettings("https://walletflow.test");
-            var processingService = new EmailRequestProcessingService(
-                CreateEmailRequestRepository(databaseContext),
-                new EntityFrameworkDatabaseUnitOfWork(databaseContext),
-                CreateSecurityJournal(databaseContext, clock),
-                emailSender,
-                new LinkEmailPreparation(
-                    accountRepository, tokenGenerator, new FrenchAccountRecoveryEmails(), new FrenchAccountChangeEmails(), websiteSettings, clock),
-                new NoticeEmailPreparation(accountRepository, new FrenchSecurityAlertEmails(), new FrenchAccountChangeEmails(), websiteSettings),
-                new AlertAndSupportEmailPreparation(
-                    accountRepository,
-                    new AlertRepository(databaseContext),
-                    new FrenchAlertEmails(),
-                    new SupportRequestRepository(databaseContext),
-                    new FrenchSupportEmails(),
-                    websiteSettings),
-                clock);
+            var processingService = RealEmailQueue.CreateProcessingService(databaseContext, emailSender, tokenGenerator, clock);
 
             await processingService.ProcessAsync(request.Id);
             databaseContext.ChangeTracker.Clear();
@@ -132,7 +117,7 @@ public class AccountRecoveryRealChainTests
     private async Task RequestRecoveryAsync(WalletFlowDatabaseContext databaseContext, string emailAddress)
     {
         var recoveryRequestService = new PasswordRecoveryRequestService(
-            new InMemoryPasswordRecoveryRequestLimiter(clock),
+            new DatabaseAttemptCounter(databaseContext, clock),
             CreateEmailRequestRepository(databaseContext),
             CreateSavingService(databaseContext),
             clock);
@@ -161,8 +146,7 @@ public class AccountRecoveryRealChainTests
             CreateEmailRequestRepository(databaseContext),
             CreateSavingService(databaseContext),
             CreateSecurityJournal(databaseContext, clock),
-            passwordHasher,
-            new FakeBreachedPasswordChecker(),
+            new NewPasswordPolicy(passwordHasher, new FakeBreachedPasswordChecker()),
             tokenGenerator,
             clock);
 
@@ -422,6 +406,6 @@ public class AccountRecoveryRealChainTests
         Assert.Equal(EmailRequestType.PasswordChange, alert.Type);
         Assert.Equal(accountId, alert.UserId);
         Assert.Null(alert.EmailAddress);
-        Assert.Equal(IpAddress, alert.IpAddress);
+        Assert.Null(alert.IpAddress);
     }
 }

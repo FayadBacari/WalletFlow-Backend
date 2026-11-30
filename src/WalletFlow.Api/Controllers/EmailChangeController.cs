@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.AccountSettings;
 
 namespace WalletFlow.Api.Controllers;
@@ -30,7 +30,7 @@ public class EmailChangeController : ControllerBase
     // POST api/account/email : le mot de passe, et le code si la double authentification est activée, demandent une nouvelle adresse.
     // L'adresse ne change qu'une fois le lien ouvert et le mot de passe saisi de nouveau (voir EmailChangeConfirmationController).
     [HttpPost("email")]
-    [EnableRateLimiting(RateLimitingConfiguration.EmailChangePolicy)]
+    [RouteLimit(RateLimitingConfiguration.EmailChangePolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.ServerBusyDescription)]
@@ -54,6 +54,11 @@ public class EmailChangeController : ControllerBase
         if (result is EmailChangeRequestResult.TooManyRequests)
         {
             return this.AnswerTooManyRequests(RetryDelays.PerEmailAddress);
+        }
+
+        if (result is EmailChangeRequestResult.TooManyPasswordChecks)
+        {
+            return this.AnswerTooManyRequests(RetryDelays.PasswordChecks);
         }
 
         return AnswerRefusal(result);

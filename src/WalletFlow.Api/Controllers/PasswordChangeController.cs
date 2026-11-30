@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.AccountSettings;
 
 namespace WalletFlow.Api.Controllers;
@@ -27,7 +27,7 @@ public class PasswordChangeController : ControllerBase
 
     // POST api/account/password : le mot de passe actuel, et le code si la double authentification est activée, changent le mot de passe.
     [HttpPost("password")]
-    [EnableRateLimiting(RateLimitingConfiguration.PasswordChangePolicy)]
+    [RouteLimit(RateLimitingConfiguration.PasswordChangePolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.ServerBusyDescription)]
@@ -48,6 +48,11 @@ public class PasswordChangeController : ControllerBase
             // La session en cours continue avec son nouvel identifiant : une copie volée de l'ancien cookie ne sert plus (SS §3).
             Response.Cookies.Append(SessionCookiesConfiguration.SessionCookieName, changed.SessionToken, SessionCookiesConfiguration.CreateSessionCookieOptions());
             return Ok(new MessageResponse(PasswordChangedMessage));
+        }
+
+        if (result is PasswordChangeResult.TooManyPasswordChecks)
+        {
+            return this.AnswerTooManyRequests(RetryDelays.PasswordChecks);
         }
 
         if (result is PasswordChangeResult.NewPasswordBreaksRules)

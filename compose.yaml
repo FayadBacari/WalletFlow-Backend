@@ -1,7 +1,53 @@
+# Lance WalletFlow sur une machine de développement : une base PostgreSQL 18 qui reçoit toutes les migrations à son premier
+# démarrage (database/docker/10-migrations.sh), et l'image de l'API, en mode développement. Les e-mails sont écrits dans
+# /tmp/courriels du conteneur (docker compose exec walletflow-backend ls /tmp/courriels), la banque répond 503 tant qu'Enable Banking n'est pas configuré, et Docker sonde l'API par son
+# port de santé, qui n'est pas publié.
+#
+# Les secrets viennent des variables d'environnement, ou d'un fichier .env ignoré par Git, jamais de ce fichier (SS §7) :
+#   POSTGRES_PASSWORD                  le compte administrateur de la base ;
+#   WALLETFLOW_APP_PASSWORD            le rôle walletflow_app, qu'utilise l'API ;
+#   TWO_FACTOR_SECRET_ENCRYPTION_KEY   la clé des secrets de double authentification, 32 octets en base64
+#                                      (openssl rand -base64 32).
+#
+# Les routes de l'API ne répondent qu'en HTTPS (SS §7) : l'image sert HTTP, pour un proxy inverse qui assure le HTTPS. Sans proxy,
+# seuls les points de santé répondent ; pour travailler sur l'API, lance-la avec dotnet run, sur la base de ce fichier
+# (localhost:5432).
 services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: walletflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Donne POSTGRES_PASSWORD}
+      WALLETFLOW_APP_PASSWORD: ${WALLETFLOW_APP_PASSWORD:?Donne WALLETFLOW_APP_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - walletflow-db:/var/lib/postgresql
+      - ./database:/walletflow/database:ro
+      - ./database/docker/10-migrations.sh:/docker-entrypoint-initdb.d/10-migrations.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "walletflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   walletflow-backend:
     image: walletflow-backend
     build:
       context: .
       dockerfile: src/WalletFlow.Api/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__WalletFlowDatabase: Host=db;Port=5432;Database=walletflow;Username=walletflow_app;Password=${WALLETFLOW_APP_PASSWORD:?Donne WALLETFLOW_APP_PASSWORD}
+      TwoFactorSecretEncryptionKey: ${TWO_FACTOR_SECRET_ENCRYPTION_KEY:?Donne TWO_FACTOR_SECRET_ENCRYPTION_KEY}
+      PublicWebsiteAddress: https://localhost:5173
+      AllowedHosts: localhost
+      LocalEmailsFolder: /tmp/courriels
+    ports:
+      - "127.0.0.1:8080:8080"
 
+volumes:
+  walletflow-db:

@@ -77,7 +77,7 @@ public class HttpsOnlyTests
         using var productionApi = new ApiFactoryInProduction();
         var client = CreatePlainHttpClient(productionApi);
 
-        var response = await client.PostAsJsonAsync(RegistrationEndpoint, new { email = "visiteur@exemple.test", password = ValidPassword });
+        var response = await client.PostAsJsonAsync(RegistrationEndpoint, new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         await AssertHttpsRefusalAsync(response);
         Assert.False(response.Headers.Contains("Set-Cookie"));

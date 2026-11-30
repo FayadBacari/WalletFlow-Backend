@@ -87,7 +87,7 @@ public class FakeDatabaseUnitOfWorkTests
         var emailRequests = new FakeEmailRequestRepository(wakeUp);
         var witness = new WakeUpWitness(wakeUp);
         var unitOfWork = new FakeDatabaseUnitOfWork(emailRequests, witness);
-        emailRequests.PrepareRequest(EmailRequest.ForNewDevice(Guid.NewGuid(), IPAddress.Loopback, DateTime.UtcNow));
+        emailRequests.PrepareRequest(EmailRequest.ForNewDevice(Guid.NewGuid(), DateTime.UtcNow));
 
         Assert.True(await unitOfWork.TrySaveChangesAsync());
 

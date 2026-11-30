@@ -6,4 +6,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <!-- Les valeurs « init » des entités sont internes : seuls EF Core, par réflexion, et les tests, qui préparent ainsi des
+       données déjà enregistrées, les donnent. Le code de l'application crée chaque entité par son constructeur, qui la vérifie. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="WalletFlow.Tests" />
+  </ItemGroup>
+
 </Project>

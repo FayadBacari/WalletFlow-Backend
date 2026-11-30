@@ -1,3 +1,4 @@
+using System.Net;
 using WalletFlow.Application.AccountDeletion;
 using WalletFlow.Application.TwoFactorAuthentication;
 using WalletFlow.Application.UserSessions;
@@ -80,7 +81,7 @@ public class AccountDeletionServiceTests
         Assert.Equal("session-autre", Assert.Single(tools.SessionRepository.SavedSessions).Id);
         Assert.Equal("lien-autre", Assert.Single(tools.AccountRepository.SavedEmailTokens).TokenHash);
         var email = Assert.Single(tools.EmailRequests.SavedRequests);
-        Assert.Equal((EmailRequestType.DeletionRequest, (Guid?)account.Id, IpAddress), (email.Type, email.UserId, email.IpAddress));
+        Assert.Equal((EmailRequestType.DeletionRequest, (Guid?)account.Id, (IPAddress?)null), (email.Type, email.UserId, email.IpAddress));
         Assert.Equal(new List<string> { "session-banque" }, tools.BankProvider.RevokedSessions);
         Assert.Equal((BankConnectionStatus.Expired, BankConnectionStatus.Active), (connection.Status, otherConnection.Status));
         Assert.Single(Events(SecurityEventType.DeletionRequest), securityEvent =>

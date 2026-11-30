@@ -7,7 +7,8 @@ namespace WalletFlow.Application.UserSessions;
 public class SuccessfulLogin
 {
     public required Guid AccountId { get; init; }
-    public required string PasswordHash { get; init; }
+    // L'empreinte du mot de passe vérifié (voir PasswordHashFingerprint) : l'enregistrement contrôle qu'il n'a pas changé.
+    public required string PasswordFingerprint { get; init; }
     public string? EncryptedTotpSecret { get; init; }
     public Guid? BackupCodeId { get; init; }
     public long? AuthenticatorStep { get; init; }

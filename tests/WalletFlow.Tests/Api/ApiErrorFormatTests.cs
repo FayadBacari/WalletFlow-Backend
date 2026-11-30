@@ -76,12 +76,12 @@ public class ApiErrorFormatTests
         {
             await client.PostAsJsonAsync(
                 RegistrationEndpoint,
-                new { email = "visiteur" + registrationNumber + "@exemple.test", password = ValidPassword });
+                new { email = "visiteur" + registrationNumber + "@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
         }
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur6@exemple.test", password = ValidPassword });
+            new { email = "visiteur6@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         await AssertFrenchProblemTitleAsync(response, HttpStatusCode.TooManyRequests, "Trop de demandes. Réessaie plus tard.");
         await TooManyRequestsAssertions.AssertTooManyRequestsWithinAsync(response, TimeSpan.FromHours(1));
@@ -94,7 +94,7 @@ public class ApiErrorFormatTests
         using var productionApi = new ApiFactoryInProduction();
         var client = productionApi.CreateClient();
 
-        var refused = await client.PostAsJsonAsync(RegistrationEndpoint, new { email = "sans-arobase", password = ValidPassword });
+        var refused = await client.PostAsJsonAsync(RegistrationEndpoint, new { email = "sans-arobase", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
         var unknown = await client.GetAsync("/api/adresse-inconnue");
 
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
@@ -112,7 +112,7 @@ public class ApiErrorFormatTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword });
+            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         await AssertFrenchProblemTitleAsync(response, HttpStatusCode.InternalServerError, "Une erreur est survenue. Réessaie plus tard.");
     }
@@ -126,7 +126,7 @@ public class ApiErrorFormatTests
 
         var response = await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = "adresse-sans-arobase", password = ValidPassword });
+            new { email = "adresse-sans-arobase", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
 
         var responseText = await AssertFrenchProblemTitleAsync(response, HttpStatusCode.BadRequest, ApiErrorConfiguration.RefusedRequestTitle);
         var errors = JsonDocument.Parse(responseText).RootElement.GetProperty("errors");

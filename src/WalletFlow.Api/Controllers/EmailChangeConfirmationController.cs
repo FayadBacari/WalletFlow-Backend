@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
+using WalletFlow.Api.Filters;
 using WalletFlow.Application.AccountSettings;
 
 namespace WalletFlow.Api.Controllers;
@@ -27,7 +27,7 @@ public class EmailChangeConfirmationController : ControllerBase
 
     // POST api/account/confirm-email-change : le jeton du lien et le mot de passe confirment la nouvelle adresse.
     [HttpPost("confirm-email-change")]
-    [EnableRateLimiting(RateLimitingConfiguration.EmailChangeLinkPolicy)]
+    [RouteLimit(RateLimitingConfiguration.EmailChangeLinkPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]

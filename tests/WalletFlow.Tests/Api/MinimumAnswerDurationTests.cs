@@ -41,7 +41,7 @@ public class MinimumAnswerDurationTests
     {
         return await client.PostAsJsonAsync(
             RegistrationEndpoint,
-            new { email = emailAddress, password = ValidPassword });
+            new { email = emailAddress, password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
     }
 
     [Fact]

@@ -56,7 +56,7 @@ public class ResourceOwnershipRepository : IResourceOwnershipRepository
                         connection => connection.Id,
                         (account, connection) => (Guid?)connection.UserId)
                     .SingleOrDefaultAsync(cancellationToken);
-            default:
+            case OwnedResource.Transaction:
                 return await databaseContext.BankTransactions.AsNoTracking()
                     .Where(transaction => transaction.Id == resourceId)
                     .Join(
@@ -70,6 +70,9 @@ public class ResourceOwnershipRepository : IResourceOwnershipRepository
                         connection => connection.Id,
                         (connectionId, connection) => (Guid?)connection.UserId)
                     .SingleOrDefaultAsync(cancellationToken);
+            default:
+                // Une nouvelle ressource doit avoir sa propre lecture : elle ne passe jamais pour une opération.
+                throw new ArgumentOutOfRangeException(nameof(resource), "Cette ressource n'a pas de propriétaire connu.");
         }
     }
 }

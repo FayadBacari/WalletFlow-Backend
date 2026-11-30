@@ -24,5 +24,7 @@ public static class EmailRequestTypeDatabaseCodes
                 { EmailRequestType.DeletionRequest, "demande_suppression" },
                 { EmailRequestType.DeletionCancellation, "annulation_suppression" },
                 { EmailRequestType.AccountErasure, "effacement_compte" },
+                { EmailRequestType.SignupConfirmationLink, "lien_inscription" },
+                { EmailRequestType.SignupAttemptNotice, "avis_inscription" },
             });
 }

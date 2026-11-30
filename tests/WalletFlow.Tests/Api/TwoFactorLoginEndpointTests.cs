@@ -416,9 +416,9 @@ public class TwoFactorLoginEndpointTests
     [Fact]
     public void LimitOfTheCodeAttemptsIsWrittenWithItsExactValues()
     {
-        var codeLimit = RateLimitingConfiguration.CreateTwoFactorCodeLimit();
+        var codeLimit = RateLimitingConfiguration.TwoFactorCodeLimit;
 
-        Assert.Equal(10, codeLimit.PermitLimit);
+        Assert.Equal(10, codeLimit.Maximum);
         Assert.Equal(TimeSpan.FromMinutes(1), codeLimit.Window);
     }
 

@@ -127,6 +127,28 @@ public class TransactionRepositoryTests
         Assert.Equal(items.Select(item => item.Date).OrderByDescending(date => date).ToList(), items.Select(item => item.Date).ToList());
     }
 
+    // SS §6 : le total s'arrête à 10 001, une de plus que les 200 pages : une page ne fait jamais compter toutes les opérations
+    // d'un utilisateur qui en a beaucoup.
+    [Fact]
+    public async Task TotalStopsJustAfterWhatThePagesCanShow()
+    {
+        await using var databaseContext = CreateDatabaseContext();
+        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
+        var user = await SaveAccountAsync(databaseContext, "test-operations-total@exemple.test");
+        var (_, account) = await SaveConnectionAsync(databaseContext, user.Id, "stable-1");
+        var others = await FindCategoryAsync(databaseContext, user.Id, "Autres");
+        await databaseContext.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO transaction (id_transaction_externe, date_transaction, libelle_transaction, montant_transaction, id_compte, id_categorie)
+            SELECT 'masse-' || n, {Today}, 'CB MASSE', -100, {account.Id}, {others.Id}
+            FROM generate_series(1, {TransactionSearchService.MaximumTotalCount + 4}) AS n
+            """);
+
+        var page = await new TransactionRepository(databaseContext).SearchAsync(user.Id, Search(page: TransactionSearchService.MaximumPage));
+
+        Assert.Equal(TransactionSearchService.MaximumTotalCount, page.TotalCount);
+        Assert.Equal(TransactionSearchService.PageSize, page.Items.Count);
+    }
+
     // SS §4 : l'opération d'un autre utilisateur n'est jamais trouvée, ni lue, ni cherchée.
     [Fact]
     public async Task OperationOfAnotherUserIsNeverFound()
@@ -186,8 +208,8 @@ public class TransactionRepositoryTests
         var ownerLeisure = await FindCategoryAsync(databaseContext, owner.Id, "Loisirs");
         var strangerLeisure = await FindCategoryAsync(databaseContext, stranger.Id, "Loisirs");
         databaseContext.CategorizationRules.AddRange(
-            new CategorizationRule { Label = "CB CARREFOUR", CategoryId = ownerLeisure.Id },
-            new CategorizationRule { Label = "CB SNCF", CategoryId = strangerLeisure.Id });
+            new CategorizationRule { Label = "CB CARREFOUR", CategoryId = ownerLeisure.Id, UserId = ownerLeisure.UserId },
+            new CategorizationRule { Label = "CB SNCF", CategoryId = strangerLeisure.Id, UserId = strangerLeisure.UserId });
         await databaseContext.SaveChangesAsync();
         databaseContext.ChangeTracker.Clear();
         var repository = new TransactionRepository(databaseContext);
@@ -360,7 +382,7 @@ public class TransactionRepositoryTests
             var user = await SaveAccountAsync(setupContext, email);
             var leisure = await FindCategoryAsync(setupContext, user.Id, "Loisirs");
             await using var ruleContext = CreateDatabaseContext();
-            new TransactionRepository(ruleContext).PrepareRule(new CategorizationRule { Label = "CB CARREFOUR", CategoryId = leisure.Id });
+            new TransactionRepository(ruleContext).PrepareRule(new CategorizationRule { Label = "CB CARREFOUR", CategoryId = leisure.Id, UserId = leisure.UserId });
 
             await using var deletionContext = CreateDatabaseContext();
             Assert.True(await new CategoryRepository(deletionContext).DeleteAsync(user.Id, leisure.Id));

@@ -4,20 +4,23 @@ namespace WalletFlow.Api.BackgroundTasks;
 
 // Tâche de fond : toutes les heures, calcule les suggestions du mois évalué de chaque utilisateur qui les attend (GR Sacs),
 // à partir du 5 du mois suivant, avec l'alerte « nouvelle suggestion ». Chaque calcul a son propre accès à la base :
-// celui qui échoue va au journal technique, sans arrêter les autres, et sera refait au passage suivant.
+// celui qui échoue va au journal technique, sans arrêter les autres, et sera refait au passage suivant. Chaque passage efface
+// aussi les suggestions ignorées dont la pause de 30 jours est finie (DD §8).
 public class SuggestionsBackgroundService : RecurringBackgroundService
 {
     public static readonly TimeSpan PassInterval = TimeSpan.FromHours(1);
 
     private readonly ILogger<SuggestionsBackgroundService> logger;
 
-    // Reçoit de quoi créer un accès à la base pour chaque étape, l'horloge, le bilan de santé des tâches et le journal technique.
+    // Reçoit de quoi créer un accès à la base pour chaque étape, les verrous des tâches, l'horloge, le bilan de santé des tâches
+    // et le journal technique.
     public SuggestionsBackgroundService(
         IServiceScopeFactory scopeFactory,
+        IBackgroundTaskLocks locks,
         TimeProvider clock,
         BackgroundTaskHealth health,
         ILogger<SuggestionsBackgroundService> logger)
-        : base(scopeFactory, clock, PassInterval, health)
+        : base(scopeFactory, locks, clock, PassInterval, health)
     {
         this.logger = logger;
     }
@@ -29,6 +32,8 @@ public class SuggestionsBackgroundService : RecurringBackgroundService
         DateOnly month;
         Guid? lastUserId = null;
         var calculatedCount = 0;
+
+        await TryDeleteEndedPausesAsync(cancellationToken);
 
         try
         {
@@ -73,6 +78,20 @@ public class SuggestionsBackgroundService : RecurringBackgroundService
         }
 
         logger.LogInformation("{NombreDUtilisateurs} calcul(s) de suggestions fait(s) en arrière-plan.", calculatedCount);
+    }
+
+    // Efface les suggestions ignorées dont la pause est finie. Une panne va au journal technique, et les calculs ont lieu quand même.
+    private async Task TryDeleteEndedPausesAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var deletedCount = await RunInScopeAsync<SuggestionCalculationService, int>(service => service.DeleteEndedPausesAsync(cancellationToken), cancellationToken);
+            logger.LogInformation("{NombreDeSuggestions} suggestion(s) ignorée(s) effacée(s) à la fin de leur pause.", deletedCount);
+        }
+        catch (Exception exception) when (!ShutdownCancellation.IsShutdown(exception, cancellationToken))
+        {
+            logger.LogError(exception, "L'effacement des suggestions ignorées a échoué.");
+        }
     }
 
     // Calcule le mois de cet utilisateur. Une panne va au journal technique, et le passage continue avec le suivant.

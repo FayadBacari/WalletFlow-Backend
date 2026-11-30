@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Emails;
+using WalletFlow.Application.Security;
 using WalletFlow.Tests.Api;
 using WalletFlow.Tests.Fakes;
 using WalletFlow.Tests.Infrastructure;
@@ -37,6 +38,10 @@ public class ApiFactoryWithRealDatabase : WebApplicationFactory<Program>
         {
             services.AddSingleton<IEmailSender>(EmailSender);
             services.AddSingleton<IBankDataProvider>(BankProvider);
+
+            // Les limites de débit comptent en mémoire, pour cette seule API : en base, les essais de tous les tests, venus de la
+            // même adresse, s'additionneraient d'un lancement à l'autre. Le vrai compteur a ses propres tests, sur la vraie base.
+            services.AddSingleton<IAttemptCounter>(new FakeAttemptCounter(TimeProvider.System));
 
             // Un test peut donner une adresse IP à ses requêtes, pour la retrouver dans le vrai journal.
             services.AddSingleton<IStartupFilter, VisitorAddressStartupFilter>();

@@ -358,7 +358,7 @@ public class PasswordRecoveryEndpointTests
         {
             var response = await browserClient.PostAsync(
                 RegistrationEndpoint,
-                new StringContent("{\"email\":\"victime@exemple.test\",\"password\":\"" + ValidPassword + "\"}", Encoding.UTF8, "application/json"));
+                new StringContent("{\"email\":\"victime@exemple.test\",\"password\":\"" + ValidPassword + "\",\"acceptsTerms\":true,\"confirmsAdult\":true}", Encoding.UTF8, "application/json"));
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
 
@@ -416,9 +416,9 @@ public class PasswordRecoveryEndpointTests
     [Fact]
     public void RecoveryLimitIsExactlyTenRequestsPerHour()
     {
-        var recoveryLimit = RateLimitingConfiguration.CreateAccountRecoveryLimit();
+        var recoveryLimit = RateLimitingConfiguration.PasswordRecoveryLimit;
 
-        Assert.Equal(10, recoveryLimit.PermitLimit);
+        Assert.Equal(10, recoveryLimit.Maximum);
         Assert.Equal(TimeSpan.FromHours(1), recoveryLimit.Window);
     }
 

@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using WalletFlow.Api.BackgroundTasks;
 using WalletFlow.Infrastructure.Persistence;
 using WalletFlow.Tests.Api;
 
@@ -40,16 +41,16 @@ public class DatabaseConnectionStringTests
         Assert.Equal(SslMode.VerifyFull, prepared.SslMode);
     }
 
-    // L'API branche la chaîne préparée sur EF Core comme sur le verrou de l'instance unique.
+    // L'API branche la chaîne préparée sur EF Core comme sur les verrous des tâches de fond.
     [Fact]
     public void ApiConnectsWithoutGssEncryption()
     {
         using var api = new ApiFactoryWithFakes();
         using var scope = api.Services.CreateScope();
-        var lockField = typeof(SingleInstanceLock).GetField("connectionString", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var lockField = typeof(DatabaseBackgroundTaskLocks).GetField("connectionString", BindingFlags.NonPublic | BindingFlags.Instance)!;
 
         var databaseConnection = scope.ServiceProvider.GetRequiredService<WalletFlowDatabaseContext>().Database.GetConnectionString();
-        var lockConnection = (string)lockField.GetValue(api.Services.GetRequiredService<SingleInstanceLock>())!;
+        var lockConnection = (string)lockField.GetValue(api.Services.GetRequiredService<DatabaseBackgroundTaskLocks>())!;
 
         Assert.Equal(GssEncryptionMode.Disable, new NpgsqlConnectionStringBuilder(databaseConnection).GssEncryptionMode);
         Assert.Equal(GssEncryptionMode.Disable, new NpgsqlConnectionStringBuilder(lockConnection).GssEncryptionMode);

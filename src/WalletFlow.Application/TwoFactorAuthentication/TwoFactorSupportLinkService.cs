@@ -18,10 +18,8 @@ namespace WalletFlow.Application.TwoFactorAuthentication;
 public class TwoFactorSupportLinkService
 {
     private readonly IUserAccountRepository accountRepository;
-    private readonly ITwoFactorAuthenticationRepository twoFactorRepository;
     private readonly IUserSessionRepository sessionRepository;
-    private readonly ISecurityEventRepository securityEvents;
-    private readonly IEmailRequestRepository emailRequests;
+    private readonly TwoFactorRemoval twoFactorRemoval;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
     private readonly IPasswordHasher passwordHasher;
@@ -31,10 +29,8 @@ public class TwoFactorSupportLinkService
     // Reçoit les outils dont la désactivation a besoin.
     public TwoFactorSupportLinkService(
         IUserAccountRepository accountRepository,
-        ITwoFactorAuthenticationRepository twoFactorRepository,
         IUserSessionRepository sessionRepository,
-        ISecurityEventRepository securityEvents,
-        IEmailRequestRepository emailRequests,
+        TwoFactorRemoval twoFactorRemoval,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
         IPasswordHasher passwordHasher,
@@ -42,10 +38,8 @@ public class TwoFactorSupportLinkService
         TimeProvider clock)
     {
         this.accountRepository = accountRepository;
-        this.twoFactorRepository = twoFactorRepository;
         this.sessionRepository = sessionRepository;
-        this.securityEvents = securityEvents;
-        this.emailRequests = emailRequests;
+        this.twoFactorRemoval = twoFactorRemoval;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
         this.passwordHasher = passwordHasher;
@@ -111,7 +105,7 @@ public class TwoFactorSupportLinkService
             return PreparedChanges<PasswordTry>.NothingToSave(PasswordTry.Refused(new TwoFactorSupportLinkResult.LinkNoLongerValid()));
         }
 
-        if (!await IsPasswordOldEnoughAsync(account.Id, now, cancellationToken))
+        if (!await securityJournal.IsPasswordOldEnoughForSupportLinkAsync(account.Id, cancellationToken))
         {
             return PreparedChanges<PasswordTry>.NothingToSave(PasswordTry.Refused(new TwoFactorSupportLinkResult.PasswordChangedRecently()));
         }
@@ -141,27 +135,16 @@ public class TwoFactorSupportLinkService
             || account == null
             || account.PasswordHash != attempt.PasswordHash
             || !account.IsTwoFactorEnabled
-            || !await IsPasswordOldEnoughAsync(account.Id, now, cancellationToken))
+            || !await securityJournal.IsPasswordOldEnoughForSupportLinkAsync(account.Id, cancellationToken))
         {
             return PreparedChanges<bool>.NothingToSave(false);
         }
 
-        account.DeactivateTwoFactor();
-        await twoFactorRepository.PrepareBackupCodesRemovalAsync(account.Id, cancellationToken);
+        await twoFactorRemoval.PrepareAsync(account, now, cancellationToken);
         token.MarkAsUsed(now);
         securityJournal.PrepareEvent(SecurityEventType.TwoFactorDeactivation, SecurityEventResult.Success, account.Id, ipAddress);
-        emailRequests.PrepareRequest(EmailRequest.ForTwoFactorDeactivation(account.Id, ipAddress, now));
 
         return PreparedChanges<bool>.SaveThenReturn(true);
-    }
-
-    // Renvoie vrai si le mot de passe du compte n'a pas changé depuis au moins 7 jours, d'après les changements réussis du journal.
-    // Un changement et une réinitialisation écrivent tous les deux un changement de mot de passe réussi.
-    private async Task<bool> IsPasswordOldEnoughAsync(Guid accountId, DateTime now, CancellationToken cancellationToken = default)
-    {
-        var lastPasswordChange = await securityEvents.FindLastSuccessAsync(SecurityEventType.PasswordChange, accountId, cancellationToken);
-
-        return TwoFactorAuthenticationRules.IsPasswordOldEnoughForSupportLink(lastPasswordChange, now);
     }
 
     // Un essai compté : le compte du lien et le mot de passe à vérifier, ou la raison du refus.

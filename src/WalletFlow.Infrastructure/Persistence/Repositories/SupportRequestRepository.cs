@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using WalletFlow.Application.Support;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
+using WalletFlow.Infrastructure.Persistence.Rows;
 
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
@@ -10,25 +11,25 @@ namespace WalletFlow.Infrastructure.Persistence.Repositories;
 public class SupportRequestRepository : ISupportRequestRepository
 {
     private readonly WalletFlowDatabaseContext databaseContext;
+    private readonly UserLockCheck supportLock;
 
     // Reçoit l'accès à la base de la requête en cours.
     public SupportRequestRepository(WalletFlowDatabaseContext databaseContext)
     {
         this.databaseContext = databaseContext;
+        supportLock = new UserLockCheck(databaseContext, UserLockRow.SupportDomain);
     }
 
-    // Lit la ligne de l'utilisateur. Elle est suivie : son contrôle à l'enregistrement en vérifie la version.
-    public async Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken = default)
+    // Lit le verrou du support de l'utilisateur (voir UserLockCheck).
+    public async Task<bool> ReadSupportLockAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        return await databaseContext.Users.SingleOrDefaultAsync(user => user.Id == userId, cancellationToken);
+        return await supportLock.ReadAsync(userId, cancellationToken);
     }
 
-    // La ligne de l'utilisateur sera écrite même si rien n'y a changé : cette écriture contrôle en base sa version,
-    // et elle échoue si une autre requête l'a écrite depuis sa lecture. EF Core n'écrit une ligne que si une colonne
-    // a changé : le compteur d'essais est donc réécrit avec sa propre valeur, comme dans UserAccountRepository.
-    public void PrepareUserCheck(User user)
+    // Prépare l'écriture du verrou du support lu, avec le contrôle de sa version.
+    public void PrepareSupportLockCheck(Guid userId)
     {
-        databaseContext.Entry(user).Property(nameof(User.FailedLoginAttemptCount)).IsModified = true;
+        supportLock.Prepare(userId);
     }
 
     // Compte les demandes de l'utilisateur envoyées depuis ce moment, ce moment compris.

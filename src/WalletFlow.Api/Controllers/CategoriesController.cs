@@ -109,7 +109,7 @@ public class CategoriesController : ControllerBase
 
         if (result is CategoryRenameResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Category, categoryId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Category, categoryId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -148,7 +148,7 @@ public class CategoriesController : ControllerBase
 
         if (result is CategoryBudgetResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Category, categoryId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Category, categoryId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -179,7 +179,7 @@ public class CategoriesController : ControllerBase
 
         if (result is CategoryDeletionResult.NotFound)
         {
-            await RecordForeignAccessAsync(OwnedResource.Category, categoryId, cancellationToken);
+            await RecordForeignAccessAsync(OwnedResource.Category, categoryId);
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
@@ -192,14 +192,13 @@ public class CategoriesController : ControllerBase
     }
 
     // Note au journal si la ressource visée est à un autre utilisateur (SS §11). La réponse reste la même dans tous les cas.
-    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId, CancellationToken cancellationToken = default)
+    private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
             SessionClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
-            resourceId,
-            cancellationToken);
+            resourceId);
     }
 
     // Donne le message d'un nom refusé, sur le champ Name.
@@ -211,7 +210,7 @@ public class CategoriesController : ControllerBase
     }
 
     // Traduit une catégorie en réponse de l'API.
-    private static CategoryResponse CreateResponse(Category category)
+    private static CategoryResponse CreateResponse(CategoryView category)
     {
         return new CategoryResponse(category.Id, category.Name, category.MonthlyBudgetInCents, category.IsOtherCategory);
     }

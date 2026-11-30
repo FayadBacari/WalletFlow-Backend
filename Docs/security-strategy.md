@@ -56,7 +56,7 @@ L'objectif est de fermer tous les axes d'attaque réalistes pour une application
 - Connexion : « Identifiants incorrects », que l'adresse existe ou non (règle de gestion). Le message qui invite à confirmer l'adresse n'apparaît qu'avec le bon mot de passe.
 - Mot de passe oublié : « Si un compte existe avec cette adresse, un e-mail vient d'être envoyé. »
 - Pour la récupération et le déblocage, une panne d'envoi n'est notée que dans le journal technique : l'annoncer révélerait que le compte existe.
-- Inscription : le même message de succès s'affiche, que l'adresse soit libre ou déjà utilisée. Si elle est déjà confirmée, un e-mail prévient son propriétaire. Sinon, l'e-mail contient un nouveau lien de confirmation. Une panne d'envoi donne le même message d'erreur pour toutes les adresses.
+- Inscription : le même message de succès s'affiche, que l'adresse soit libre ou déjà utilisée. Si elle est déjà confirmée, un e-mail prévient son propriétaire. Sinon, l'e-mail contient un nouveau lien de confirmation, qui remplace l'ancien. Cet e-mail part par la file d'e-mails (§9), comme tous les autres : la réponse ne l'attend pas, et une panne du serveur d'e-mails ne la change pas. Chaque réponse de la connexion et de l'inscription dure au moins 500 ms : pour l'inscription, cette durée cache la petite différence d'écriture en base entre une adresse libre, non confirmée ou confirmée.
 - Changement d'adresse : le même message s'affiche, que la nouvelle adresse soit libre ou déjà utilisée. Si elle est déjà utilisée, un e-mail prévient son propriétaire. Les e-mails partent en arrière-plan : une panne d'envoi n'est notée que dans le journal technique.
 - Blocage : le message affiché reste générique. L'information « compte bloqué » n'est envoyée qu'au vrai propriétaire : par l'e-mail de déblocage, et par l'alerte de sécurité sur le canal qu'il a choisi.
 
@@ -85,6 +85,7 @@ Tous les liens (confirmation, récupération, déblocage, changement d'e-mail, d
 - la page de confirmation de l'inscription demande aussi le mot de passe : ouvrir le lien sans le connaître n'active rien ;
 - la page de confirmation d'un changement d'adresse demande aussi le mot de passe : une faute de frappe ne donne pas le compte à un inconnu ;
 - la page de désactivation de la double authentification demande aussi le mot de passe : la boîte mail seule ne suffit pas ;
+- sur ces trois liens, chaque essai du mot de passe compte avant sa vérification, et un lien n'en permet que 5 : celui qui reçoit le lien par erreur ne peut pas essayer des mots de passe pendant toute sa validité ;
 - confirmer une nouvelle adresse annule les liens de récupération, de déblocage et de désactivation de la double authentification encore valables : ils sont partis vers l'ancienne.
 
 | Lien                                  | Durée de validité             |
@@ -104,7 +105,7 @@ Ces actions redemandent le mot de passe, même si l'utilisateur est déjà conne
 
 Si la double authentification est activée, changer de mot de passe ou d'adresse e-mail, télécharger ses données ou supprimer son compte demande aussi un code.
 
-Les mauvais mots de passe saisis ici ne comptent pas pour le blocage du compte : un voleur de session pourrait sinon le bloquer.
+Les mauvais mots de passe saisis ici ne comptent pas pour le blocage du compte : un voleur de session pourrait sinon le bloquer. Ils ont leur propre plafond : 10 vérifications par heure et par compte, toutes ces actions ensemble, comptées avant le calcul, même depuis plusieurs adresses IP. Au-delà, le serveur répond « trop de requêtes » (429).
 
 À la désactivation de la double authentification, un mauvais mot de passe et un mauvais code reçoivent le même message.
 
@@ -164,7 +165,7 @@ Toute donnée est validée **côté serveur**, même si l'interface la valide d�
   - Les infobulles des graphiques sont configurées en texte et non en HTML : beaucoup de bibliothèques de graphiques acceptent le HTML par défaut.
 
 ### Intégrité des montants
-- Les règles sur les sacs (jamais négatif, total ≤ solde total) sont appliquées **par le serveur**, dans la transaction de base de données du déplacement. Elle réécrit la ligne de l'utilisateur en vérifiant sa version : de deux déplacements lancés en même temps, le second échoue et refait ses contrôles. Deux déplacements ne peuvent donc pas contourner la règle.
+- Les règles sur les sacs (jamais négatif, total ≤ solde total) sont appliquées **par le serveur**, dans la transaction de base de données du déplacement. Elle écrit le verrou des sacs de l'utilisateur en vérifiant sa version : de deux déplacements lancés en même temps, le second échoue et refait ses contrôles. Les autres écritures du compte, comme une connexion, ne gênent pas ce verrou. Deux déplacements ne peuvent donc pas contourner la règle.
 - Accepter une suggestion ne crée qu'un seul mouvement, même en cas de double clic.
 
 ### Export de données
@@ -182,7 +183,7 @@ Les valeurs ci-dessous sont des points de départ, à ajuster selon l'usage rée
 |--------------------------------------------------------|------------------------------------------------------------------------------------------|
 | Connexion                                              | 10 essais par minute et par adresse IP, en plus des 5 tentatives par compte              |
 | Inscription                                            | 5 par heure et par adresse IP, 3 par heure et par adresse e-mail                         |
-| Confirmation de l'inscription                          | 10 essais par heure et par adresse IP                                                    |
+| Confirmation de l'inscription                          | 10 essais par heure et par adresse IP, 5 essais du mot de passe par lien                 |
 | Mot de passe oublié                                    | 3 par heure et par adresse e-mail, 10 par heure et par adresse IP                        |
 | Lien de récupération                                   | 10 essais par heure et par adresse IP                                                    |
 | Lien de déblocage                                      | 10 essais par heure et par adresse IP                                                    |
@@ -191,17 +192,22 @@ Les valeurs ci-dessous sont des points de départ, à ajuster selon l'usage rée
 | Changement de mot de passe                             | 10 par heure et par adresse IP                                                           |
 | Changement d'adresse e-mail                            | 3 par heure et par nouvelle adresse, 10 par heure et par adresse IP                      |
 | Suppression du compte                                  | 10 par heure et par adresse IP                                                           |
-| Lien de changement d'adresse                           | 10 essais par heure et par adresse IP                                                    |
-| Lien de désactivation de la double auth.               | 10 essais par heure et par adresse IP                                                    |
+| Lien de changement d'adresse                           | 10 essais par heure et par adresse IP, 5 essais du mot de passe par lien                 |
+| Lien de désactivation de la double auth.               | 10 essais par heure et par adresse IP, 5 essais du mot de passe par lien                 |
+| Mots de passe redemandés (actions sensibles)           | 10 vérifications par heure et par compte, toutes ces actions ensemble                    |
 | Formulaire de support (visiteur)                       | 3 par heure et par adresse IP                                                            |
 | Demande de support (utilisateur)                       | 10 sur 24 heures glissantes, par utilisateur                                             |
 | Téléchargement des données                             | 3 essais par heure et par utilisateur, bons ou mauvais                                   |
 | Mise à jour des comptes                                | 1 par minute et par utilisateur                                                          |
-| Recherche, graphiques, sacs et suggestions             | 60 par minute et par session, toutes ces lectures ensemble                               |
-| Banque : liste, connexion, renouvellement, déconnexion | 20 par heure et par session, toutes ensemble                                             |
+| Recherche, graphiques, sacs et suggestions             | 60 par minute et par utilisateur, toutes ces lectures ensemble                           |
+| Banque : liste, connexion, renouvellement, déconnexion | 20 par heure et par utilisateur, toutes ensemble                                         |
 | Toutes les requêtes                                    | 600 par minute et par adresse IP, en plus des limites ci-dessus                          |
 
-Au-delà de la limite, le serveur répond « trop de requêtes » (429).
+Au-delà de la limite, le serveur répond « trop de requêtes » (429), avec le délai après lequel réessayer (`Retry-After`).
+
+Chaque limite compte dans une fenêtre glissante : à cheval sur deux fenêtres, personne ne passe le double. Les limites des routes et des actions sont gardées en base : toutes les instances de l'API partagent leurs compteurs, et un redémarrage ne les remet pas à zéro. La base ne garde que l'empreinte SHA-256 de la limite et de ce qu'elle compte, jamais l'adresse IP ni l'adresse e-mail. Une limite par adresse IP refuse avant toute lecture de la session ; une limite par utilisateur suit l'utilisateur, même s'il ouvre plusieurs sessions. La limite de toutes les requêtes, elle, est gardée en mémoire par chaque instance, et passe avant toute lecture de la base.
+
+La recherche des opérations et l'historique d'un sac donnent 200 pages de 50 lignes au plus, et leur total s'arrête à 10 001 : une page plus loin, ou un total complet, ferait parcourir à la base des centaines de milliers de lignes à chaque lecture. La mise à jour des comptes demandée par l'utilisateur laisse 40 secondes en tout aux lectures de la banque : une banque lente garde son dernier solde, et la tâche de fond la mettra à jour.
 
 Une adresse IPv6 compte pour tout son bloc /64 : un abonné en reçoit un entier, et pourrait changer d'adresse à chaque requête pour échapper aux limites. Une adresse IPv4 vue en IPv6 redevient une adresse IPv4.
 
@@ -256,11 +262,15 @@ Aucun script tiers (publicité, traceur, outil d'analyse externe) sur les pages 
 - Une alerte envoyée n'est gardée que pour ne pas l'envoyer deux fois : une alerte de budget ou de suggestion est effacée deux mois après son mois, une alerte de sac ou de connexion bancaire part avec eux.
 - Une demande de la file d'e-mails est effacée dès que l'e-mail est parti, ou après son dernier essai raté.
 - Une demande de support est effacée un an après son envoi, avec ses réponses (règle de gestion).
+- Une demande d'e-mail ne garde l'adresse IP de sa requête que pour une récupération du mot de passe, où elle sert au journal ; la base refuse une adresse IP pour tout autre e-mail.
+- Ce qui attend en base n'est gardé que le temps de son attente, puis effacé par une tâche horaire : une connexion qui attend son code (5 minutes), un secret d'activation de la double authentification, chiffré (10 minutes), une autorisation bancaire commencée (15 minutes). Les essais comptés par les limites ne gardent qu'une empreinte, effacée après un jour (§6).
 
 ### Connexion bancaire
 - Le prestataire, Enable Banking, est enregistré auprès de l'autorité financière finlandaise pour lire les comptes (DSP2), et établi dans l'Union européenne. Il est responsable de ses propres traitements, et non sous-traitant : l'utilisateur accepte ses conditions et lui donne son consentement (registre des traitements, §2). Ses conditions gratuites ne couvrent que l'usage personnel du titulaire du compte développeur : ouvrir WalletFlow au public demande un contrat écrit avec lui.
 - Seul l'accès en lecture est demandé : WalletFlow ne peut lancer ni virement ni paiement (règle de gestion).
-- La connexion se lance toujours depuis WalletFlow. Au retour de la banque, un paramètre `state` aléatoire, à usage unique et lié au compte qui a lancé la connexion, est vérifié, et l'adresse de retour est fixe.
+- La connexion se lance toujours depuis WalletFlow. Au retour de la banque, un paramètre `state` aléatoire, à usage unique et lié au compte qui a lancé la connexion, est vérifié, et l'adresse de retour est fixe. Présenté par un autre compte, le `state` est refusé et oublié : un lien piégé ne peut plus servir à son auteur.
+- Une panne imprévue après l'ouverture de la session chez le prestataire, comme une base qui ne répond plus, fait révoquer cette session avant que la panne remonte : aucune session ne reste ouverte chez le prestataire sans que WalletFlow la garde.
+- Un refus de l'identité de WalletFlow par le prestataire (401 ou 403, clé ou jeton mal configuré) compte comme une panne, jamais comme un refus de l'utilisateur. Une réponse du prestataire fait 8 Mo au plus, et une banque qui accorde moins d'un jour d'autorisation n'est pas proposée.
 - La clé d'API du prestataire reste sur le serveur, avec les autres secrets. Elle n'est jamais intégrée à l'application mobile.
 - Si le prestataire fournit un jeton d'accès pour chaque utilisateur, ce jeton est chiffré en base, comme le secret de double authentification.
 - Le prestataire n'appelle jamais WalletFlow (aucun webhook) : WalletFlow lit lui-même les comptes. Aucune route publique ne lui est ouverte.
@@ -301,7 +311,7 @@ Aucun script tiers (publicité, traceur, outil d'analyse externe) sur les pages 
 - Les données disparaissent des sauvegardes au plus tard 30 jours plus tard, quand la dernière sauvegarde qui les contient expire. C'est à indiquer dans la politique de confidentialité.
 
 ### Journaux
-Les journaux techniques ne contiennent jamais de mot de passe, de jeton, de code de double authentification, d'identifiant de session, de montant ni de libellé. Ils désignent l'utilisateur par son identifiant, pas par son adresse e-mail.
+Les journaux techniques ne contiennent jamais de mot de passe, de jeton, de code de double authentification, d'identifiant de session, de montant ni de libellé. Ils désignent l'utilisateur par son identifiant, pas par son adresse e-mail. Ils s'écrivent en JSON, un message par ligne, à l'heure UTC, avec l'identifiant de la requête (TraceId) : toutes les lignes d'une même panne se retrouvent ensemble. Cet identifiant ne part jamais dans les réponses.
 
 
 ## 8. Administration et support
@@ -339,11 +349,11 @@ Les journaux techniques ne contiennent jamais de mot de passe, de jeton, de code
 
 ## 10. Développement et dépendances
 
-- Le fichier de verrouillage des dépendances (`package-lock.json`, `composer.lock`…) est versionné.
+- Le fichier de verrouillage des dépendances de chaque projet (`packages.lock.json`, de NuGet) est versionné, et la restauration refuse toute autre version des paquets. Les images de base du Dockerfile sont désignées par leur empreinte.
 - Les dépendances sont analysées automatiquement (Dependabot, Renovate ou l'audit du gestionnaire de paquets). Une faille critique est corrigée dans la semaine.
 - Un outil de détection de secrets (par exemple gitleaks) tourne avant chaque commit ou dans l'intégration continue.
 - Un outil d'analyse du code (par exemple CodeQL) cherche les failles à chaque envoi, dans l'intégration continue. Une alerte est corrigée, ou expliquée si c'est une fausse alerte, avant la mise en production.
-- L'image Docker est scannée par Trivy, et l'API en marche attaquée par OWASP ZAP, à chaque envoi dans l'intégration continue, avec la session d'un administrateur jetable : toutes les routes sont attaquées, sauf la déconnexion. Une alerte est corrigée, ou écartée avec sa raison si c'est une fausse alerte, avant la mise en production.
+- L'image Docker est scannée par Trivy : une faille haute ou critique qui a un correctif arrête l'intégration continue, et celles qui n'en ont pas encore sont listées dans son journal, pour être suivies. L'API en marche est attaquée par OWASP ZAP, à chaque envoi dans l'intégration continue, avec la session d'un administrateur jetable : toutes les routes sont attaquées, sauf la déconnexion. Une alerte est corrigée, ou écartée avec sa raison si c'est une fausse alerte, avant la mise en production.
 - Les données de production ne sont jamais copiées en développement : on utilise de fausses données.
 - En production, le mode débogage est désactivé. Les erreurs affichées à l'utilisateur restent génériques ; le détail ne va que dans les journaux.
 - Chaque modification de l'authentification ou du contrôle d'accès est relue en vérifiant les §2 à §4.
@@ -369,7 +379,9 @@ Pour chaque événement, le journal note la date, l'identifiant de l'utilisateur
 
 **Conservation** : 1 an, dans la fourchette de 6 mois à 1 an que recommande la CNIL. Chaque jour, les événements plus anciens sont effacés par une fonction de la base, la seule à pouvoir effacer le journal. Quand un compte est supprimé, ses événements restent, mais sans son identifiant ni son adresse IP, et les actions qui le visaient ne le désignent plus (§7).
 
-**Santé** : trois points de santé, ouverts sans session. `/health/live` dit seulement que l'API tourne ; `/health/ready` dit aussi que la base répond, en 5 secondes au plus : l'hébergeur s'en sert pour surveiller l'API et la redémarrer si besoin. `/health/tasks` dit si les tâches de fond vont bien : un service de surveillance qui l'interroge alerte quand l'une échoue 3 passages de suite, ou ne termine plus aucun passage. Ils répondent juste « Healthy » ou « Unhealthy » (503), sans aucun détail technique (§10). Hors du développement, ils ne répondent qu'aux noms du site, comme toutes les routes (§6) : la sonde de l'hébergeur envoie l'un de ces noms.
+**Santé** : trois points de santé, ouverts sans session. `/health/live` dit seulement que l'API tourne ; `/health/ready` dit aussi que la base répond, en 5 secondes au plus : l'hébergeur s'en sert pour surveiller l'API et la redémarrer si besoin. `/health/tasks` dit si les tâches de fond vont bien : un service de surveillance qui l'interroge alerte quand l'une échoue 3 passages de suite, ou ne termine plus aucun passage. Ils répondent juste « Healthy » ou « Unhealthy » (503), sans aucun détail technique (§10). Hors du développement, ils ne répondent qu'aux noms du site, comme toutes les routes (§6) : la sonde de l'hébergeur envoie l'un de ces noms. Avec le réglage `HealthPort` (8081 dans l'image), ils ne répondent que sur ce port, que le proxy inverse ne publie pas, et ce port ne sert rien d'autre : l'état de la base et des tâches ne se lit que depuis le réseau de l'hébergeur. L'image Docker se sonde elle-même par ce port (HEALTHCHECK).
+
+**Plusieurs instances** : toutes les instances de l'API peuvent tourner ensemble sur la même base. Ce qu'elles partagent est en base : les limites (§6), les connexions qui attendent leur code, les secrets d'activation, les autorisations bancaires commencées. Chaque tâche de fond prend un verrou de la base avant chacun de ses passages : une tâche ne fait jamais deux passages en même temps, même sur deux serveurs. Les clés du jeton anti-CSRF, elles, doivent être dans un dossier partagé par toutes les instances (réglage `DataProtection:KeysFolder`).
 
 
 ## 12. En cas d'incident
@@ -403,7 +415,7 @@ Chaque point porte son état et sa preuve : le test ou le travail de l'intégrat
 | HTTPS et HSTS actifs, HTTP redirigé vers HTTPS                                                                                                       | Code prêt : à confirmer au déploiement | HSTS et redirection : `ApiInProductionModeTests` ; refus sans redirection : `HttpsOnlyTests`. Derrière le proxy, la redirection se fait au proxy, ou avec le réglage `https_port`     |
 | En-têtes de sécurité vérifiés (par exemple avec Mozilla Observatory)                                                                                 | Code prêt : à confirmer au déploiement | `SecurityHeadersAssertions` dans les tests des routes, et `AnswersOfTheRealServerNeverNameItAndAreNeverStored` sur le vrai serveur ; reste Mozilla Observatory sur l'adresse publique |
 | Mots de passe et codes de secours hachés avec Argon2id                                                                                               | Fait                                   | `LibsodiumPasswordHasherTests`, `LibsodiumBackupCodeHasherTests`                                                                                                                      |
-| Limitation de débit active sur la connexion, l'inscription et sa confirmation, la récupération du mot de passe et le support                         | Fait                                   | Les tests « …IsLimitedTo… » de chaque route, `GlobalRateLimitTests`, `CostlyReadRateLimitTests`, `BankRateLimitTests`                                                                 |
+| Limitation de débit active sur la connexion, l'inscription et sa confirmation, la récupération du mot de passe et le support                         | Fait                                   | Les tests « …IsLimitedTo… » de chaque route, `GlobalRateLimitTests`, `CostlyReadRateLimitTests`, `BankRateLimitTests`, `DatabaseAttemptCounterTests`, `SessionPasswordCheckTests`  |
 | Proxy inverse déclaré dans le réglage `ReverseProxy` : sinon, toutes les limites par adresse IP compteraient l'adresse du proxy                      | Code prêt : à confirmer au déploiement | `ReverseProxyTests` ; l'adresse du proxy se déclare au déploiement                                                                                                                    |
 | Envoi réel des e-mails branché : hors du développement, le serveur refuse de démarrer sans lui                                                       | Code prêt : à confirmer au déploiement | `SmtpEmailSenderTests`, `EmailSenderChoiceTests` ; restent le prestataire et un premier envoi réel                                                                                    |
 | Accès sortant en HTTPS vers `api.pwnedpasswords.com` ouvert : sinon, les mots de passe divulgués passent, avec un avertissement au journal technique | Code prêt : à confirmer au déploiement | `PwnedPasswordsCheckerTests` ; le pare-feu du serveur doit l'ouvrir                                                                                                                   |

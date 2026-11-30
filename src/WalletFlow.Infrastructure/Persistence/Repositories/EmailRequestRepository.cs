@@ -28,12 +28,14 @@ public class EmailRequestRepository : IEmailRequestRepository
         databaseContext.EmailRequests.Add(request);
     }
 
-    // Donne la demande dont l'heure d'essai est passée depuis le plus longtemps (index ix_demande_email_essai).
+    // Donne la prochaine demande à essayer : celles de sécurité d'abord, puis les alertes et les réponses du support, chaque groupe
+    // par ancienneté. La file reste courte : le tri porte sur les seules demandes dont l'heure est passée (index ix_demande_email_essai).
     public async Task<Guid?> FindNextDueIdAsync(DateTime now, CancellationToken cancellationToken = default)
     {
         return await databaseContext.EmailRequests
             .Where(request => request.NextTryAt <= now)
-            .OrderBy(request => request.NextTryAt)
+            .OrderBy(request => request.Type == EmailRequestType.Alert || request.Type == EmailRequestType.SupportResponse)
+            .ThenBy(request => request.NextTryAt)
             .Select(request => (Guid?)request.Id)
             .FirstOrDefaultAsync(cancellationToken);
     }
@@ -48,6 +50,17 @@ public class EmailRequestRepository : IEmailRequestRepository
     public void PrepareRemoval(EmailRequest request)
     {
         databaseContext.EmailRequests.Remove(request);
+    }
+
+    // Prépare la sortie des liens d'inscription qui attendent pour ce compte. EF Core suit ces demandes : si la tâche de fond
+    // vient d'en sortir une, son effacement ne trouve plus la ligne, et l'enregistrement échoue.
+    public async Task PrepareWaitingSignupLinksRemovalAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var waitingLinks = await databaseContext.EmailRequests
+            .Where(request => request.UserId == userId && request.Type == EmailRequestType.SignupConfirmationLink)
+            .ToListAsync(cancellationToken);
+
+        databaseContext.EmailRequests.RemoveRange(waitingLinks);
     }
 
     // Juste avant un enregistrement : note s'il fait entrer des demandes dans la file.

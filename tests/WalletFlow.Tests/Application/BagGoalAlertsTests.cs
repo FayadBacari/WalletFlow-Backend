@@ -164,7 +164,7 @@ public class BagGoalAlertsTests
     {
         await ReplaceGoalAsync(5_000);
 
-        Assert.Equal(services.User, Assert.Single(services.Repository.CommittedUserChecks));
+        Assert.Equal(services.User.Id, Assert.Single(services.Repository.CommittedLockChecks));
     }
 
     // Un déplacement enregistré pendant le changement d'objectif le fait recommencer : l'alerte se décide sur le solde à jour.

@@ -1,4 +1,3 @@
-using System.Net;
 using WalletFlow.Application.Emails;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
@@ -13,29 +12,23 @@ namespace WalletFlow.Application.AccountSettings;
 // et ni leur contenu ni leur temps d'envoi n'apparaissent dans la réponse. L'adresse ne change qu'à la confirmation.
 public class EmailChangeRequestService
 {
-    private readonly IUserAccountRepository accountRepository;
     private readonly DatabaseChangesSavingService savingService;
-    private readonly SecurityJournalService securityJournal;
     private readonly AccountIdentityCheckingService identityChecking;
-    private readonly IEmailChangeRequestLimiter requestLimiter;
+    private readonly IAttemptCounter attemptCounter;
     private readonly IEmailRequestRepository emailRequests;
     private readonly TimeProvider clock;
 
     // Reçoit les outils dont la demande a besoin.
     public EmailChangeRequestService(
-        IUserAccountRepository accountRepository,
         DatabaseChangesSavingService savingService,
-        SecurityJournalService securityJournal,
         AccountIdentityCheckingService identityChecking,
-        IEmailChangeRequestLimiter requestLimiter,
+        IAttemptCounter attemptCounter,
         IEmailRequestRepository emailRequests,
         TimeProvider clock)
     {
-        this.accountRepository = accountRepository;
         this.savingService = savingService;
-        this.securityJournal = securityJournal;
         this.identityChecking = identityChecking;
-        this.requestLimiter = requestLimiter;
+        this.attemptCounter = attemptCounter;
         this.emailRequests = emailRequests;
         this.clock = clock;
     }
@@ -49,7 +42,7 @@ public class EmailChangeRequestService
             return new EmailChangeRequestResult.InvalidEmailAddress();
         }
 
-        var account = await accountRepository.FindByIdAsync(attempt.UserId, cancellationToken);
+        var account = await identityChecking.FindAccountAsync(attempt.UserId, cancellationToken);
         if (account == null)
         {
             return new EmailChangeRequestResult.WrongPassword();
@@ -61,95 +54,49 @@ public class EmailChangeRequestService
             return new EmailChangeRequestResult.SameEmailAddress();
         }
 
-        // Lus avant la vérification : l'usage d'un code de secours contrôlera qu'ils sont toujours les bons.
-        var checkedPasswordHash = account.PasswordHash;
-        var checkedTotpSecret = account.EncryptedTotpSecret;
-
-        var identityCheck = await identityChecking.CheckAsync(account, attempt.Password, attempt.Code, cancellationToken);
-        if (!identityCheck.IsConfirmed)
+        var check = await identityChecking.CheckAsync(account, attempt.Password, attempt.Code, SecurityEventType.EmailChange, attempt.IpAddress, cancellationToken);
+        if (check.IsLimitReached)
         {
-            return await RefuseAsync(account, attempt.IpAddress, cancellationToken);
+            return new EmailChangeRequestResult.TooManyPasswordChecks();
+        }
+
+        if (check.Identity is not CheckedIdentity identity)
+        {
+            return AnswerRefusal(check.IsTwoFactorEnabled);
         }
 
         // La limite par adresse ne compte que les demandes du propriétaire du compte : une session volée ne peut pas l'épuiser (SS §6).
-        if (!requestLimiter.TryCountRequest(newEmail))
+        if (!(await attemptCounter.TryCountAsync(AttemptLimits.EmailChangePerNewAddress, newEmail, cancellationToken)).IsAccepted)
         {
             return new EmailChangeRequestResult.TooManyRequests();
         }
 
-        var change = new EmailChangeToRequest
+        if (!await savingService.SaveWithRetriesAsync(() => PrepareRequestAsync(identity, newEmail, cancellationToken), false, cancellationToken))
         {
-            UserId = account.Id,
-            NewEmail = newEmail,
-            CheckedPasswordHash = checkedPasswordHash,
-            CheckedTotpSecret = checkedTotpSecret,
-            BackupCodeId = identityCheck.BackupCodeId,
-            AuthenticatorStep = identityCheck.AuthenticatorStep,
-            IpAddress = attempt.IpAddress
-        };
-
-        if (!await savingService.SaveWithRetriesAsync(() => PrepareRequestAsync(change, cancellationToken), false, cancellationToken))
-        {
-            return await RefuseAsync(account, attempt.IpAddress, cancellationToken);
+            await identityChecking.RecordRefusalAsync(identity, SecurityEventType.EmailChange);
+            return AnswerRefusal(identity.IsTwoFactorEnabled);
         }
 
         return new EmailChangeRequestResult.RequestAccepted();
     }
 
-    // Un passage : prépare l'entrée de la demande dans la file d'e-mails. Si un code a servi, relit d'abord le compte, vérifie que
-    // le mot de passe et le secret contrôlés sont toujours les bons, et prépare l'usage du code : le code n'est dépensé que si la
-    // demande entre dans la file. Le compte est alors contrôlé à l'enregistrement, même s'il n'a pas changé.
-    private async Task<PreparedChanges<bool>> PrepareRequestAsync(EmailChangeToRequest change, CancellationToken cancellationToken = default)
+    // Un passage : prépare l'usage du code s'il en a servi un, sur le compte relu et inchangé, puis l'entrée de la demande dans
+    // la file d'e-mails : le code n'est dépensé que si la demande entre dans la file.
+    private async Task<PreparedChanges<bool>> PrepareRequestAsync(CheckedIdentity identity, string newEmail, CancellationToken cancellationToken = default)
     {
-        if (change.BackupCodeId != null || change.AuthenticatorStep != null)
+        if (!await identityChecking.TryPrepareCodeUseAloneAsync(identity, cancellationToken))
         {
-            var account = await accountRepository.FindByIdAsync(change.UserId, cancellationToken);
-            if (account == null
-                || account.PasswordHash != change.CheckedPasswordHash
-                || account.EncryptedTotpSecret != change.CheckedTotpSecret)
-            {
-                return PreparedChanges<bool>.NothingToSave(false);
-            }
-
-            if (!await identityChecking.TryPrepareCodeUseAsync(account, change.BackupCodeId, change.AuthenticatorStep, change.IpAddress, cancellationToken))
-            {
-                return PreparedChanges<bool>.NothingToSave(false);
-            }
-
-            accountRepository.PrepareUnchangedCheck(account);
+            return PreparedChanges<bool>.NothingToSave(false);
         }
 
-        emailRequests.PrepareRequest(EmailRequest.ForEmailChange(
-            change.UserId,
-            change.NewEmail,
-            change.IpAddress,
-            clock.GetUtcNow().UtcDateTime));
+        emailRequests.PrepareRequest(EmailRequest.ForEmailChange(identity.UserId, newEmail, clock.GetUtcNow().UtcDateTime));
 
         return PreparedChanges<bool>.SaveThenReturn(true);
     }
 
-    // Note le refus dans le journal. Avec la double authentification, un mauvais mot de passe et un mauvais code reçoivent le même refus.
-    private async Task<EmailChangeRequestResult> RefuseAsync(User account, IPAddress? ipAddress, CancellationToken cancellationToken = default)
+    // Avec la double authentification, un mauvais mot de passe et un mauvais code reçoivent le même refus.
+    private static EmailChangeRequestResult AnswerRefusal(bool isTwoFactorEnabled)
     {
-        await securityJournal.SaveEventNowAsync(SecurityEventType.EmailChange, SecurityEventResult.Failure, account.Id, ipAddress);
-
-        if (account.IsTwoFactorEnabled)
-        {
-            return new EmailChangeRequestResult.WrongPasswordOrCode();
-        }
-
-        return new EmailChangeRequestResult.WrongPassword();
-    }
-
-    // Ce qu'un passage doit enregistrer, et ce qui a été vérifié avant.
-    private sealed class EmailChangeToRequest
-    {
-        public required Guid UserId { get; init; }
-        public required string NewEmail { get; init; }
-        public required string CheckedPasswordHash { get; init; }
-        public required string? CheckedTotpSecret { get; init; }
-        public required Guid? BackupCodeId { get; init; }
-        public required long? AuthenticatorStep { get; init; }
-        public required IPAddress? IpAddress { get; init; }
+        return isTwoFactorEnabled ? new EmailChangeRequestResult.WrongPasswordOrCode() : new EmailChangeRequestResult.WrongPassword();
     }
 }
