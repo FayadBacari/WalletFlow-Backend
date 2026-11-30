@@ -1,10 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using WalletFlow.Application.Bags;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Transactions;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence;
@@ -115,42 +114,6 @@ public class ConcurrentAlertRequestsTests
             Assert.Equal(1, subjects.Count(subject => subject == "Alerte de budget : budget atteint"));
             Assert.InRange(subjects.Count(subject => subject == "Alerte de budget : 80 % atteints"), 0, 1);
             Assert.Equal(subjects.Count, subjects.Count(subject => subject.StartsWith("Alerte de budget", StringComparison.Ordinal)));
-        }
-        finally
-        {
-            await DeleteAccountAsync(email);
-        }
-    }
-
-    // 20 déplacements de 5,00 € en même temps vers un sac dont l'objectif est de 5,00 € : le premier enregistré l'atteint,
-    // les autres passent ensuite un par un, et une seule alerte part.
-    [Fact]
-    public async Task SimultaneousMovementsSendOneGoalAlert()
-    {
-        using var api = new ApiFactoryWithRealDatabase();
-        var email = CreateUniqueEmail("course-objectif");
-
-        try
-        {
-            var (account, _) = await SaveAccountAsync(email);
-            var bag = new Bag { Name = "Vacances", UserId = account.Id };
-            bag.ReplaceGoal(500, null, UsersCalendar.FindToday(DateTimeOffset.UtcNow));
-
-            await using (var setupContext = LocalTestDatabase.CreateDatabaseContext())
-            {
-                setupContext.Bags.Add(bag);
-                await setupContext.SaveChangesAsync();
-            }
-
-            var results = await SimultaneousRequests.RunAsync(api, SimultaneousRequestCount, (services, requestNumber) =>
-                services.GetRequiredService<BagMovementService>().MoveAsync(account.Id, null, bag.Id, 500));
-
-            await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
-            Assert.Contains(results, result => result is BagMovementResult.Moved);
-            var alert = await databaseContext.Alerts.AsNoTracking().SingleAsync(row => row.UserId == account.Id);
-            Assert.Equal((AlertKind.BagGoalReached, (Guid?)bag.Id), (alert.Kind, alert.BagId));
-            await WaitUntilQueueIsEmptyAsync(databaseContext, account.Id);
-            Assert.Equal(1, api.EmailSender.CountSentEmailsTo(email));
         }
         finally
         {

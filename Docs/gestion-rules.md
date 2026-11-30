@@ -68,44 +68,28 @@
 - La recherche par montant ne tient pas compte du signe : 12,50 € trouve une dépense comme un revenu.
 
 
-## Sacs et Épargne
+## Stratégies d'économies
 
-- Un sac est une enveloppe virtuelle : l'argent ne quitte pas le compte bancaire, il est seulement réparti dans l'application.
-- L'utilisateur peut créer des « sacs ».
-- L'utilisateur peut renommer ses sacs.
-- L'utilisateur peut supprimer ses sacs.
-- L'utilisateur peut déplacer de l'argent disponible vers un sac, d'un sac à un autre, ou d'un sac vers l'argent disponible.
-- L'utilisateur peut donner un objectif à un sac : un montant à atteindre et, s'il le souhaite, une date. Il peut le changer ou l'enlever.
-- L'utilisateur peut voir la progression de chaque sac vers son objectif.
-- L'utilisateur est alerté quand un sac atteint son objectif, une seule fois par objectif : un nouveau montant à atteindre peut déclencher une nouvelle alerte, pas un simple changement de date.
-- L'utilisateur peut voir l'historique des mouvements d'un sac.
-- L'argent qui n'est dans aucun sac est affiché comme « argent disponible ».
-- Un déplacement d'argent ne peut pas porter le total des sacs au-dessus du solde total.
-- Si le solde total passe sous le total des sacs, l'application prévient l'utilisateur et lui demande de retirer de l'argent d'un ou plusieurs sacs.
-- Tant que le total des sacs dépasse le solde total, l'utilisateur peut toujours retirer de l'argent d'un sac ou en déplacer d'un sac à un autre : seul l'ajout depuis l'argent disponible est refusé.
-- Un déplacement d'argent ne peut pas rendre un sac négatif.
-- Supprimer un sac remet son montant dans l'argent disponible.
-- L'utilisateur peut voir des suggestions d'épargne adaptées à ses dépenses.
-- L'utilisateur peut accepter une suggestion : l'application lui propose alors de placer le montant économisé dans un sac (par exemple « Épargne »).
-- L'utilisateur peut ignorer une suggestion.
-- L'utilisateur peut voir combien il a économisé, c'est-à-dire l'argent placé dans ses sacs grâce aux suggestions acceptées.
-- Les suggestions reposent sur des règles fixes. Chaque suggestion indique pourquoi elle apparaît et combien elle permet d'économiser par mois.
-- Une suggestion apparaît quand une catégorie dépasse de plus de 20 % sa moyenne des 3 derniers mois.
-- Une suggestion apparaît quand de l'argent disponible reste en fin de mois sans être placé dans un sac.
-- Une suggestion apparaît quand l'épargne du mois (revenus moins dépenses) est inférieure à 20 % des revenus.
-- Les suggestions basées sur des moyennes n'apparaissent qu'à partir de 3 mois d'historique.
-- Une suggestion ignorée ne réapparaît pas. Pendant 30 jours, aucune suggestion de la même règle, ni de la même catégorie, n'est proposée.
-- Les suggestions portent sur le dernier mois complet, heure de Paris. Elles sont calculées une seule fois, à partir du 5 du mois suivant, pour laisser à la banque le temps de transmettre les dernières opérations.
-- Une opération que la banque transmet après ce calcul ne change plus les suggestions de son mois.
-- L'argent disponible en fin de mois est celui du moment du calcul.
-- Le montant à économiser par mois est, selon la règle : ce que la catégorie a dépensé au-dessus de sa moyenne, l'argent disponible, ou ce qui manque à l'épargne du mois pour atteindre 20 % des revenus.
+- L'utilisateur peut voir des stratégies d'économies adaptées à ses dépenses.
+- Les stratégies reposent sur des règles fixes. Chaque stratégie indique pourquoi elle apparaît et combien elle permet d'économiser par mois.
+- Une stratégie apparaît quand une catégorie dépasse de plus de 20 % sa moyenne des 3 derniers mois.
+- Une stratégie apparaît quand l'épargne du mois (revenus moins dépenses) est inférieure à 20 % des revenus.
+- Les stratégies basées sur des moyennes n'apparaissent qu'à partir de 3 mois d'historique.
+- L'utilisateur peut accepter une stratégie. Pour un dépassement de catégorie, l'application lui propose alors de fixer le budget mensuel de la catégorie à sa moyenne des 3 derniers mois.
+- L'utilisateur peut ignorer une stratégie. Une stratégie ignorée ne réapparaît pas. Pendant 30 jours, aucune stratégie de la même règle, ni de la même catégorie, n'est proposée.
+- L'utilisateur voit combien il a économisé grâce aux stratégies acceptées, pendant les 3 mois qui suivent le mois évalué :
+  - pour un dépassement, ce que la catégorie a dépensé en moins que pendant le mois évalué ;
+  - pour l'épargne du mois, ce que l'utilisateur a épargné en plus que pendant le mois évalué.
+  Chaque mois compte au plus le montant de la stratégie, et jamais moins de zéro.
+- Les stratégies portent sur le dernier mois complet, heure de Paris. Elles sont calculées une seule fois, à partir du 5 du mois suivant, pour laisser à la banque le temps de transmettre les dernières opérations.
+- Une opération que la banque transmet après ce calcul ne change plus les stratégies de son mois.
+- Le montant à économiser par mois est, selon la règle : ce que la catégorie a dépensé au-dessus de sa moyenne, ou ce qui manque à l'épargne du mois pour atteindre 20 % des revenus.
 - Le dépassement ne concerne qu'une catégorie de dépenses. La règle sur l'épargne du mois ne s'applique qu'à un mois qui a des revenus et dont tout l'historique est connu.
-- Accepter une suggestion place son montant, ou un montant plus petit, de l'argent disponible vers un sac choisi par l'utilisateur.
-- Une suggestion acceptée ou ignorée ne change plus.
-- Une suggestion restée sans réponse est remplacée par celles du mois suivant.
-- Supprimer une catégorie retire ses suggestions sans réponse. Les économies déjà réalisées restent comptées.
-- Une seule alerte « nouvelle suggestion » est envoyée par mois, quand le calcul du mois en propose au moins une.
-- L'application ne recommande aucun produit financier (livret, placement, crédit). 
+- Une stratégie acceptée ou ignorée ne change plus.
+- Une stratégie restée sans réponse est remplacée par celles du mois suivant.
+- Supprimer une catégorie retire ses stratégies sans réponse. Les économies déjà réalisées restent comptées.
+- Une seule alerte « nouvelle stratégie » est envoyée par mois, quand le calcul du mois en propose au moins une.
+- L'application ne recommande aucun produit financier (livret, placement, crédit, assurance) ni aucun fournisseur.
 
 
 ## Dépenses et graphiques
@@ -164,7 +148,7 @@
 - L'administrateur peut envoyer à un compte le lien qui désactive sa double authentification. Il ne voit ni ce lien ni le mot de passe. Il ne peut pas l'envoyer à un compte sans double authentification, ni à un compte dont le mot de passe a changé il y a moins de 7 jours.
 - L'administrateur retrouve un compte par son adresse exacte, avec son état. Il ne peut pas parcourir la liste des utilisateurs.
 - L'administrateur doit avoir activé la double authentification pour utiliser l'administration.
-- L'administrateur ne voit ni les comptes bancaires, ni les transactions, ni les soldes, ni les sacs des utilisateurs. Chacune de ses actions qui change quelque chose, et chacune de ses recherches de compte, est enregistrée dans le journal de sécurité.
+- L'administrateur ne voit ni les comptes bancaires, ni les transactions, ni les soldes des utilisateurs. Chacune de ses actions qui change quelque chose, et chacune de ses recherches de compte, est enregistrée dans le journal de sécurité.
 - L'administrateur peut voir des statistiques globales et anonymes : les comptes par état, les connexions bancaires actives et les demandes de support par état. Aucun chiffre ne porte sur l'argent.
 - Le rôle d'administrateur est attribué ou retiré uniquement par le responsable du projet, depuis le serveur.
 - Les connexions et les actions sensibles sont enregistrées dans un journal de sécurité.
@@ -179,7 +163,7 @@
 
 - L'utilisateur peut choisir comment il reçoit ses alertes : par e-mail, par notification sur son téléphone, ou les deux.
 - L'utilisateur peut activer ou désactiver chaque type d'alerte.
-- Types d'alertes : budget d'une catégorie atteint, nouvelle suggestion d'épargne, objectif d'un sac atteint, autorisation bancaire à renouveler, et les alertes de sécurité : connexion depuis un nouvel appareil, compte bloqué, changement de mot de passe ou d'adresse e-mail, désactivation de la double authentification, utilisation d'un code de secours.
+- Types d'alertes : budget d'une catégorie atteint, nouvelle stratégie d'économies, autorisation bancaire à renouveler, et les alertes de sécurité : connexion depuis un nouvel appareil, compte bloqué, changement de mot de passe ou d'adresse e-mail, désactivation de la double authentification, utilisation d'un code de secours.
 - Les alertes de sécurité (connexion depuis un nouvel appareil, compte bloqué, changement de mot de passe ou d'adresse e-mail, désactivation de la double authentification, utilisation d'un code de secours) ne peuvent pas être désactivées.
 - Tant que l'application mobile n'existe pas, toutes les alertes partent par e-mail. Le choix du téléphone est gardé pour plus tard.
 - Les alertes restent générales : elles ne contiennent aucun montant.

@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 using WalletFlow.Application.DataExport;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence;
@@ -60,41 +60,23 @@ public class DataExportRepositoryTests
         Assert.Equal(20_000, data.Categories.Single(category => category.Id == owner.Leisure.Id).MonthlyBudgetInCents);
         Assert.Equal(new ExportedCategorizationRule("CB CARREFOUR", owner.Leisure.Id), Assert.Single(data.CategorizationRules));
         Assert.Equal(
-            new List<ExportedBag>
-            {
-                new ExportedBag(owner.Bags[0].Id, "Vacances", 100_000, new DateOnly(2027, 7, 1)),
-                new ExportedBag(owner.Bags[1].Id, "Voiture", null, null)
-            },
-            data.Bags);
-        Assert.Equal(
-            owner.Movements
-                .Select(movement => new ExportedBagMovement(
-                    movement.Id,
-                    movement.MovedAt,
-                    movement.AmountInCents,
-                    movement.SourceBagId,
-                    movement.DestinationBagId,
-                    movement.SavingsSuggestionId))
-                .ToList(),
-            data.BagMovements);
-        Assert.Equal(
-            new ExportedSuggestion(owner.Suggestion.Id, new DateOnly(2026, 10, 1), SuggestionRule.UnallocatedMoney, null, 2500, SuggestionStatus.Accepted, Now.AddDays(-2)),
+            new ExportedSuggestion(owner.Suggestion.Id, new DateOnly(2026, 10, 1), SuggestionRule.CategoryOverrun, owner.Leisure.Id, 2500, SuggestionStatus.Accepted, Now.AddDays(-2)),
             Assert.Single(data.Suggestions));
-        Assert.Equal(10, data.AlertSettings.Count);
+        Assert.Equal(9, data.AlertSettings.Count);
         Assert.Equal(new List<AlertKind> { AlertKind.BudgetReached }, data.AlertSettings.Where(setting => !setting.IsEnabled).Select(setting => setting.Kind).ToList());
         Assert.Equal(data.AlertSettings.OrderBy(setting => setting.Kind).ToList(), data.AlertSettings);
         Assert.Equal(
-            new ExportedAlert(owner.Alert.Id, AlertKind.BagGoalReached, Now, null, null, null, owner.Bags[0].Id, null),
+            new ExportedAlert(owner.Alert.Id, AlertKind.NewSuggestion, Now, new DateOnly(2026, 10, 1), null, null, null),
             Assert.Single(data.Alerts));
         var request = Assert.Single(data.SupportRequests);
-        Assert.Equal((owner.Request.Id, "Où est mon sac ?", SupportRequestStatus.Sent), (request.Id, request.Message, request.Status));
-        Assert.Equal(new ExportedSupportResponse(Now.AddDays(-2), "Dans la liste des sacs."), Assert.Single(request.Responses));
+        Assert.Equal((owner.Request.Id, "Où sont mes stratégies ?", SupportRequestStatus.Sent), (request.Id, request.Message, request.Status));
+        Assert.Equal(new ExportedSupportResponse(Now.AddDays(-2), "Dans l'onglet des stratégies."), Assert.Single(request.Responses));
 
         var file = JsonSerializer.Serialize(data);
         var forbiddenTexts = new List<string>
         {
             other.Account.Email, other.Account.Id.ToString(), other.Connection.Id.ToString(), other.BankAccount.Id.ToString(),
-            other.Bags[0].Id.ToString(), other.Movements[0].Id.ToString(), other.Suggestion.Id.ToString(), other.Alert.Id.ToString(),
+            other.Suggestion.Id.ToString(), other.Alert.Id.ToString(),
             other.Request.Id.ToString(), other.Transactions[0].Id.ToString(), other.Leisure.Id.ToString(), "Je suis un visiteur.",
             "empreinte-de-test", owner.Connection.ExternalConnectionId, "stable-export-proprietaire", owner.Account.Id.ToString()
         };

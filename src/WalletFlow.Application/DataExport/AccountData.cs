@@ -1,5 +1,5 @@
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 
@@ -16,8 +16,6 @@ public record AccountData(
     List<ExportedTransaction> Transactions,
     List<ExportedCategory> Categories,
     List<ExportedCategorizationRule> CategorizationRules,
-    List<ExportedBag> Bags,
-    List<ExportedBagMovement> BagMovements,
     List<ExportedSuggestion> Suggestions,
     List<ExportedAlertSetting> AlertSettings,
     List<ExportedAlert> Alerts,
@@ -41,13 +39,8 @@ public record ExportedCategory(Guid Id, string Name, int? MonthlyBudgetInCents, 
 // Une règle de l'utilisateur : ce libellé va dans cette catégorie.
 public record ExportedCategorizationRule(string Label, Guid CategoryId);
 
-// Un sac et son objectif, s'il y en a un.
-public record ExportedBag(Guid Id, string Name, int? TargetAmountInCents, DateOnly? TargetDate);
-
-// Un déplacement d'argent. Un sac absent est l'argent disponible, ou un sac supprimé depuis.
-public record ExportedBagMovement(Guid Id, DateTime MovedAt, int AmountInCents, Guid? SourceBagId, Guid? DestinationBagId, Guid? SuggestionId);
-
-// Une suggestion d'épargne, son mois et sa réponse.
+// Une stratégie d'économies, son mois et sa réponse. Ni sa référence ni ses économies réalisées : ce sont des montants
+// calculés à partir des opérations (GR Compte).
 public record ExportedSuggestion(
     Guid Id,
     DateOnly Month,
@@ -68,7 +61,6 @@ public record ExportedAlert(
     DateOnly? Month,
     short? Threshold,
     Guid? CategoryId,
-    Guid? BagId,
     Guid? BankConnectionId);
 
 // Une demande de support et ses réponses, de la plus ancienne à la plus récente.

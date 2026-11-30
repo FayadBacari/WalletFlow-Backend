@@ -3,7 +3,7 @@ using WalletFlow.Application.Configuration;
 using WalletFlow.Application.Emails;
 using WalletFlow.Application.Security;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Emails;
@@ -744,16 +744,13 @@ public class EmailRequestProcessingServiceTests
 
     // --- Les alertes qu'on peut désactiver (GR Notif, DD §9.3)
 
-    // Garde une catégorie, un sac et une connexion de ce compte dans les fausses bases reliées aux fausses alertes,
+    // Garde une catégorie et une connexion de ce compte dans les fausses bases reliées aux fausses alertes,
     // et une alerte de chaque type : leurs e-mails disent leur nom.
     private List<Alert> SaveOneAlertOfEachKind(User account)
     {
         var categories = new FakeCategoryRepository();
         var category = new Category { Name = "Loisirs", UserId = account.Id };
         categories.SavedCategories.Add(category);
-        var bags = new FakeBagRepository();
-        var bag = new Bag { Name = "Vacances", UserId = account.Id };
-        bags.SavedBags.Add(bag);
         var connections = new FakeBankConnectionRepository();
         var connection = new BankConnection
         {
@@ -764,14 +761,12 @@ public class EmailRequestProcessingServiceTests
         };
         connections.SavedConnections.Add(connection);
         alertRepository.Categories = categories;
-        alertRepository.Bags = bags;
         alertRepository.Connections = connections;
 
         var alerts = new List<Alert>
         {
             Alert.ForBudget(account.Id, category.Id, new DateOnly(2026, 11, 1), 80, Now),
             Alert.ForSuggestions(account.Id, new DateOnly(2026, 10, 1), Now),
-            Alert.ForBagGoal(account.Id, bag.Id, Now),
             Alert.ForBankAuthorization(account.Id, connection.Id, Now)
         };
         alertRepository.SavedAlerts.AddRange(alerts);
@@ -796,9 +791,8 @@ public class EmailRequestProcessingServiceTests
         Assert.Contains("« Loisirs »", bodies[0]);
         Assert.Contains("80 %", bodies[0]);
         Assert.Contains("d'octobre 2026", bodies[1]);
-        Assert.Contains("« Vacances »", bodies[2]);
-        Assert.Contains("« Banque du Nord »", bodies[3]);
-        Assert.Contains("11 novembre 2026", bodies[3]);
+        Assert.Contains("« Banque du Nord »", bodies[2]);
+        Assert.Contains("11 novembre 2026", bodies[2]);
         Assert.Empty(emailRequests.SavedRequests);
     }
 
@@ -816,14 +810,14 @@ public class EmailRequestProcessingServiceTests
         Assert.Contains("« Sorties »", Assert.Single(emailSender.SentEmails).Body);
     }
 
-    // Une alerte effacée depuis, avec sa catégorie ou son sac, n'a plus rien à dire : rien ne part, et la demande sort.
+    // Une alerte effacée depuis, avec sa catégorie ou sa connexion, n'a plus rien à dire : rien ne part, et la demande sort.
     [Fact]
     public async Task ErasedAlertSendsNothingAndLeavesTheQueue()
     {
         var account = AddAccount();
-        var bagAlert = SaveOneAlertOfEachKind(account)[2];
-        var request = EmailRequest.ForAlert(bagAlert);
-        alertRepository.SavedAlerts.Remove(bagAlert);
+        var connectionAlert = SaveOneAlertOfEachKind(account)[2];
+        var request = EmailRequest.ForAlert(connectionAlert);
+        alertRepository.SavedAlerts.Remove(connectionAlert);
 
         var outcome = await QueueThenProcessAsync(request);
 

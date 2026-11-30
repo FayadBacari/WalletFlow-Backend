@@ -44,8 +44,8 @@ public sealed class CountedAttemptRow
 // Le verrou d'un domaine d'un utilisateur : ses écritures dans ce domaine passent une par une (table verrou_utilisateur).
 public sealed class UserLockRow
 {
-    // Les sacs, leurs mouvements et les suggestions.
-    public const string BagsDomain = "sacs";
+    // Les stratégies d'économies : les réponses de l'utilisateur et le calcul du mois.
+    public const string StrategiesDomain = "strategies";
 
     // Les demandes de support.
     public const string SupportDomain = "support";

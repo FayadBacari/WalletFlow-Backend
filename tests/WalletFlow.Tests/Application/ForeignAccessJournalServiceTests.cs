@@ -42,17 +42,17 @@ public class ForeignAccessJournalServiceTests
     {
         var owners = new OwnersByResource();
         var journal = new FakeSecurityEventRepository();
-        var bagOfAnotherUser = Guid.NewGuid();
-        owners.Owners[bagOfAnotherUser] = Guid.NewGuid();
+        var suggestionOfAnotherUser = Guid.NewGuid();
+        owners.Owners[suggestionOfAnotherUser] = Guid.NewGuid();
 
-        await CreateService(owners, journal).RecordIfForeignAsync(UserId, VisitorAddress, OwnedResource.Bag, bagOfAnotherUser);
+        await CreateService(owners, journal).RecordIfForeignAsync(UserId, VisitorAddress, OwnedResource.Suggestion, suggestionOfAnotherUser);
 
         var securityEvent = Assert.Single(journal.SavedSecurityEvents);
         Assert.Equal(SecurityEventType.AccessDenied, securityEvent.Type);
         Assert.Equal(SecurityEventResult.Failure, securityEvent.Result);
         Assert.Equal(UserId, securityEvent.UserId);
         Assert.Equal(VisitorAddress, securityEvent.IpAddress);
-        Assert.Equal(new List<OwnedResource> { OwnedResource.Bag }, owners.SearchedResources);
+        Assert.Equal(new List<OwnedResource> { OwnedResource.Suggestion }, owners.SearchedResources);
     }
 
     // Une ressource à l'utilisateur lui-même, une ressource inconnue, ou aucun identifiant : rien n'est noté.

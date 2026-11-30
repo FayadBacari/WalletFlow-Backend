@@ -72,12 +72,6 @@ public static class LocalTestDatabase
             clock);
     }
 
-    // Crée l'alerte d'objectif des sacs, sur cet accès à la base.
-    public static BagGoalAlerts CreateBagGoalAlerts(WalletFlowDatabaseContext databaseContext)
-    {
-        return new BagGoalAlerts(new BagRepository(databaseContext), new AlertRepository(databaseContext), CreateAlertPreparation(databaseContext));
-    }
-
     // Enregistre un nouveau compte confirmé avec cette adresse, puis oublie les objets gardés en mémoire.
     public static async Task<User> SaveConfirmedAccountAsync(WalletFlowDatabaseContext databaseContext, string emailAddress)
     {

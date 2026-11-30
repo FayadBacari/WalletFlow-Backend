@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WalletFlow.Application.Administration;
-using WalletFlow.Application.Bags;
 using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Categories;
 using WalletFlow.Application.DataExport;
@@ -32,7 +31,6 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
     public FakeCategoryRepository CategoryRepository { get; }
     public FakeBankConnectionRepository BankRepository { get; } = new FakeBankConnectionRepository();
     public FakeTransactionRepository TransactionRepository { get; }
-    public FakeBagRepository BagRepository { get; }
     public FakeSuggestionRepository SuggestionRepository { get; }
     public FakeResourceOwnershipRepository OwnershipRepository { get; }
     public EmailRequestWakeUp EmailWakeUp { get; } = new EmailRequestWakeUp();
@@ -60,7 +58,7 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
 
     // Relie les faux accès à la fausse unité de travail, qui garde leurs changements ensemble.
     // Les catégories créées à l'inscription sont celles que le faux accès aux catégories lit, et les comptes inscrits
-    // sont ceux que le faux accès aux sacs lit. Les clients de test parlent en HTTPS.
+    // sont ceux que le faux accès aux stratégies lit. Les clients de test parlent en HTTPS.
     public ApiFactoryWithFakes()
     {
         // Les clients de test parlent à l'API en HTTPS, comme le site : en HTTP simple, ses routes refusent toute requête (voir
@@ -68,16 +66,14 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
         ClientOptions.BaseAddress = new Uri("https://localhost");
         CategoryRepository = new FakeCategoryRepository(AccountRepository.SavedCategories);
         TransactionRepository = new FakeTransactionRepository(BankRepository, CategoryRepository);
-        BagRepository = new FakeBagRepository(AccountRepository.SavedUsers);
-        SuggestionRepository = new FakeSuggestionRepository(BagRepository) { Transactions = TransactionRepository };
+        SuggestionRepository = new FakeSuggestionRepository(AccountRepository.SavedUsers) { Transactions = TransactionRepository };
         AlertRepository.Categories = CategoryRepository;
-        AlertRepository.Bags = BagRepository;
         AlertRepository.Connections = BankRepository;
         BankRepository.Users = AccountRepository.SavedUsers;
         SupportRepository = new FakeSupportRequestRepository(AccountRepository.SavedUsers);
         AdministrationRepository = new FakeAdministrationRepository(SupportRepository, BankRepository);
         OwnershipRepository = new FakeResourceOwnershipRepository(
-            CategoryRepository, BankRepository, BagRepository, SuggestionRepository, SupportRepository);
+            CategoryRepository, BankRepository, SuggestionRepository, SupportRepository);
         EmailRequests = new FakeEmailRequestRepository(EmailWakeUp);
         AttemptCounter = new FakeAttemptCounter(Clock);
         WaitingLogins = new FakeWaitingLoginStore(Clock);
@@ -91,7 +87,6 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
             CategoryRepository,
             BankRepository,
             TransactionRepository,
-            BagRepository,
             SuggestionRepository,
             EmailRequests,
             AlertRepository,
@@ -118,7 +113,6 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
             services.AddScoped<ICategoryRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Categories);
             services.AddScoped<IBankConnectionRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Banks);
             services.AddScoped<ITransactionRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Transactions);
-            services.AddScoped<IBagRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Bags);
             services.AddScoped<ISuggestionRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Suggestions);
             services.AddScoped<IEmailRequestRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().EmailRequests);
             services.AddScoped<IAlertRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Alerts);
@@ -155,7 +149,6 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
             Categories = api.CategoryRepository.CreateView();
             Banks = api.BankRepository.CreateView();
             Transactions = api.TransactionRepository.CreateView();
-            Bags = api.BagRepository.CreateView();
             Suggestions = api.SuggestionRepository.CreateView();
             EmailRequests = api.EmailRequests.CreateView();
             Alerts = api.AlertRepository.CreateView();
@@ -169,7 +162,6 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
                 Categories,
                 Banks,
                 Transactions,
-                Bags,
                 Suggestions,
                 EmailRequests,
                 Alerts,
@@ -190,8 +182,6 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
         public FakeBankConnectionRepository Banks { get; }
 
         public FakeTransactionRepository Transactions { get; }
-
-        public FakeBagRepository Bags { get; }
 
         public FakeSuggestionRepository Suggestions { get; }
 

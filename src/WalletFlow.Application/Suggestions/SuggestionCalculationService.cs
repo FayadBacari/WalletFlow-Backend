@@ -1,50 +1,43 @@
-using WalletFlow.Application.Bags;
-using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Transactions;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 
 namespace WalletFlow.Application.Suggestions;
 
-// Cas d'utilisation : calcule les suggestions d'épargne du mois évalué d'un utilisateur (GR Sacs). Elles portent sur le dernier
-// mois complet, à Paris, et sont calculées une seule fois, à partir du 5 du mois suivant, par la tâche de fond seulement : lire
-// la liste ne calcule rien (SS §6). Une opération que la banque transmet après le calcul ne les change plus.
-// Au même calcul, les suggestions restées sans réponse des mois d'avant sont effacées, comme les suggestions ignorées dont
-// la pause de 30 jours est finie (DD §8). Ces dernières sont aussi effacées à chaque passage de la tâche, même sans calcul : un
-// utilisateur sans opération nouvelle n'a plus de calcul. Si le calcul propose au moins une suggestion, l'alerte du mois part
-// avec lui.
+// Cas d'utilisation : calcule les stratégies d'économies du mois évalué d'un utilisateur (GR Stratégies). Elles portent sur le
+// dernier mois complet, à Paris, et sont calculées une seule fois, à partir du 5 du mois suivant, par la tâche de fond
+// seulement : lire la liste ne calcule rien (SS §6). Une opération que la banque transmet après le calcul ne les change plus.
+// Au même calcul, ce mois est mesuré pour chaque stratégie acceptée dont il est un des 3 mois qui suivent le mois évalué : ce
+// qu'elle a fait économiser est gardé (DD §7). Les stratégies restées sans réponse des mois d'avant sont effacées, comme les
+// stratégies ignorées dont la pause de 30 jours est finie (DD §8). Ces dernières sont aussi effacées à chaque passage de la
+// tâche, même sans calcul : un utilisateur sans opération nouvelle n'a plus de calcul. Si le calcul propose au moins une
+// stratégie, l'alerte du mois part avec lui.
 public class SuggestionCalculationService
 {
     // Le nombre d'utilisateurs que la tâche de fond lit à la fois.
     public const int UserBatchSize = 100;
 
-    private readonly IBagRepository bagRepository;
     private readonly ISuggestionRepository suggestionRepository;
     private readonly ITransactionRepository transactionRepository;
     private readonly AlertPreparation alertPreparation;
-    private readonly BankBalanceTotalService balanceTotalService;
     private readonly DatabaseChangesSavingService savingService;
     private readonly TimeProvider clock;
 
-    // Reçoit l'accès aux sacs, aux suggestions et aux opérations, la préparation des alertes, le calcul du solde total,
-    // l'enregistrement avec réessai, et l'horloge qui donne le mois évalué.
+    // Reçoit l'accès aux stratégies et aux opérations, la préparation des alertes, l'enregistrement avec réessai, et l'horloge
+    // qui donne le mois évalué.
     public SuggestionCalculationService(
-        IBagRepository bagRepository,
         ISuggestionRepository suggestionRepository,
         ITransactionRepository transactionRepository,
         AlertPreparation alertPreparation,
-        BankBalanceTotalService balanceTotalService,
         DatabaseChangesSavingService savingService,
         TimeProvider clock)
     {
-        this.bagRepository = bagRepository;
         this.suggestionRepository = suggestionRepository;
         this.transactionRepository = transactionRepository;
         this.alertPreparation = alertPreparation;
-        this.balanceTotalService = balanceTotalService;
         this.savingService = savingService;
         this.clock = clock;
     }
@@ -62,14 +55,14 @@ public class SuggestionCalculationService
         return await suggestionRepository.FindUsersToCalculateAsync(month, afterUserId, count, cancellationToken);
     }
 
-    // Efface, chez tous les utilisateurs, les suggestions ignorées dont la pause de 30 jours est finie (DD §8), et renvoie leur
+    // Efface, chez tous les utilisateurs, les stratégies ignorées dont la pause de 30 jours est finie (DD §8), et renvoie leur
     // nombre.
     public async Task<int> DeleteEndedPausesAsync(CancellationToken cancellationToken = default)
     {
         return await suggestionRepository.DeleteIgnoredBeforeAsync(clock.GetUtcNow().UtcDateTime - SuggestionRules.IgnoredPause, cancellationToken);
     }
 
-    // Calcule les suggestions de ce mois, le mois évalué que l'appelant vient de lire, si ce n'est pas encore fait.
+    // Calcule les stratégies de ce mois, le mois évalué que l'appelant vient de lire, et le mesure, si ce n'est pas encore fait.
     // Renvoie vrai si le mois vient d'être calculé. Un calcul que d'autres requêtes empêchent à chaque essai sera refait plus tard.
     public async Task<bool> CalculateAsync(Guid userId, DateOnly month, CancellationToken cancellationToken = default)
     {
@@ -79,19 +72,18 @@ public class SuggestionCalculationService
             cancellationToken);
     }
 
-    // Un passage du calcul. Le verrou des sacs de l'utilisateur est lu d'abord, puis sa ligne, et tous deux sont écrits avec le mois
-    // calculé, en vérifiant leur version : si une autre lecture calcule le même mois au même instant, un seul des deux
-    // enregistrements passe, et l'autre trouve le mois déjà noté. Un déplacement d'argent enregistré entre-temps, qui écrit le
-    // verrou des sacs, fait aussi refaire le calcul, avec l'argent disponible à jour.
+    // Un passage du calcul. Le verrou des stratégies de l'utilisateur est lu d'abord, puis sa ligne, et tous deux sont écrits avec
+    // le mois calculé, en vérifiant leur version : si une autre lecture calcule le même mois au même instant, un seul des deux
+    // enregistrements passe, et l'autre trouve le mois déjà noté. Une réponse à une stratégie enregistrée entre-temps, qui écrit
+    // le verrou des stratégies, fait aussi refaire le calcul : une stratégie acceptée à cet instant est mesurée.
     private async Task<PreparedChanges<bool>> PrepareCalculationAsync(Guid userId, DateOnly month, DateTime now, CancellationToken cancellationToken = default)
     {
-        if (!await bagRepository.ReadBagsLockAsync(userId, cancellationToken))
+        if (!await suggestionRepository.ReadStrategiesLockAsync(userId, cancellationToken))
         {
             return PreparedChanges<bool>.NothingToSave(false);
         }
 
-        var user = await bagRepository.FindUserAsync(userId, cancellationToken);
-
+        var user = await suggestionRepository.FindUserAsync(userId, cancellationToken);
         if (user == null || (user.LastSuggestionMonth is DateOnly notedMonth && notedMonth >= month))
         {
             return PreparedChanges<bool>.NothingToSave(false);
@@ -99,7 +91,6 @@ public class SuggestionCalculationService
 
         // Sans aucune opération, rien ne peut être évalué : le mois sera calculé quand la banque aura donné ses opérations.
         var earliestDate = await transactionRepository.FindEarliestDateAsync(userId, null, cancellationToken);
-
         if (earliestDate is not DateOnly firstDate)
         {
             return PreparedChanges<bool>.NothingToSave(false);
@@ -127,10 +118,15 @@ public class SuggestionCalculationService
             }
         }
 
-        var newSuggestions = await FindNewSuggestionsAsync(userId, month, firstDate, cancellationToken);
+        var averageStart = month.AddMonths(-ChartRules.AverageMonthCount);
+        var monthEnd = month.AddMonths(1).AddDays(-1);
+        var totals = await transactionRepository.SumByCategoryAndMonthAsync(userId, averageStart, monthEnd, null, cancellationToken);
+
+        await PrepareRealizedSavingsAsync(userId, month, suggestions, totals, cancellationToken);
+
         var proposedCount = 0;
 
-        foreach (var suggestion in newSuggestions)
+        foreach (var suggestion in FindNewSuggestions(userId, month, firstDate, totals))
         {
             var isPaused = pausedSuggestions.Any(paused => paused.Rule == suggestion.Rule && paused.CategoryId == suggestion.CategoryId);
             var alreadyExists = suggestions.Any(existing =>
@@ -145,7 +141,7 @@ public class SuggestionCalculationService
             }
         }
 
-        // Une seule alerte par mois, quand le calcul propose au moins une suggestion (GR Sacs). Le mois n'est calculé
+        // Une seule alerte par mois, quand le calcul propose au moins une stratégie (GR Stratégies). Le mois n'est calculé
         // qu'une fois : de deux calculs simultanés, le second bute sur l'index unique de l'alerte, relit, et trouve le mois noté.
         if (proposedCount > 0)
         {
@@ -153,19 +149,65 @@ public class SuggestionCalculationService
         }
 
         user.NoteSuggestionMonth(month);
-        bagRepository.PrepareBagsLockCheck(userId);
+        suggestionRepository.PrepareStrategiesLockCheck(userId);
 
         return PreparedChanges<bool>.SaveThenReturn(true);
     }
 
-    // Applique les trois règles au mois évalué (GR Sacs). Le dépassement d'une catégorie demande 3 mois complets d'historique
-    // avant ce mois, et l'épargne du mois demande que tout le mois soit connu : la première opération date de son premier jour
-    // ou d'avant. L'argent disponible est celui de ce moment.
-    private async Task<List<SavingsSuggestion>> FindNewSuggestionsAsync(Guid userId, DateOnly month, DateOnly firstDate, CancellationToken cancellationToken = default)
+    // Mesure ce mois pour chaque stratégie acceptée dont il est un des 3 mois qui suivent le mois évalué, et qui ne l'a pas
+    // encore été (GR Stratégies, DD §7). Un mois sans aucune opération de l'utilisateur n'est pas mesuré : sans données, il ne
+    // prouverait aucune économie, par exemple quand la banque est déconnectée.
+    private async Task PrepareRealizedSavingsAsync(
+        Guid userId,
+        DateOnly month,
+        List<SavingsSuggestion> suggestions,
+        List<CategoryMonthTotal> totals,
+        CancellationToken cancellationToken = default)
+    {
+        var monthTotals = totals.Where(total => total.Year == month.Year && total.Month == month.Month).ToList();
+        if (monthTotals.Count == 0)
+        {
+            return;
+        }
+
+        var measured = await suggestionRepository.FindRealizedSavingsAsync(userId, cancellationToken);
+
+        foreach (var suggestion in suggestions)
+        {
+            if (!suggestion.IsMeasurable()
+                || !SuggestionRules.IsMeasuredMonth(suggestion.Month, month)
+                || measured.Any(saving => saving.SuggestionId == suggestion.Id && saving.Month == month)
+                || suggestion.ReferenceInCents is not long referenceInCents)
+            {
+                continue;
+            }
+
+            int amountInCents;
+
+            if (suggestion.Rule == SuggestionRule.CategoryOverrun)
+            {
+                var monthNetInCents = monthTotals.Where(total => total.CategoryId == suggestion.CategoryId).Sum(total => total.NetInCents);
+                amountInCents = SuggestionRules.FindOverrunRealizedSavings(referenceInCents, monthNetInCents, suggestion.MonthlySavingsInCents);
+            }
+            else
+            {
+                amountInCents = SuggestionRules.FindSavingsRealizedSavings(
+                    referenceInCents,
+                    monthTotals.Sum(total => ChartRules.IncomeOf(total.NetInCents)),
+                    monthTotals.Sum(total => ChartRules.ExpenseOf(total.NetInCents)),
+                    suggestion.MonthlySavingsInCents);
+            }
+
+            suggestionRepository.PrepareRealizedSaving(new RealizedSaving(suggestion, month, amountInCents));
+        }
+    }
+
+    // Applique les deux règles au mois évalué (GR Stratégies), chacune avec la référence de ce mois. Le dépassement d'une
+    // catégorie demande 3 mois complets d'historique avant ce mois, et l'épargne du mois demande que tout le mois soit connu :
+    // la première opération date de son premier jour ou d'avant.
+    private static List<SavingsSuggestion> FindNewSuggestions(Guid userId, DateOnly month, DateOnly firstDate, List<CategoryMonthTotal> totals)
     {
         var averageStart = month.AddMonths(-ChartRules.AverageMonthCount);
-        var monthEnd = month.AddMonths(1).AddDays(-1);
-        var totals = await transactionRepository.SumByCategoryAndMonthAsync(userId, averageStart, monthEnd, null, cancellationToken);
         var suggestions = new List<SavingsSuggestion>();
 
         if (firstDate <= averageStart)
@@ -177,17 +219,10 @@ public class SuggestionCalculationService
 
                 if (SuggestionRules.FindCategoryOverrunSavings(monthNetInCents, previousMonthsNetInCents) is int overrunSavings)
                 {
-                    suggestions.Add(CreateSuggestion(userId, SuggestionRule.CategoryOverrun, month, overrunSavings, categoryId));
+                    suggestions.Add(new SavingsSuggestion(
+                        SuggestionRule.CategoryOverrun, month, overrunSavings, SuggestionRules.FindOverrunReference(monthNetInCents), userId, categoryId));
                 }
             }
-        }
-
-        var balances = await bagRepository.SumBalancesAsync(userId, cancellationToken);
-        var bankTotal = await balanceTotalService.ReadAsync(userId, cancellationToken);
-
-        if (SuggestionRules.FindUnallocatedMoneySavings(bankTotal.TotalInCents - balances.Values.Sum()) is int unallocatedSavings)
-        {
-            suggestions.Add(CreateSuggestion(userId, SuggestionRule.UnallocatedMoney, month, unallocatedSavings, null));
         }
 
         if (firstDate <= month)
@@ -203,7 +238,8 @@ public class SuggestionCalculationService
 
             if (SuggestionRules.FindMissingSavings(incomeInCents, expenseInCents) is int missingSavings)
             {
-                suggestions.Add(CreateSuggestion(userId, SuggestionRule.InsufficientSavings, month, missingSavings, null));
+                suggestions.Add(new SavingsSuggestion(
+                    SuggestionRule.InsufficientSavings, month, missingSavings, SuggestionRules.FindSavingsReference(incomeInCents, expenseInCents), userId, null));
             }
         }
 
@@ -218,11 +254,5 @@ public class SuggestionCalculationService
                 total.CategoryId == categoryId
                 && (total.Year == month.Year && total.Month == month.Month) == isEvaluatedMonth)
             .Sum(total => total.NetInCents);
-    }
-
-    // Crée une suggestion proposée de l'utilisateur.
-    private static SavingsSuggestion CreateSuggestion(Guid userId, SuggestionRule rule, DateOnly month, int savingsInCents, Guid? categoryId)
-    {
-        return new SavingsSuggestion(rule, month, savingsInCents, userId, categoryId);
     }
 }

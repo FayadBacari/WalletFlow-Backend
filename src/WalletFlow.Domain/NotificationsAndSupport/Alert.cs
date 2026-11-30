@@ -1,9 +1,9 @@
 namespace WalletFlow.Domain.NotificationsAndSupport;
 
-// Une alerte envoyée, d'un des quatre types qu'on peut désactiver : elle est gardée pour ne jamais envoyer deux fois
+// Une alerte envoyée, d'un des trois types qu'on peut désactiver : elle est gardée pour ne jamais envoyer deux fois
 // la même (GR Notif). Correspond à la table alerte du MPD (DD §9.3). Les dates sont en UTC.
 // Chaque type se crée par sa propre méthode, avec exactement ce dont il a besoin : une catégorie, un mois et un seuil
-// pour le budget, un mois pour les suggestions, un sac, ou une connexion bancaire.
+// pour le budget, un mois pour les stratégies d'économies, ou une connexion bancaire.
 public class Alert
 {
     // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
@@ -18,7 +18,7 @@ public class Alert
     // date_alerte : donnée par l'horloge de l'application.
     public DateTime CreatedAt { get; internal init; }
 
-    // mois_alerte : le premier jour du mois des dépenses ou des suggestions, seulement pour ces deux types.
+    // mois_alerte : le premier jour du mois des dépenses ou des stratégies, seulement pour ces deux types.
     public DateOnly? Month { get; internal init; }
 
     // seuil_alerte : 80 ou 100, seulement pour une alerte de budget.
@@ -27,14 +27,11 @@ public class Alert
     // id_utilisateur
     public Guid UserId { get; internal init; }
 
-    // code_type_alerte : un des quatre types qu'on peut désactiver.
+    // code_type_alerte : un des trois types qu'on peut désactiver.
     public AlertKind Kind { get; internal init; }
 
     // id_categorie : seulement pour une alerte de budget.
     public Guid? CategoryId { get; internal init; }
-
-    // id_sac : seulement pour une alerte d'objectif de sac.
-    public Guid? BagId { get; internal init; }
 
     // id_connexion : seulement pour une alerte d'autorisation bancaire à renouveler.
     public Guid? ConnectionId { get; internal init; }
@@ -58,16 +55,10 @@ public class Alert
         };
     }
 
-    // Le calcul des suggestions de ce mois en propose au moins une (GR Sacs).
+    // Le calcul des stratégies de ce mois en propose au moins une (GR Stratégies).
     public static Alert ForSuggestions(Guid userId, DateOnly month, DateTime now)
     {
         return new Alert { Kind = AlertKind.NewSuggestion, UserId = userId, Month = ReadFirstDay(month), CreatedAt = now };
-    }
-
-    // Ce sac atteint son objectif (GR Sacs).
-    public static Alert ForBagGoal(Guid userId, Guid bagId, DateTime now)
-    {
-        return new Alert { Kind = AlertKind.BagGoalReached, UserId = userId, BagId = bagId, CreatedAt = now };
     }
 
     // L'autorisation donnée à la banque de cette connexion est à renouveler (GR Comptes).

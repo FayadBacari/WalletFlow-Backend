@@ -18,12 +18,13 @@ Le choix de PostgreSQL ne vient pas des règles de gestion : il a été fait au 
 | N (montant, 10 chiffres)  | INTEGER            | Montants en centimes                                                                          |
 | N 1, N 3                  | SMALLINT           | `nb_tentatives_echouees`, `nb_blocages`, `nb_essais_envoi`, `nb_essais_jeton`, `seuil_alerte` |
 | N 19 (pas de temps)       | BIGINT             | `dernier_pas_totp`, en pas de 30 secondes depuis 1970                                         |
-| D                         | DATE               | `date_transaction`, `date_objectif`                                                           |
+| N 19 (référence)          | BIGINT             | `montant_reference`, en centimes : une somme du mois, qui peut dépasser un montant            |
+| D                         | DATE               | `date_transaction`, `mois_suggestion`, `mois_economie`                                        |
 | DH                        | TIMESTAMPTZ        | Dates et heures, avec fuseau horaire                                                          |
 | B                         | BOOLEAN            | Booléens                                                                                      |
 | Liste de valeurs          | VARCHAR(n) + CHECK | Codes courts (`role_utilisateur`, statuts…)                                                   |
 
-Les montants tiennent dans un INTEGER : le dictionnaire les limite à 1 000 000 000 centimes en valeur absolue. Les sommes (solde total, totaux des sacs) sont calculées par PostgreSQL en BIGINT, sans risque de dépassement.
+Les montants tiennent dans un INTEGER : le dictionnaire les limite à 1 000 000 000 centimes en valeur absolue. Les sommes (solde total, totaux d'une catégorie) sont calculées par PostgreSQL en BIGINT, sans risque de dépassement.
 
 ### 1.2 Nommage
 
@@ -43,16 +44,15 @@ Les montants tiennent dans un INTEGER : le dictionnaire les limite à 1 000 000 
 | regle_classement (catégorie, utilisateur) | CASCADE             | Une règle n'a plus d'objet sans sa catégorie         |
 | autorisation_attente (connexion)          | CASCADE             | Le renouvellement n'a plus d'objet sans sa connexion |
 | suggestion.id_categorie                   | SET NULL            | Les économies déjà réalisées restent comptées        |
-| mouvement_sac (les deux sacs)             | SET NULL            | L'autre sac garde son solde                          |
-| mouvement_sac.id_suggestion               | SET NULL            | Le mouvement reste dans l'historique du sac          |
+| economie_realisee.id_suggestion           | CASCADE             | Une économie suit sa stratégie                       |
 | reponse_support.id_demande                | CASCADE             | Les réponses suivent leur demande                    |
 | parametrer.code_type_alerte               | NO ACTION           | Les types d'alerte forment une liste fixe            |
 | alerte.code_type_alerte                   | NO ACTION           | Les types d'alerte forment une liste fixe            |
-| alerte (catégorie, sac, connexion)        | CASCADE             | Une alerte n'a plus d'objet sans ce qu'elle vise     |
+| alerte (catégorie, connexion)             | CASCADE             | Une alerte n'a plus d'objet sans ce qu'elle vise     |
 | demande_email.id_alerte                   | CASCADE             | L'e-mail d'une alerte effacée ne part plus           |
 | demande_email.id_reponse                  | CASCADE             | L'e-mail d'une réponse effacée ne part plus          |
 
-Ces choix appliquent les règles de gestion sur la suppression d'un compte, la déconnexion d'une banque, la suppression d'une catégorie et celle d'un sac (GR Suppression, GR Comptes, GR Dépenses, GR Sacs), ainsi que la liste des données effacées de la stratégie de sécurité (SS §7).
+Ces choix appliquent les règles de gestion sur la suppression d'un compte, la déconnexion d'une banque, la suppression d'une catégorie (GR Suppression, GR Comptes, GR Dépenses, GR Stratégies), ainsi que la liste des données effacées de la stratégie de sécurité (SS §7).
 
 La clé `transaction.id_categorie` n'est vérifiée qu'à la fin de la transaction SQL (`DEFERRABLE INITIALLY DEFERRED`). Ainsi, la suppression d'un compte utilisateur, qui efface en même temps ses catégories et ses transactions, ne dépend pas de l'ordre dans lequel PostgreSQL les supprime.
 
@@ -200,14 +200,14 @@ CREATE TABLE essai_limite (
 );
 
 -- Les écritures d'un même utilisateur dans un même domaine passent une par une : chacune réécrit la ligne de son domaine,
--- et la seconde de deux écritures simultanées recommence sur les données à jour (sacs et suggestions, demandes de support).
+-- et la seconde de deux écritures simultanées recommence sur les données à jour (stratégies d'économies, demandes de support).
 CREATE TABLE verrou_utilisateur (
     id_utilisateur UUID        NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
     domaine_verrou VARCHAR(10) NOT NULL,
     version_verrou BIGINT      NOT NULL DEFAULT 0,
     PRIMARY KEY (id_utilisateur, domaine_verrou),
-    CONSTRAINT ck_verrou_domaine CHECK (domaine_verrou IN ('sacs', 'support'))
+    CONSTRAINT ck_verrou_domaine CHECK (domaine_verrou IN ('strategies', 'support'))
 );
 
 -- 2. Banques, comptes, transactions et catégories (GR Comptes, GR Dépenses)
@@ -305,20 +305,10 @@ CREATE TABLE regle_classement (
 
 CREATE UNIQUE INDEX ux_regle_libelle ON regle_classement (id_utilisateur, libelle_regle);
 
--- 3. Sacs et suggestions (GR Sacs)
+-- 3. Stratégies d'économies (GR Stratégies)
 
-CREATE TABLE sac (
-    id_sac           UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    nom_sac          VARCHAR(50) NOT NULL,
-    montant_objectif INTEGER,
-    date_objectif    DATE,
-    id_utilisateur   UUID        NOT NULL
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    CONSTRAINT ck_sac_nom CHECK (char_length(nom_sac) >= 1),
-    CONSTRAINT ck_sac_objectif CHECK (montant_objectif BETWEEN 1 AND 1000000000),
-    CONSTRAINT ck_sac_date_objectif CHECK (date_objectif IS NULL OR montant_objectif IS NOT NULL)
-);
-
+-- Une stratégie d'économies a pour nom technique « suggestion ». Sa référence, figée au calcul, sert à mesurer ses économies :
+-- pour un dépassement, la dépense de la catégorie pendant le mois évalué ; pour l'épargne du mois, l'épargne de ce mois.
 CREATE TABLE suggestion (
     id_suggestion          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     regle_suggestion       VARCHAR(30) NOT NULL,
@@ -330,8 +320,8 @@ CREATE TABLE suggestion (
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
     id_categorie           UUID
         REFERENCES categorie (id_categorie) ON DELETE SET NULL,
-    CONSTRAINT ck_suggestion_regle CHECK (regle_suggestion IN (
-        'depassement_categorie', 'argent_disponible', 'epargne_insuffisante')),
+    montant_reference      BIGINT,
+    CONSTRAINT ck_suggestion_regle CHECK (regle_suggestion IN ('depassement_categorie', 'epargne_insuffisante')),
     CONSTRAINT ck_suggestion_mois CHECK (EXTRACT(DAY FROM mois_suggestion) = 1),
     CONSTRAINT ck_suggestion_economie CHECK (economie_mensuelle BETWEEN 1 AND 1000000000),
     CONSTRAINT ck_suggestion_statut CHECK (
@@ -339,10 +329,12 @@ CREATE TABLE suggestion (
     CONSTRAINT ck_suggestion_categorie CHECK (
         id_categorie IS NULL OR regle_suggestion = 'depassement_categorie'),
     CONSTRAINT ck_suggestion_date_statut CHECK (
-        (statut_suggestion = 'proposee') = (date_statut_suggestion IS NULL))
+        (statut_suggestion = 'proposee') = (date_statut_suggestion IS NULL)),
+    CONSTRAINT ck_suggestion_reference CHECK (
+        montant_reference IS NULL OR regle_suggestion <> 'depassement_categorie' OR montant_reference >= economie_mensuelle)
 );
 
--- Une seule suggestion par mois pour une même catégorie dépassée, et une seule pour chacune des deux autres règles.
+-- Une seule suggestion par mois pour une même catégorie dépassée, et une seule pour l'autre règle.
 -- Une suggestion acceptée dont la catégorie est supprimée n'a plus de catégorie : elle sort de la première unicité,
 -- et la suppression de la catégorie ne peut pas échouer sur deux suggestions du même mois.
 CREATE UNIQUE INDEX ux_suggestion_categorie_mois ON suggestion (id_utilisateur, id_categorie, mois_suggestion)
@@ -350,17 +342,16 @@ CREATE UNIQUE INDEX ux_suggestion_categorie_mois ON suggestion (id_utilisateur, 
 CREATE UNIQUE INDEX ux_suggestion_regle_mois ON suggestion (id_utilisateur, regle_suggestion, mois_suggestion)
     WHERE regle_suggestion <> 'depassement_categorie';
 
-CREATE TABLE mouvement_sac (
-    id_mouvement      UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    montant_mouvement INTEGER     NOT NULL,
-    date_mouvement    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    id_sac_depart     UUID        REFERENCES sac (id_sac) ON DELETE SET NULL,
-    id_sac_arrivee    UUID        REFERENCES sac (id_sac) ON DELETE SET NULL,
-    id_suggestion     UUID        UNIQUE
-        REFERENCES suggestion (id_suggestion) ON DELETE SET NULL,
-    CONSTRAINT ck_mouvement_montant CHECK (montant_mouvement BETWEEN 1 AND 1000000000),
-    CONSTRAINT ck_mouvement_un_sac CHECK (id_sac_depart IS NOT NULL OR id_sac_arrivee IS NOT NULL),
-    CONSTRAINT ck_mouvement_sacs_differents CHECK (id_sac_depart <> id_sac_arrivee)
+-- Ce qu'une stratégie acceptée a fait économiser pendant un des 3 mois qui suivent son mois évalué : une ligne par mois mesuré,
+-- de 0 à l'économie de la stratégie, que l'application vérifie.
+CREATE TABLE economie_realisee (
+    id_suggestion    UUID    NOT NULL
+        REFERENCES suggestion (id_suggestion) ON DELETE CASCADE,
+    mois_economie    DATE    NOT NULL,
+    montant_economie INTEGER NOT NULL,
+    PRIMARY KEY (id_suggestion, mois_economie),
+    CONSTRAINT ck_economie_mois CHECK (EXTRACT(DAY FROM mois_economie) = 1),
+    CONSTRAINT ck_economie_montant CHECK (montant_economie BETWEEN 0 AND 1000000000)
 );
 
 -- 4. Notifications et support (GR Notif, GR Admin)
@@ -381,8 +372,8 @@ CREATE TABLE parametrer (
     PRIMARY KEY (id_utilisateur, code_type_alerte)
 );
 
--- Les alertes envoyées des quatre types désactivables (DD §9.3). Chaque type porte exactement ce dont il a besoin :
--- une catégorie, un mois et un seuil pour le budget ; un mois pour les suggestions ; un sac ; une connexion.
+-- Les alertes envoyées des trois types désactivables (DD §9.3). Chaque type porte exactement ce dont il a besoin :
+-- une catégorie, un mois et un seuil pour le budget ; un mois pour les stratégies ; une connexion.
 CREATE TABLE alerte (
     id_alerte        UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     date_alerte      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -394,8 +385,6 @@ CREATE TABLE alerte (
         REFERENCES type_alerte (code_type_alerte),
     id_categorie     UUID
         REFERENCES categorie (id_categorie) ON DELETE CASCADE,
-    id_sac           UUID
-        REFERENCES sac (id_sac) ON DELETE CASCADE,
     id_connexion     UUID
         REFERENCES connexion_bancaire (id_connexion) ON DELETE CASCADE,
     CONSTRAINT ck_alerte_mois CHECK (EXTRACT(DAY FROM mois_alerte) = 1),
@@ -403,25 +392,20 @@ CREATE TABLE alerte (
     CONSTRAINT ck_alerte_contenu CHECK (
         (code_type_alerte = 'budget_atteint'
             AND id_categorie IS NOT NULL AND mois_alerte IS NOT NULL AND seuil_alerte IS NOT NULL
-            AND id_sac IS NULL AND id_connexion IS NULL)
+            AND id_connexion IS NULL)
         OR (code_type_alerte = 'nouvelle_suggestion'
             AND mois_alerte IS NOT NULL
-            AND id_categorie IS NULL AND seuil_alerte IS NULL AND id_sac IS NULL AND id_connexion IS NULL)
-        OR (code_type_alerte = 'objectif_sac_atteint'
-            AND id_sac IS NOT NULL
-            AND id_categorie IS NULL AND mois_alerte IS NULL AND seuil_alerte IS NULL AND id_connexion IS NULL)
+            AND id_categorie IS NULL AND seuil_alerte IS NULL AND id_connexion IS NULL)
         OR (code_type_alerte = 'autorisation_bancaire'
             AND id_connexion IS NOT NULL
-            AND id_categorie IS NULL AND mois_alerte IS NULL AND seuil_alerte IS NULL AND id_sac IS NULL))
+            AND id_categorie IS NULL AND mois_alerte IS NULL AND seuil_alerte IS NULL))
 );
 
--- Une alerte ne part qu'une fois : par catégorie, mois et seuil ; par utilisateur et par mois ; par sac ; par connexion.
+-- Une alerte ne part qu'une fois : par catégorie, mois et seuil ; par utilisateur et par mois ; par connexion.
 CREATE UNIQUE INDEX ux_alerte_budget ON alerte (id_categorie, mois_alerte, seuil_alerte)
     WHERE code_type_alerte = 'budget_atteint';
 CREATE UNIQUE INDEX ux_alerte_suggestion ON alerte (id_utilisateur, mois_alerte)
     WHERE code_type_alerte = 'nouvelle_suggestion';
-CREATE UNIQUE INDEX ux_alerte_sac ON alerte (id_sac)
-    WHERE code_type_alerte = 'objectif_sac_atteint';
 CREATE UNIQUE INDEX ux_alerte_autorisation ON alerte (id_connexion)
     WHERE code_type_alerte = 'autorisation_bancaire';
 
@@ -502,14 +486,10 @@ CREATE INDEX ix_categorie_utilisateur ON categorie (id_utilisateur);
 CREATE INDEX ix_transaction_compte_date ON transaction (id_compte, date_transaction);
 CREATE INDEX ix_transaction_categorie ON transaction (id_categorie);
 CREATE INDEX ix_regle_categorie ON regle_classement (id_categorie);
-CREATE INDEX ix_sac_utilisateur ON sac (id_utilisateur);
 CREATE INDEX ix_suggestion_utilisateur ON suggestion (id_utilisateur);
 CREATE INDEX ix_suggestion_categorie ON suggestion (id_categorie);
-CREATE INDEX ix_mouvement_depart ON mouvement_sac (id_sac_depart);
-CREATE INDEX ix_mouvement_arrivee ON mouvement_sac (id_sac_arrivee);
 CREATE INDEX ix_alerte_utilisateur ON alerte (id_utilisateur);
 CREATE INDEX ix_alerte_categorie ON alerte (id_categorie);
-CREATE INDEX ix_alerte_sac ON alerte (id_sac);
 CREATE INDEX ix_alerte_connexion ON alerte (id_connexion);
 CREATE INDEX ix_demande_utilisateur ON demande_support (id_utilisateur);
 CREATE INDEX ix_demande_statut_date ON demande_support (statut_demande, date_demande);
@@ -525,12 +505,11 @@ CREATE INDEX ix_autorisation_attente_expiration ON autorisation_attente (date_ex
 CREATE INDEX ix_essai_limite_cle_date ON essai_limite (cle_limite, date_essai);
 CREATE INDEX ix_essai_limite_date ON essai_limite (date_essai);
 
--- 6. Données de référence : les 10 types d'alerte (GR Notif)
+-- 6. Données de référence : les 9 types d'alerte (GR Notif)
 
 INSERT INTO type_alerte (code_type_alerte, libelle_type_alerte, est_desactivable) VALUES
     ('budget_atteint',            'Budget d''une catégorie atteint',             TRUE),
-    ('nouvelle_suggestion',       'Nouvelle suggestion d''épargne',              TRUE),
-    ('objectif_sac_atteint',      'Objectif d''un sac atteint',                  TRUE),
+    ('nouvelle_suggestion',       'Nouvelle stratégie d''économies',             TRUE),
     ('autorisation_bancaire',     'Autorisation bancaire à renouveler',          TRUE),
     ('nouvel_appareil',           'Connexion depuis un nouvel appareil',         FALSE),
     ('compte_bloque',             'Compte bloqué',                               FALSE),
@@ -541,28 +520,8 @@ INSERT INTO type_alerte (code_type_alerte, libelle_type_alerte, est_desactivable
 
 -- 7. Déclencheurs
 
--- GR Sacs : supprimer un sac remet son montant dans l'argent disponible.
--- Ses mouvements avec l'argent disponible disparaissent ; ceux avec un autre sac
--- gardent l'autre sac (ON DELETE SET NULL), dont le solde ne change donc pas.
--- Comme toutes les fonctions de ce script, elle cherche les tables temporaires en dernier et nomme le schéma de chaque
--- table : une table temporaire de l'application ne peut pas prendre la place d'une vraie table.
-CREATE FUNCTION fn_sac_avant_suppression() RETURNS trigger LANGUAGE plpgsql
-    SET search_path = public, pg_temp AS $$
-BEGIN
-    DELETE FROM public.mouvement_sac
-    WHERE (id_sac_depart = OLD.id_sac AND id_sac_arrivee IS NULL)
-       OR (id_sac_arrivee = OLD.id_sac AND id_sac_depart IS NULL);
-    RETURN OLD;
-END;
-$$;
-
-CREATE TRIGGER tg_sac_avant_suppression
-    BEFORE DELETE ON sac
-    FOR EACH ROW EXECUTE FUNCTION fn_sac_avant_suppression();
-
 -- GR Suppression : effacement définitif d'un compte utilisateur.
--- Les mouvements de ses sacs sont supprimés avant les sacs eux-mêmes, et ses
--- événements du journal perdent l'adresse IP (l'identifiant part avec ON DELETE SET NULL).
+-- Ses événements du journal perdent l'adresse IP (l'identifiant part avec ON DELETE SET NULL).
 -- SECURITY DEFINER : la fonction a les droits du propriétaire du script, car l'application
 -- ne peut pas modifier le journal elle-même (section 8). Elle cherche les tables temporaires
 -- en dernier, et nomme le schéma de chaque table : une table temporaire de l'application ne
@@ -570,11 +529,6 @@ CREATE TRIGGER tg_sac_avant_suppression
 CREATE FUNCTION fn_utilisateur_avant_suppression() RETURNS trigger LANGUAGE plpgsql
     SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-    DELETE FROM public.mouvement_sac m
-    USING public.sac s
-    WHERE s.id_utilisateur = OLD.id_utilisateur
-      AND s.id_sac IN (m.id_sac_depart, m.id_sac_arrivee);
-
     UPDATE public.evenement_securite
     SET adresse_ip_evenement = NULL
     WHERE id_utilisateur = OLD.id_utilisateur;
@@ -728,36 +682,36 @@ COMMIT;
 - Une empreinte de mot de passe jamais vide (`ck_utilisateur_mot_de_passe`) ; la version des CGU acceptées et sa date remplies ensemble (`ck_utilisateur_cgu`, `ck_utilisateur_version_cgu`).
 - Une date de réponse d'une suggestion seulement après sa réponse (`ck_suggestion_date_statut`).
 - Le pas du dernier code TOTP seulement quand la double authentification est activée, et positif (`ck_utilisateur_pas_totp`) ; une session jamais active avant son ouverture (`ck_session_dates`).
-- La date d'objectif seulement avec un montant ; un ou deux sacs, différents, pour chaque mouvement.
+- Pour un dépassement, une référence au moins égale à l'économie (`ck_suggestion_reference`) ; une économie réalisée de 0 à 1 000 000 000 centimes, au premier jour d'un mois, une seule par stratégie et par mois (`ck_economie_montant`, `ck_economie_mois`, clé primaire).
 - Une seule catégorie « Autres » par utilisateur (`ux_categorie_autres`).
 - Une règle de classement qui appartient à l'utilisateur de sa catégorie, et un seul libellé par utilisateur (`fk_regle_categorie`, `ux_regle_libelle`).
 - Une seule suggestion par règle et par mois, et par catégorie pour le dépassement (`ux_suggestion_categorie_mois`, `ux_suggestion_regle_mois`).
-- Une alerte qui ne part qu'une fois, avec exactement ce que son type demande (`ux_alerte_budget`, `ux_alerte_suggestion`, `ux_alerte_sac`, `ux_alerte_autorisation`, `ck_alerte_contenu`).
+- Une alerte qui ne part qu'une fois, avec exactement ce que son type demande (`ux_alerte_budget`, `ux_alerte_suggestion`, `ux_alerte_autorisation`, `ck_alerte_contenu`).
 - Une demande d'e-mail qui vise un compte, sauf une récupération, une réponse au support ou l'e-mail d'effacement, qui n'en visent aucun, qui ne garde l'adresse IP que pour une récupération (`ck_demande_email_ip`), une adresse, en minuscules, que pour une récupération, un changement d'adresse, l'avis à l'ancienne adresse ou l'e-mail d'effacement, et qui n'est liée à une alerte que pour un e-mail d'alerte, et à une réponse que pour une réponse au support (`ck_demande_email_compte`, `ck_demande_email_adresse`, `ck_demande_email_minuscules`, `ck_demande_email_alerte`, `ck_demande_email_reponse`).
 - Un compte visé seulement pour une action de l'administrateur (`ck_evenement_vise`).
 - Chaque compte et chaque opération reçus de la banque, enregistrés une seule fois (`ux_compte_externe`, `ux_transaction_externe`).
 - Une alerte non désactivable toujours activée (`tg_parametrer_controle`).
-- La suppression d'un sac et l'effacement d'un compte utilisateur (`tg_sac_avant_suppression`, `tg_utilisateur_avant_suppression` et les règles ON DELETE).
+- L'effacement d'un compte utilisateur (`tg_utilisateur_avant_suppression` et les règles ON DELETE).
 - Toutes les fonctions et tous les déclencheurs cherchent les tables temporaires en dernier et nomment le schéma de leurs tables (`SET search_path = public, pg_temp`) : une table temporaire de l'application ne peut ni prendre la place d'une vraie table, ni faire exécuter son code avec les droits du propriétaire du script (fonctions SECURITY DEFINER), ni faire désactiver une alerte de sécurité (`fn_parametrer_controle`).
 - Les essais comptés par les limites de débit : `fn_compter_essai` compte un essai dans une fenêtre glissante, s'il en reste, un à la fois pour une même clé : deux requêtes simultanées, même sur deux instances de l'API, ne dépassent jamais une limite ensemble (SS §6). Seule l'empreinte de la limite et de ce qu'elle compte est gardée.
 - Ce qui attend en base, effacé avec son compte : les connexions qui attendent leur code, 5 essais au plus (`ck_connexion_attente_codes`), les secrets d'activation, chiffrés, et les autorisations bancaires commencées, dont la connexion renouvelée appartient au même utilisateur (`fk_autorisation_connexion`).
 - Aucun objet créé par l'application dans le schéma `public` : ni table, ni fonction, ni type (section 8 du script, pour PostgreSQL 13 et 14 ; PostgreSQL 15 le fait déjà).
-- Le pas du dernier code TOTP et le mois des dernières suggestions, que l'application peut changer mais n'écrit jamais à l'inscription (droits de `walletflow_app`).
+- Le pas du dernier code TOTP et le mois des dernières stratégies, que l'application peut changer mais n'écrit jamais à l'inscription (droits de `walletflow_app`).
 - Le rôle d'un utilisateur, que l'application ne peut ni choisir ni changer, et le journal de sécurité, auquel elle ne peut qu'ajouter des événements (droits de `walletflow_app`, section 8 du script). Seule la fonction `fn_effacer_vieux_evenements` efface les événements de plus d'un an. Le rôle ne change que par la fonction `fn_changer_role`, lancée avec le compte administrateur de PostgreSQL : elle refuse un compte non confirmé ou qui a déjà ce rôle, et écrit le changement au journal (SS §8).
 
 **Vérifié par l'application**
-- L'appartenance au même utilisateur : la catégorie d'une transaction et son compte, les deux sacs d'un mouvement (SS §4).
-- Un sac jamais négatif et un total des sacs qui ne dépasse pas le solde total. Le contrôle se fait dans la transaction SQL du déplacement, qui écrit le verrou des sacs de l'utilisateur (`verrou_utilisateur`, domaine `sacs`) en vérifiant sa version (`xmin`) : de deux déplacements simultanés, le second échoue et refait ses contrôles, pour que deux déplacements ne les contournent pas (SS §5). Les autres écritures du compte, comme une connexion, ne gênent pas ce verrou. Les demandes de support d'un utilisateur passent de même une par une (domaine `support`).
-- La borne qui dépend de la date du jour : une date d'objectif dans le futur. Une contrainte CHECK ne peut pas la vérifier de façon fiable.
+- L'appartenance au même utilisateur : la catégorie d'une transaction et son compte (SS §4).
+- Une seule réponse par stratégie, et un calcul du mois qui ne la croise pas : chaque réponse et chaque calcul écrivent le verrou des stratégies de l'utilisateur (`verrou_utilisateur`, domaine `strategies`) en vérifiant sa version (`xmin`) ; de deux écritures simultanées, la seconde échoue et refait ses contrôles (SS §5). Les autres écritures du compte, comme une connexion, ne gênent pas ce verrou. Les demandes de support d'un utilisateur passent de même une par une (domaine `support`).
+- Une économie réalisée seulement pour une stratégie acceptée, au plus égale à son économie mensuelle, et mesurée une fois pour chacun des 3 mois qui suivent son mois évalué (GR Stratégies).
 - La catégorie « Autres » ni renommée ni supprimée, et les transactions d'une catégorie déplacées dans « Autres » avant sa suppression (GR Dépenses).
 - La création des 8 catégories par défaut, dans la même transaction SQL que l'utilisateur (cardinalité 1,n de DISPOSER).
 - Le hachage des mots de passe et des codes de secours, et le chiffrement du secret TOTP, avant l'enregistrement (SS §2). Le secret chiffré porte le numéro de sa clé, et une tâche quotidienne le rechiffre avec la clé actuelle (SS §7).
 - Un code TOTP qui ne sert qu'une fois : son pas est comparé à `dernier_pas_totp` et noté dans la transaction SQL de l'action qu'il autorise, qui réécrit la ligne de l'utilisateur en vérifiant sa version (`xmin`) : de deux requêtes avec le même code, la seconde échoue, relit le compte et refuse (SS §2).
 - Les plafonds : 10 sessions et 20 appareils par compte, la connexion de trop fermant la session la moins récemment active et le nouvel appareil de trop faisant oublier le moins récemment utilisé (SS §3).
 - Les durées : expiration des jetons, fermeture des sessions après 30 minutes d'inactivité ou 12 heures après leur ouverture, oubli des appareils inutilisés depuis un an sauf le plus récent de chaque compte, mise à jour des comptes jusqu'à 4 fois par jour, rappel 7 jours avant la fin d'une autorisation bancaire, effacement des comptes 30 jours après la demande, effacement des comptes non confirmés une fois leur lien expiré, effacement des demandes de support un an après leur envoi, avec leurs réponses, conservation du journal un an (la tâche appelle `fn_effacer_vieux_evenements`). Ce sont des tâches planifiées.
-- Le calcul des suggestions une fois par mois, la pause de 30 jours après une suggestion ignorée, et l'effacement des suggestions dépassées, au moment du calcul (GR Sacs). Une suggestion ignorée est aussi effacée à la fin de sa pause par la tâche des suggestions, même sans calcul.
-- Les alertes : la préférence de l'utilisateur, le passage des seuils de budget après chaque changement des dépenses du mois ou du budget, l'objectif d'un sac après chaque mouvement ou changement d'objectif, et l'effacement de l'alerte d'un sac quand le montant de son objectif change ou disparaît, ou d'une connexion quand son autorisation est renouvelée (GR Notif, GR Dépenses, GR Sacs, GR Comptes).
-- La file d'e-mails : les essais d'envoi, 5 au plus (1 min, 5 min, 30 min, puis 2 h d'attente), et l'effacement d'une demande une fois l'e-mail parti. L'effacement des alertes de budget et de suggestion deux mois après leur mois, et le calcul des suggestions de chaque utilisateur à partir du 5, avec son alerte, sont des tâches planifiées (SS §7, §9).
+- Le calcul des stratégies une fois par mois, la pause de 30 jours après une stratégie ignorée, l'effacement des stratégies dépassées et la mesure des économies, au moment du calcul (GR Stratégies). Une stratégie ignorée est aussi effacée à la fin de sa pause par la tâche des stratégies, même sans calcul.
+- Les alertes : la préférence de l'utilisateur, le passage des seuils de budget après chaque changement des dépenses du mois ou du budget, et l'effacement de l'alerte d'une connexion quand son autorisation est renouvelée (GR Notif, GR Dépenses, GR Comptes).
+- La file d'e-mails : les essais d'envoi, 5 au plus (1 min, 5 min, 30 min, puis 2 h d'attente), et l'effacement d'une demande une fois l'e-mail parti. L'effacement des alertes de budget et de stratégie deux mois après leur mois, et le calcul des stratégies de chaque utilisateur à partir du 5, avec son alerte, sont des tâches planifiées (SS §7, §9).
 - La révocation de l'autorisation chez le prestataire, quand l'utilisateur déconnecte une banque ou demande la suppression de son compte (GR Comptes, GR Suppression).
 - Le support : une demande passe « en cours » à chaque réponse, même si elle était « résolue », et seul l'administrateur y répond ou la passe « résolue ». Chaque réponse part par e-mail, à l'adresse lue dans la demande au moment de l'envoi (GR Admin).
 - L'administration : la double authentification activée pour l'administrateur, la recherche d'un compte par son adresse exacte seulement, et le lien qui désactive la double authentification. Ce lien ne sert que si le mot de passe n'a pas changé depuis au moins 7 jours, d'après les événements `changement_mdp` réussis du journal, et ferme alors toutes les sessions du compte. Chaque essai du mot de passe y est enregistré avant sa vérification, en vérifiant la version du jeton (`xmin`) : même lancés en même temps, 5 essais au plus sont vérifiés (GR Admin, GR Auth). Les liens de confirmation de l'inscription et de changement d'adresse comptent leurs essais de la même façon.

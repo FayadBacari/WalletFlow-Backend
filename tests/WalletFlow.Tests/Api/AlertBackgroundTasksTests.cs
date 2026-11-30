@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WalletFlow.Api.BackgroundTasks;
-using WalletFlow.Application.Bags;
 using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Emails;
 using WalletFlow.Application.Notifications;
@@ -17,7 +16,7 @@ using static WalletFlow.Tests.Application.SuggestionServices;
 
 namespace WalletFlow.Tests.Api;
 
-// Vérifie les deux tâches de fond des notifications : le calcul des suggestions du mois (GR Sacs), puis l'alerte des
+// Vérifie les deux tâches de fond des notifications : le calcul des stratégies du mois (GR Stratégies), puis l'alerte des
 // autorisations bancaires à renouveler et l'effacement des vieilles alertes (GR Comptes, SS §7). Une panne ne les arrête pas.
 public sealed class AlertBackgroundTasksTests : IDisposable
 {
@@ -29,18 +28,16 @@ public sealed class AlertBackgroundTasksTests : IDisposable
     {
         var bank = services.Bank;
         var collection = new ServiceCollection();
-        collection.AddSingleton<IBagRepository>(services.Bags);
         collection.AddSingleton<ISuggestionRepository>(services.Suggestions);
         collection.AddSingleton<ITransactionRepository>(bank.Transactions);
         collection.AddSingleton<IBankConnectionRepository>(bank.Repository);
         collection.AddSingleton<IAlertRepository>(services.Alerts);
         collection.AddSingleton<IEmailRequestRepository>(services.EmailRequests);
         collection.AddSingleton<IDatabaseUnitOfWork>(new FakeDatabaseUnitOfWork(
-            services.Bags, services.Suggestions, bank.Repository, bank.Transactions, services.Alerts, services.EmailRequests));
+            services.Suggestions, bank.Categories, bank.Repository, bank.Transactions, services.Alerts, services.EmailRequests));
         collection.AddSingleton<TimeProvider>(bank.Clock);
         collection.AddScoped<DatabaseChangesSavingService>();
         collection.AddScoped<AlertPreparation>();
-        collection.AddScoped<BankBalanceTotalService>();
         collection.AddScoped<SuggestionCalculationService>();
         collection.AddScoped<BankAuthorizationAlertService>();
         collection.AddScoped<AlertCleanupService>();
@@ -78,32 +75,40 @@ public sealed class AlertBackgroundTasksTests : IDisposable
         return loggerProvider.Messages.Where(message => message.StartsWith(level + " : ", StringComparison.Ordinal)).ToList();
     }
 
-    // Garde un compte confirmé, avec 50 € hors de tout sac et une opération d'octobre : son mois propose une suggestion.
-    private User AddUserWithUnallocatedMoney()
+    // Garde un compte confirmé dont octobre, connu dès son premier jour, reçoit 1 000 € et en dépense 950 : son mois propose
+    // une stratégie d'épargne.
+    private User AddUserWithLowSavings()
     {
         var user = new User { Email = Guid.NewGuid().ToString("N") + "@exemple.test", PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
-        services.Bags.SavedUsers.Add(user);
+        services.Suggestions.SavedUsers.Add(user);
         var categories = DefaultCategories.CreateForUser(user.Id);
         services.Bank.Categories.SavedCategories.AddRange(categories);
         var account = services.AddBankAccount(5_000, user.Id);
-        services.Bank.Transactions.SavedTransactions.Add(new BankTransaction
-        {
-            ExternalTransactionId = "tache-" + Guid.NewGuid(),
-            TransactionDate = October.AddDays(4),
-            Label = "OPERATION DE TEST",
-            AmountInCents = -100,
-            BankAccountId = account.Id,
-            CategoryId = categories.First().Id
-        });
+        services.Bank.Transactions.SavedTransactions.Add(CreateTransaction(account, categories, "Revenus", October, 100_000));
+        services.Bank.Transactions.SavedTransactions.Add(CreateTransaction(account, categories, "Logement", October.AddDays(1), -95_000));
 
         return user;
+    }
+
+    // Crée une opération de ce compte dans la catégorie de ce nom.
+    private static BankTransaction CreateTransaction(BankAccount account, List<Category> categories, string categoryName, DateOnly date, int amountInCents)
+    {
+        return new BankTransaction
+        {
+            ExternalTransactionId = "tache-" + Guid.NewGuid(),
+            TransactionDate = date,
+            Label = "OPERATION DE TEST",
+            AmountInCents = amountInCents,
+            BankAccountId = account.Id,
+            CategoryId = categories.Single(category => category.Name == categoryName).Id
+        };
     }
 
     // Plus d'utilisateurs qu'un paquet : la tâche les parcourt tous, et chacun reçoit une seule alerte.
     [Fact]
     public async Task SuggestionsPassCalculatesEveryWaitingUserAcrossBatches()
     {
-        var users = Enumerable.Range(0, SuggestionCalculationService.UserBatchSize + 5).Select(_ => AddUserWithUnallocatedMoney()).ToList();
+        var users = Enumerable.Range(0, SuggestionCalculationService.UserBatchSize + 5).Select(_ => AddUserWithLowSavings()).ToList();
 
         await CreateSuggestionsTask().RunPassAsync();
 
@@ -117,7 +122,7 @@ public sealed class AlertBackgroundTasksTests : IDisposable
     [Fact]
     public async Task SecondSuggestionsPassCalculatesNothing()
     {
-        AddUserWithUnallocatedMoney();
+        AddUserWithLowSavings();
         await CreateSuggestionsTask().RunPassAsync();
 
         await CreateSuggestionsTask().RunPassAsync();
@@ -131,8 +136,8 @@ public sealed class AlertBackgroundTasksTests : IDisposable
     [Fact]
     public async Task FailingUserIsWrittenAndTheOthersAreCalculated()
     {
-        var failingUser = AddUserWithUnallocatedMoney();
-        var otherUsers = new[] { AddUserWithUnallocatedMoney(), AddUserWithUnallocatedMoney() };
+        var failingUser = AddUserWithLowSavings();
+        var otherUsers = new[] { AddUserWithLowSavings(), AddUserWithLowSavings() };
         services.Suggestions.FailingUserId = failingUser.Id;
 
         await CreateSuggestionsTask().RunPassAsync();
@@ -148,7 +153,7 @@ public sealed class AlertBackgroundTasksTests : IDisposable
     [Fact]
     public async Task UnreadableUserListIsWrittenAndTheNextPassRetries()
     {
-        var user = AddUserWithUnallocatedMoney();
+        var user = AddUserWithLowSavings();
         services.Suggestions.FailsWhenListingUsers = true;
 
         await CreateSuggestionsTask().RunPassAsync();

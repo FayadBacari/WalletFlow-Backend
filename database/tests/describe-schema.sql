@@ -5,10 +5,12 @@
 -- contraintes et des index (pg_get_constraintdef, pg_get_indexdef) : deux bases créées par le même SQL ont le même texte, et
 -- une contrainte écrite autrement dans une migration se voit ici. Une restauration relit ce texte, et PostgreSQL réécrit alors
 -- une liste « IN » d'un CHECK autrement (conversions de type, parenthèses autour de la liste et de chaque valeur), sans en
--- changer le sens : ces écarts-là, et eux seuls, sont effacés avant la comparaison.
+-- changer le sens : ces écarts-là, et eux seuls, sont effacés avant la comparaison. Une colonne est décrite par son rang dans
+-- sa table, et non par son numéro : une colonne retirée par une migration laisse un trou dans les numéros, qu'une base neuve
+-- n'a pas, sans rien changer à l'ordre des colonnes.
 --
 -- Lancement : psql -X -tA -F ' | ' -v ON_ERROR_STOP=1 -d <base> -f database/tests/describe-schema.sql
-SELECT 'colonne', table_name, lpad(ordinal_position::text, 3, '0') || ' ' || column_name,
+SELECT 'colonne', table_name, lpad(row_number() OVER (PARTITION BY table_name ORDER BY ordinal_position)::text, 3, '0') || ' ' || column_name,
        data_type || coalesce('(' || character_maximum_length || ')', ''), is_nullable,
        coalesce(column_default, '') || CASE WHEN is_identity = 'YES' THEN ' identité ' || identity_generation ELSE '' END, ''
 FROM information_schema.columns WHERE table_schema = 'public'

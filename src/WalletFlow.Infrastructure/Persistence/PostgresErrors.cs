@@ -15,21 +15,20 @@ public static class PostgresErrors
     // Nom de la contrainte du script SQL : une opération n'est gardée qu'une fois pour un même compte.
     public const string TransactionExternalIdUniqueConstraint = "ux_transaction_externe";
 
-    // Noms des index uniques du script SQL : une suggestion par catégorie dépassée et par mois, et une par mois pour chacune
-    // des deux autres règles.
+    // Noms des index uniques du script SQL : une stratégie par catégorie dépassée et par mois, et une par mois pour l'autre
+    // règle.
     public const string SuggestionCategoryMonthUniqueIndex = "ux_suggestion_categorie_mois";
     public const string SuggestionRuleMonthUniqueIndex = "ux_suggestion_regle_mois";
 
-    // Nom donné par PostgreSQL à la contrainte UNIQUE de mouvement_sac.id_suggestion : une suggestion crée un seul mouvement.
-    // EF Core écrit les tables dans l'ordre de leur nom : le mouvement part avant le verrou des sacs. Un second clic sur
-    // « accepter » bute donc sur cette contrainte avant le contrôle du verrou : c'est le même conflit, à rejouer.
-    public const string MovementSuggestionUniqueConstraint = "mouvement_sac_id_suggestion_key";
+    // Nom donné par PostgreSQL à la clé primaire de economie_realisee : une stratégie n'a qu'une économie par mois mesuré.
+    // EF Core écrit les tables dans l'ordre de leur nom : l'économie part avant le verrou des stratégies. Un second calcul du
+    // même mois, au même instant, bute donc sur cette clé avant le contrôle du verrou : c'est le même conflit, à rejouer.
+    public const string RealizedSavingPrimaryKey = "economie_realisee_pkey";
 
     // Noms des index uniques du script SQL : une alerte ne part qu'une fois (DD §9.3). Deux vérifications simultanées
     // peuvent préparer la même : la seconde bute sur l'index, relit, et trouve l'alerte déjà partie.
     public const string BudgetAlertUniqueIndex = "ux_alerte_budget";
     public const string SuggestionAlertUniqueIndex = "ux_alerte_suggestion";
-    public const string BagAlertUniqueIndex = "ux_alerte_sac";
     public const string AuthorizationAlertUniqueIndex = "ux_alerte_autorisation";
 
     // Nom de l'index unique du script SQL : un utilisateur a une seule règle par libellé. De deux règles créées au même instant
@@ -41,20 +40,18 @@ public static class PostgresErrors
     public const string AlertPreferencePrimaryKey = "parametrer_pkey";
 
     // Noms donnés par PostgreSQL aux clés étrangères vers une ligne qu'une autre requête peut supprimer au même instant :
-    // la connexion d'un nouveau compte, le compte d'une nouvelle opération, la catégorie d'une opération ou d'une règle,
-    // les deux sacs d'un nouveau mouvement, et la catégorie dépassée d'une nouvelle suggestion.
+    // la connexion d'un nouveau compte, le compte d'une nouvelle opération, la catégorie d'une opération ou d'une règle, la
+    // catégorie dépassée d'une nouvelle stratégie, et la stratégie d'une économie mesurée quand son compte est effacé.
     public const string BankAccountConnectionForeignKey = "compte_bancaire_id_connexion_fkey";
     public const string TransactionAccountForeignKey = "transaction_id_compte_fkey";
     public const string TransactionCategoryForeignKey = "transaction_id_categorie_fkey";
     public const string RuleCategoryForeignKey = "fk_regle_categorie";
-    public const string MovementSourceBagForeignKey = "mouvement_sac_id_sac_depart_fkey";
-    public const string MovementDestinationBagForeignKey = "mouvement_sac_id_sac_arrivee_fkey";
     public const string SuggestionCategoryForeignKey = "suggestion_id_categorie_fkey";
+    public const string RealizedSavingSuggestionForeignKey = "economie_realisee_id_suggestion_fkey";
 
-    // Noms donnés par PostgreSQL aux clés étrangères d'une nouvelle alerte vers la catégorie, le sac ou la connexion
+    // Noms donnés par PostgreSQL aux clés étrangères d'une nouvelle alerte vers la catégorie ou la connexion
     // qu'une autre requête peut supprimer au même instant.
     public const string AlertCategoryForeignKey = "alerte_id_categorie_fkey";
-    public const string AlertBagForeignKey = "alerte_id_sac_fkey";
     public const string AlertConnectionForeignKey = "alerte_id_connexion_fkey";
 
     // Noms donnés par PostgreSQL aux clés étrangères vers le compte qu'une action de l'administrateur vise, et vers la demande
@@ -81,28 +78,22 @@ public static class PostgresErrors
     // Nom donné par PostgreSQL à la clé étrangère du verrou vers son compte, que la tâche d'effacement peut effacer au même instant.
     public const string UserLockAccountForeignKey = "verrou_utilisateur_id_utilisateur_fkey";
 
-    // Nom de la contrainte du script SQL : un mouvement garde au moins un sac. L'application ne crée jamais un mouvement
-    // sans sac : cette contrainte refuse seulement deux suppressions simultanées de deux sacs reliés par un mouvement,
-    // qui viderait chacune un côté de ce mouvement. La seconde suppression recommence, et le déclencheur efface alors ce mouvement.
-    public const string MovementWithOneBagCheck = "ck_mouvement_un_sac";
-
     // Les contraintes d'unicité qu'une autre requête peut prendre au même instant : l'adresse e-mail, le nom de catégorie,
-    // l'opération qu'une autre mise à jour vient d'ajouter, la suggestion qu'un autre calcul du même mois vient d'enregistrer,
-    // le mouvement qu'une autre acceptation de la même suggestion vient de créer, l'alerte qu'une autre vérification vient
-    // d'envoyer, ou le choix d'alerte qu'une autre requête vient de créer.
+    // l'opération qu'une autre mise à jour vient d'ajouter, la stratégie ou l'économie qu'un autre calcul du même mois vient
+    // d'enregistrer, l'alerte qu'une autre vérification vient d'envoyer, ou le choix d'alerte qu'une autre requête vient de créer.
     private static readonly List<string> ConflictUniqueConstraints = new List<string>
     {
         EmailUniqueConstraint, CategoryNameUniqueIndex, TransactionExternalIdUniqueConstraint,
-        SuggestionCategoryMonthUniqueIndex, SuggestionRuleMonthUniqueIndex, MovementSuggestionUniqueConstraint,
-        BudgetAlertUniqueIndex, SuggestionAlertUniqueIndex, BagAlertUniqueIndex, AuthorizationAlertUniqueIndex,
+        SuggestionCategoryMonthUniqueIndex, SuggestionRuleMonthUniqueIndex, RealizedSavingPrimaryKey,
+        BudgetAlertUniqueIndex, SuggestionAlertUniqueIndex, AuthorizationAlertUniqueIndex,
         AlertPreferencePrimaryKey, RuleLabelUniqueIndex, UserLockPrimaryKey
     };
 
     private static readonly List<string> ConflictForeignKeys = new List<string>
     {
         BankAccountConnectionForeignKey, TransactionAccountForeignKey, TransactionCategoryForeignKey, RuleCategoryForeignKey,
-        MovementSourceBagForeignKey, MovementDestinationBagForeignKey, SuggestionCategoryForeignKey,
-        AlertCategoryForeignKey, AlertBagForeignKey, AlertConnectionForeignKey,
+        SuggestionCategoryForeignKey, RealizedSavingSuggestionForeignKey,
+        AlertCategoryForeignKey, AlertConnectionForeignKey,
         SecurityEventTargetForeignKey, ResponseRequestForeignKey,
         DeviceAccountForeignKey, SessionAccountForeignKey, SecurityEventAccountForeignKey, EmailRequestAccountForeignKey,
         UserLockAccountForeignKey
@@ -119,8 +110,7 @@ public static class PostgresErrors
     }
 
     // Renvoie vrai si PostgreSQL a refusé l'écriture parce qu'une autre requête vient d'écrire au même instant :
-    // une contrainte d'unicité prise, une ligne visée supprimée, un mouvement vidé par une autre suppression de sac,
-    // ou un interblocage. C'est un conflit : rien n'est gardé, et le passage suivant relit tout. Toute autre erreur reste une panne.
+    // une contrainte d'unicité prise, une ligne visée supprimée, ou un interblocage. C'est un conflit : rien n'est gardé, et le passage suivant relit tout. Toute autre erreur reste une panne.
     public static bool IsConflict(Exception exception)
     {
         var postgresException = FindPostgresException(exception);
@@ -138,11 +128,6 @@ public static class PostgresErrors
         if (postgresException.SqlState == PostgresErrorCodes.ForeignKeyViolation)
         {
             return ConflictForeignKeys.Contains(postgresException.ConstraintName ?? string.Empty);
-        }
-
-        if (postgresException.SqlState == PostgresErrorCodes.CheckViolation)
-        {
-            return postgresException.ConstraintName == MovementWithOneBagCheck;
         }
 
         return postgresException.SqlState == PostgresErrorCodes.DeadlockDetected;

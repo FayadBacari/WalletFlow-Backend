@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence.DatabaseCodes;
@@ -27,7 +26,6 @@ public class AlertTableConfiguration : IEntityTypeConfiguration<Alert>
         builder.Property(nameof(Alert.Kind)).HasColumnName("code_type_alerte")
             .HasConversion(AlertKindDatabaseCodes.Table.Converter);
         builder.Property(nameof(Alert.CategoryId)).HasColumnName("id_categorie");
-        builder.Property(nameof(Alert.BagId)).HasColumnName("id_sac");
         builder.Property(nameof(Alert.ConnectionId)).HasColumnName("id_connexion");
 
         // Une alerte appartient à un utilisateur et disparaît avec lui (ON DELETE CASCADE).
@@ -40,12 +38,9 @@ public class AlertTableConfiguration : IEntityTypeConfiguration<Alert>
             .HasForeignKey(nameof(Alert.Kind))
             .OnDelete(DeleteBehavior.NoAction);
 
-        // Une alerte n'a plus d'objet sans ce qu'elle vise : elle disparaît avec sa catégorie, son sac ou sa connexion.
+        // Une alerte n'a plus d'objet sans ce qu'elle vise : elle disparaît avec sa catégorie ou sa connexion.
         builder.HasOne<Category>().WithMany()
             .HasForeignKey(nameof(Alert.CategoryId))
-            .OnDelete(DeleteBehavior.Cascade);
-        builder.HasOne<Bag>().WithMany()
-            .HasForeignKey(nameof(Alert.BagId))
             .OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<BankConnection>().WithMany()
             .HasForeignKey(nameof(Alert.ConnectionId))

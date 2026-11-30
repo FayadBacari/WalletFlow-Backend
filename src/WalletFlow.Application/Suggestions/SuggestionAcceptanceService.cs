@@ -1,66 +1,65 @@
-using WalletFlow.Application.Bags;
+using WalletFlow.Application.Categories;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Persistence;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 
 namespace WalletFlow.Application.Suggestions;
 
-// Cas d'utilisation : l'utilisateur connecté accepte une suggestion (GR Sacs). Son montant, ou un montant plus petit,
-// part de l'argent disponible vers un sac qu'il choisit, et la suggestion devient acceptée : les deux ensemble, ou rien.
-// Toutes les règles d'un déplacement s'appliquent. Une suggestion ne crée qu'un seul mouvement, même après un double clic (SS §5).
-// Un sac qui atteint son objectif grâce à ce montant envoie son alerte avec lui.
+// Cas d'utilisation : l'utilisateur connecté accepte une stratégie d'économies (GR Stratégies). Pour un dépassement, il peut
+// aussi fixer le budget mensuel de la catégorie à sa moyenne des 3 mois, que l'application lui propose : la stratégie acceptée
+// et le budget changent ensemble, ou rien. Les alertes de budget suivent ensuite ce nouveau budget. Une stratégie ne reçoit
+// qu'une seule réponse, même après un double clic (SS §5) ; les mois qui suivent mesurent ce qu'elle fait économiser.
 public class SuggestionAcceptanceService
 {
-    private readonly IBagRepository bagRepository;
     private readonly ISuggestionRepository suggestionRepository;
-    private readonly BagMovementChecks movementChecks;
-    private readonly BagGoalAlerts goalAlerts;
+    private readonly ICategoryRepository categoryRepository;
+    private readonly BudgetAlertService budgetAlerts;
     private readonly DatabaseChangesSavingService savingService;
     private readonly TimeProvider clock;
 
-    // Reçoit l'accès aux sacs et aux suggestions, les contrôles d'un déplacement, l'alerte d'objectif, l'enregistrement
-    // avec réessai, et l'horloge.
+    // Reçoit l'accès aux stratégies et aux catégories, la vérification des budgets, l'enregistrement avec réessai, et l'horloge
+    // qui date la réponse.
     public SuggestionAcceptanceService(
-        IBagRepository bagRepository,
         ISuggestionRepository suggestionRepository,
-        BagMovementChecks movementChecks,
-        BagGoalAlerts goalAlerts,
+        ICategoryRepository categoryRepository,
+        BudgetAlertService budgetAlerts,
         DatabaseChangesSavingService savingService,
         TimeProvider clock)
     {
-        this.bagRepository = bagRepository;
         this.suggestionRepository = suggestionRepository;
-        this.movementChecks = movementChecks;
-        this.goalAlerts = goalAlerts;
+        this.categoryRepository = categoryRepository;
+        this.budgetAlerts = budgetAlerts;
         this.savingService = savingService;
         this.clock = clock;
     }
 
-    // Accepte la suggestion en plaçant ce montant dans ce sac.
-    public async Task<SuggestionAcceptanceResult> AcceptAsync(Guid userId, Guid suggestionId, Guid bagId, int amountInCents, CancellationToken cancellationToken = default)
+    // Accepte la stratégie, et fixe le budget proposé de sa catégorie si l'utilisateur le demande. Un nouveau budget peut déjà
+    // être atteint par les dépenses du mois : ses seuils sont vérifiés juste après, comme pour tout changement de budget.
+    public async Task<SuggestionAcceptanceResult> AcceptAsync(Guid userId, Guid suggestionId, bool setsBudget, CancellationToken cancellationToken = default)
     {
-        if (!BagRules.IsAmountValid(amountInCents))
-        {
-            return new SuggestionAcceptanceResult.AmountBreaksRules();
-        }
-
-        return await savingService.SaveWithRetriesAsync(
-            () => PrepareAcceptanceAsync(userId, suggestionId, bagId, amountInCents, cancellationToken),
+        var result = await savingService.SaveWithRetriesAsync(
+            () => PrepareAcceptanceAsync(userId, suggestionId, setsBudget, cancellationToken),
             new SuggestionAcceptanceResult.NotSaved(),
             cancellationToken);
+
+        if (result is SuggestionAcceptanceResult.Accepted { BudgetInCents: not null })
+        {
+            await budgetAlerts.CheckAsync(userId, cancellationToken);
+        }
+
+        return result;
     }
 
-    // Un passage. Le verrou des sacs de l'utilisateur est lu d'abord, puis écrit avec le mouvement et la réponse : une autre réponse
-    // ou un autre déplacement enregistré entre-temps fait échouer cet enregistrement, et le passage suivant relit tout.
-    // Deux clics sur « accepter », ou « accepter » et « ignorer » au même instant, ne donnent donc qu'une seule réponse.
+    // Un passage. Le verrou des stratégies de l'utilisateur est lu d'abord, puis écrit avec la réponse : une autre réponse, ou le
+    // calcul du mois, enregistré entre-temps fait échouer cet enregistrement, et le passage suivant relit tout. Deux clics sur
+    // « accepter », ou « accepter » et « ignorer » au même instant, ne donnent donc qu'une seule réponse.
     private async Task<PreparedChanges<SuggestionAcceptanceResult>> PrepareAcceptanceAsync(
         Guid userId,
         Guid suggestionId,
-        Guid bagId,
-        int amountInCents,
+        bool setsBudget,
         CancellationToken cancellationToken = default)
     {
-        if (!await bagRepository.ReadBagsLockAsync(userId, cancellationToken))
+        if (!await suggestionRepository.ReadStrategiesLockAsync(userId, cancellationToken))
         {
             return PreparedChanges<SuggestionAcceptanceResult>.NothingToSave(new SuggestionAcceptanceResult.NotSaved());
         }
@@ -77,48 +76,30 @@ public class SuggestionAcceptanceService
             return PreparedChanges<SuggestionAcceptanceResult>.NothingToSave(new SuggestionAcceptanceResult.AlreadyAnswered());
         }
 
-        if (amountInCents > suggestion.MonthlySavingsInCents)
+        int? budgetInCents = null;
+
+        if (setsBudget)
         {
-            return PreparedChanges<SuggestionAcceptanceResult>.NothingToSave(new SuggestionAcceptanceResult.AmountBreaksRules());
+            var proposedBudget = suggestion.FindProposedBudget();
+            if (proposedBudget == null || suggestion.CategoryId is not Guid categoryId)
+            {
+                return PreparedChanges<SuggestionAcceptanceResult>.NothingToSave(new SuggestionAcceptanceResult.NoProposedBudget());
+            }
+
+            // La catégorie a pu être supprimée depuis la lecture de la stratégie : elle n'a alors plus rien à recevoir.
+            var category = await categoryRepository.FindAsync(userId, categoryId, cancellationToken);
+            if (category == null)
+            {
+                return PreparedChanges<SuggestionAcceptanceResult>.NothingToSave(new SuggestionAcceptanceResult.NotFound());
+            }
+
+            category.ReplaceMonthlyBudget(proposedBudget);
+            budgetInCents = proposedBudget;
         }
 
-        var now = clock.GetUtcNow().UtcDateTime;
-        var problem = await movementChecks.FindProblemAsync(userId, null, bagId, amountInCents, now, cancellationToken);
+        suggestion.Accept(clock.GetUtcNow().UtcDateTime);
+        suggestionRepository.PrepareStrategiesLockCheck(userId);
 
-        if (problem != null)
-        {
-            return PreparedChanges<SuggestionAcceptanceResult>.NothingToSave(Translate(problem));
-        }
-
-        var movement = new BagMovement(amountInCents, now, null, bagId, suggestion.Id);
-
-        bagRepository.PrepareMovement(movement);
-        await goalAlerts.PrepareAfterArrivalAsync(userId, bagId, amountInCents, now, cancellationToken);
-        suggestion.Accept(now);
-        bagRepository.PrepareBagsLockCheck(userId);
-
-        return PreparedChanges<SuggestionAcceptanceResult>.SaveThenReturn(new SuggestionAcceptanceResult.Accepted { Movement = BagMovementView.Of(movement) });
-    }
-
-    // Donne le refus d'un déplacement depuis l'argent disponible sous la forme d'une acceptation. Un sac de départ trop vide
-    // ne peut pas arriver : l'argent part de l'argent disponible.
-    private static SuggestionAcceptanceResult Translate(BagMovementResult problem)
-    {
-        if (problem is BagMovementResult.NotFound)
-        {
-            return new SuggestionAcceptanceResult.BagNotFound();
-        }
-
-        if (problem is BagMovementResult.TooManyMovements)
-        {
-            return new SuggestionAcceptanceResult.TooManyMovements();
-        }
-
-        if (problem is BagMovementResult.AvailableMoneyTooLow)
-        {
-            return new SuggestionAcceptanceResult.AvailableMoneyTooLow();
-        }
-
-        throw new InvalidOperationException("Un déplacement depuis l'argent disponible ne peut pas être refusé ainsi.");
+        return PreparedChanges<SuggestionAcceptanceResult>.SaveThenReturn(new SuggestionAcceptanceResult.Accepted { BudgetInCents = budgetInCents });
     }
 }

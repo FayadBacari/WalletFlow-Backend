@@ -7,7 +7,7 @@ using WalletFlow.Api.Contracts;
 using WalletFlow.Api.Controllers;
 using WalletFlow.Application.DataExport;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using static WalletFlow.Tests.Api.LoginRequestTestValues;
@@ -30,7 +30,6 @@ public class DataExportEndpointTests
         var connectionId = Guid.NewGuid();
         var accountId = Guid.NewGuid();
         var categoryId = Guid.NewGuid();
-        var bagId = Guid.NewGuid();
         var suggestionId = Guid.NewGuid();
 
         return new AccountData(
@@ -40,14 +39,12 @@ public class DataExportEndpointTests
             new List<ExportedTransaction> { new ExportedTransaction(Guid.NewGuid(), accountId, new DateOnly(2026, 11, 3), "CB CARREFOUR", -1250, categoryId, false) },
             new List<ExportedCategory> { new ExportedCategory(categoryId, "Courses", 30_000, false) },
             new List<ExportedCategorizationRule> { new ExportedCategorizationRule("CB CARREFOUR", categoryId) },
-            new List<ExportedBag> { new ExportedBag(bagId, "Vacances", 100_000, new DateOnly(2027, 7, 1)) },
-            new List<ExportedBagMovement> { new ExportedBagMovement(Guid.NewGuid(), Moment, 3000, null, bagId, suggestionId) },
             new List<ExportedSuggestion>
             {
                 new ExportedSuggestion(suggestionId, new DateOnly(2026, 10, 1), SuggestionRule.CategoryOverrun, categoryId, 2500, SuggestionStatus.Ignored, Moment)
             },
             new List<ExportedAlertSetting> { new ExportedAlertSetting(AlertKind.BudgetReached, false) },
-            new List<ExportedAlert> { new ExportedAlert(Guid.NewGuid(), AlertKind.BagGoalReached, Moment, null, null, null, bagId, null) },
+            new List<ExportedAlert> { new ExportedAlert(Guid.NewGuid(), AlertKind.BankAuthorizationToRenew, Moment, null, null, null, connectionId) },
             new List<ExportedSupportRequest>
             {
                 new ExportedSupportRequest(Guid.NewGuid(), Moment, SupportRequestStatus.InProgress, "Bonjour", new List<ExportedSupportResponse> { new ExportedSupportResponse(Moment, "Réponse") })
@@ -90,8 +87,8 @@ public class DataExportEndpointTests
         Assert.Equal(
             new List<string>
             {
-                "exportedAt", "profile", "bankConnections", "bankAccounts", "transactions", "categories", "categorizationRules", "bags",
-                "bagMovements", "suggestions", "alertSettings", "alerts", "supportRequests"
+                "exportedAt", "profile", "bankConnections", "bankAccounts", "transactions", "categories", "categorizationRules",
+                "suggestions", "alertSettings", "alerts", "supportRequests"
             },
             file.EnumerateObject().Select(property => property.Name).ToList());
         Assert.Equal(api.Clock.GetUtcNow().UtcDateTime, file.GetProperty("exportedAt").GetDateTime());
@@ -110,7 +107,8 @@ public class DataExportEndpointTests
         Assert.Equal(
             ("budgetReached", false),
             (file.GetProperty("alertSettings")[0].GetProperty("type").GetString(), file.GetProperty("alertSettings")[0].GetProperty("isEnabled").GetBoolean()));
-        Assert.Equal("bagGoalReached", file.GetProperty("alerts")[0].GetProperty("type").GetString());
+        Assert.Equal("bankAuthorizationToRenew", file.GetProperty("alerts")[0].GetProperty("type").GetString());
+        Assert.Equal(file.GetProperty("bankConnections")[0].GetProperty("id").GetGuid(), file.GetProperty("alerts")[0].GetProperty("bankConnectionId").GetGuid());
         var request = file.GetProperty("supportRequests")[0];
         Assert.Equal(("inProgress", "Réponse"), (request.GetProperty("status").GetString(), request.GetProperty("responses")[0].GetProperty("content").GetString()));
         Assert.Single(api.SecurityEventRepository.SavedSecurityEvents, securityEvent =>

@@ -67,7 +67,6 @@ DECLARE
     autres uuid;
     connexion uuid;
     compte_bancaire uuid;
-    sac_vacances uuid;
     suggestion_acceptee uuid;
 BEGIN
     INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, prenom_utilisateur)
@@ -89,17 +88,13 @@ BEGIN
     INSERT INTO transaction (id_transaction_externe, date_transaction, libelle_transaction, montant_transaction, id_compte, id_categorie)
     VALUES ('operation-sauvegarde', current_date, 'CB CAFÉ DES ÉCOLES', -450, compte_bancaire, autres);
 
-    INSERT INTO sac (nom_sac, id_utilisateur)
-    VALUES ('Vacances', compte)
-    RETURNING id_sac INTO sac_vacances;
-
     INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
-                            id_utilisateur)
-    VALUES ('argent_disponible', DATE '2026-10-01', 3000, 'acceptee', now(), compte)
+                            id_utilisateur, montant_reference)
+    VALUES ('epargne_insuffisante', DATE '2026-10-01', 3000, 'acceptee', now(), compte, -1500)
     RETURNING id_suggestion INTO suggestion_acceptee;
 
-    INSERT INTO mouvement_sac (montant_mouvement, id_sac_arrivee, id_suggestion)
-    VALUES (3000, sac_vacances, suggestion_acceptee);
+    INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie)
+    VALUES (suggestion_acceptee, DATE '2026-11-01', 1200);
 
     INSERT INTO evenement_securite (type_evenement, resultat_evenement, adresse_ip_evenement, id_utilisateur)
     VALUES ('connexion', 'succes', '203.0.113.7', compte);

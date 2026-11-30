@@ -36,7 +36,7 @@ $$;
 
 
 -- Données communes aux tests de contraintes : un utilisateur, sa catégorie « Autres », un compte
--- avec une opération déjà reçue, un sac, et une suggestion acceptée qui a déjà créé son mouvement.
+-- avec une opération déjà reçue, et une stratégie acceptée qui a déjà une économie réalisée.
 CREATE TEMP TABLE donnees_communes_aux_tests_de_contraintes (nom text PRIMARY KEY, identifiant uuid NOT NULL);
 
 DO $$
@@ -45,7 +45,6 @@ DECLARE
     identifiant_de_la_categorie_autres_commune uuid;
     identifiant_de_la_connexion_bancaire_commune uuid;
     identifiant_du_compte_bancaire_commun_aux_tests uuid;
-    identifiant_du_sac_commun_aux_tests_contraintes uuid;
     identifiant_de_la_suggestion_commune_aux_tests uuid;
 BEGIN
     INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
@@ -69,23 +68,19 @@ BEGIN
     VALUES ('operation-deja-recue', current_date, 'CARREFOUR', -4250,
             identifiant_du_compte_bancaire_commun_aux_tests, identifiant_de_la_categorie_autres_commune);
 
-    INSERT INTO sac (nom_sac, id_utilisateur)
-    VALUES ('Vacances', identifiant_de_l_utilisateur_des_contraintes)
-    RETURNING id_sac INTO identifiant_du_sac_commun_aux_tests_contraintes;
-
     INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
-                            id_utilisateur)
-    VALUES ('argent_disponible', DATE '2026-10-01', 3000, 'acceptee', now(), identifiant_de_l_utilisateur_des_contraintes)
+                            id_utilisateur, montant_reference)
+    VALUES ('epargne_insuffisante', DATE '2026-10-01', 3000, 'acceptee', now(), identifiant_de_l_utilisateur_des_contraintes,
+            -5000)
     RETURNING id_suggestion INTO identifiant_de_la_suggestion_commune_aux_tests;
 
-    INSERT INTO mouvement_sac (montant_mouvement, id_sac_arrivee, id_suggestion)
-    VALUES (3000, identifiant_du_sac_commun_aux_tests_contraintes, identifiant_de_la_suggestion_commune_aux_tests);
+    INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie)
+    VALUES (identifiant_de_la_suggestion_commune_aux_tests, DATE '2026-11-01', 1200);
 
     INSERT INTO donnees_communes_aux_tests_de_contraintes VALUES
         ('utilisateur', identifiant_de_l_utilisateur_des_contraintes),
         ('categorie_autres', identifiant_de_la_categorie_autres_commune),
         ('compte', identifiant_du_compte_bancaire_commun_aux_tests),
-        ('sac', identifiant_du_sac_commun_aux_tests_contraintes),
         ('suggestion', identifiant_de_la_suggestion_commune_aux_tests);
 END;
 $$;
@@ -170,37 +165,45 @@ BEGIN
              CROSS JOIN donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur'$sql$,
         '23505', 'une majuscule accentuée compte aussi comme la même lettre');
 
-    -- Sacs, mouvements et suggestions (DD §7 et §8)
+    -- Stratégies d'économies et économies réalisées (DD §7 et §8)
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO mouvement_sac (montant_mouvement) VALUES (100)$sql$,
-        '23514', 'un mouvement a au moins un sac');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO mouvement_sac (montant_mouvement, id_sac_depart, id_sac_arrivee)
-             SELECT 100, identifiant, identifiant
-             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'sac'$sql$,
-        '23514', 'un mouvement relie deux sacs différents');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO mouvement_sac (montant_mouvement, id_sac_arrivee)
-             SELECT 0, identifiant
-             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'sac'$sql$,
-        '23514', 'un mouvement déplace un montant supérieur à 0');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO mouvement_sac (montant_mouvement, id_sac_arrivee, id_suggestion)
-             SELECT 100,
-                    (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'sac'),
-                    (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'suggestion')$sql$,
-        '23505', 'une suggestion acceptée crée au plus un mouvement');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO sac (nom_sac, date_objectif, id_utilisateur)
-             SELECT 'Voyage', DATE '2030-01-01', identifiant
+        $sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, id_utilisateur)
+             SELECT 'argent_disponible', DATE '2026-09-01', 1000, identifiant
              FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur'$sql$,
-        '23514', 'un sac n''a une date d''objectif que s''il a un montant à atteindre');
+        '23514', 'la règle de l''argent disponible n''existe plus');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, id_utilisateur, id_categorie)
-             SELECT 'argent_disponible', DATE '2026-09-01', 1000,
+             SELECT 'epargne_insuffisante', DATE '2026-09-01', 1000,
                     (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur'),
                     (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'categorie_autres')$sql$,
         '23514', 'seule la règle « dépassement de catégorie » vise une catégorie');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, id_utilisateur, id_categorie,
+                                     montant_reference)
+             SELECT 'depassement_categorie', DATE '2026-09-01', 1000,
+                    (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur'),
+                    (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'categorie_autres'),
+                    999$sql$,
+        '23514', 'la dépense de référence d''un dépassement est au moins égale à son économie');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie)
+             SELECT identifiant, DATE '2026-12-15', 100
+             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'suggestion'$sql$,
+        '23514', 'une économie réalisée porte sur le premier jour d''un mois');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie)
+             SELECT identifiant, DATE '2026-12-01', -1
+             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'suggestion'$sql$,
+        '23514', 'une économie réalisée n''est jamais négative');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie)
+             SELECT identifiant, DATE '2026-11-01', 100
+             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'suggestion'$sql$,
+        '23505', 'une stratégie n''a qu''une économie réalisée par mois');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie)
+             VALUES (gen_random_uuid(), DATE '2026-11-01', 100)$sql$,
+        '23503', 'une économie réalisée mesure une stratégie qui existe');
 
     -- Support et alertes (DD §9 et §10)
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -238,54 +241,34 @@ END;
 $$;
 
 
--- 3. GR Sacs : supprimer un sac remet son montant dans l'argent disponible, sans changer le solde
---    des autres sacs (tg_sac_avant_suppression et ON DELETE SET NULL). Si le déclencheur ne
---    supprimait pas les mouvements avec l'argent disponible, la suppression du sac échouerait.
+-- 3. GR Stratégies : supprimer la catégorie d'une stratégie acceptée garde la stratégie, sans catégorie, et ses économies
+--    déjà réalisées (ON DELETE SET NULL) : elles restent comptées.
 DO $$
 DECLARE
-    identifiant_de_l_utilisateur_des_sacs uuid;
-    identifiant_du_sac_que_le_test_supprime uuid;
-    identifiant_du_sac_que_le_test_garde uuid;
-    solde_du_sac_garde_avant_la_suppression bigint;
-    solde_du_sac_garde_apres_la_suppression bigint;
-    mouvements_restants_du_sac_garde_apres_suppression integer;
+    utilisateur_id uuid;
+    categorie_loisirs_id uuid;
+    strategie_id uuid;
 BEGIN
     INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-sacs@exemple.test', 'empreinte-de-test')
-    RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_des_sacs;
+    VALUES ('test-strategies@exemple.test', 'empreinte-de-test')
+    RETURNING id_utilisateur INTO utilisateur_id;
+    INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Loisirs', utilisateur_id)
+    RETURNING id_categorie INTO categorie_loisirs_id;
+    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
+                            id_utilisateur, id_categorie, montant_reference)
+    VALUES ('depassement_categorie', DATE '2026-10-01', 4000, 'acceptee', now(), utilisateur_id, categorie_loisirs_id, 14000)
+    RETURNING id_suggestion INTO strategie_id;
+    INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie) VALUES
+        (strategie_id, DATE '2026-11-01', 2500),
+        (strategie_id, DATE '2026-12-01', 0);
 
-    INSERT INTO sac (nom_sac, id_utilisateur) VALUES ('Vacances', identifiant_de_l_utilisateur_des_sacs)
-    RETURNING id_sac INTO identifiant_du_sac_que_le_test_supprime;
-    INSERT INTO sac (nom_sac, id_utilisateur) VALUES ('Épargne', identifiant_de_l_utilisateur_des_sacs)
-    RETURNING id_sac INTO identifiant_du_sac_que_le_test_garde;
+    DELETE FROM categorie WHERE id_categorie = categorie_loisirs_id;
 
-    -- Argent disponible → Vacances (100), Vacances → argent disponible (30),
-    -- Vacances → Épargne (20), Épargne → Vacances (10). Épargne vaut donc 20 − 10 = 10.
-    INSERT INTO mouvement_sac (montant_mouvement, id_sac_depart, id_sac_arrivee) VALUES
-        (100, NULL, identifiant_du_sac_que_le_test_supprime),
-        (30, identifiant_du_sac_que_le_test_supprime, NULL),
-        (20, identifiant_du_sac_que_le_test_supprime, identifiant_du_sac_que_le_test_garde),
-        (10, identifiant_du_sac_que_le_test_garde, identifiant_du_sac_que_le_test_supprime);
-
-    SELECT sum(CASE WHEN id_sac_arrivee = identifiant_du_sac_que_le_test_garde
-                    THEN montant_mouvement ELSE -montant_mouvement END)
-    INTO solde_du_sac_garde_avant_la_suppression
-    FROM mouvement_sac
-    WHERE identifiant_du_sac_que_le_test_garde IN (id_sac_depart, id_sac_arrivee);
-
-    DELETE FROM sac WHERE id_sac = identifiant_du_sac_que_le_test_supprime;
-
-    SELECT sum(CASE WHEN id_sac_arrivee = identifiant_du_sac_que_le_test_garde
-                    THEN montant_mouvement ELSE -montant_mouvement END),
-           count(*)
-    INTO solde_du_sac_garde_apres_la_suppression, mouvements_restants_du_sac_garde_apres_suppression
-    FROM mouvement_sac
-    WHERE identifiant_du_sac_que_le_test_garde IN (id_sac_depart, id_sac_arrivee);
-
-    ASSERT solde_du_sac_garde_avant_la_suppression = 10, 'Épargne devrait valoir 10 avant la suppression';
-    ASSERT solde_du_sac_garde_apres_la_suppression = 10, 'Le solde d''Épargne a changé avec la suppression de Vacances';
-    ASSERT mouvements_restants_du_sac_garde_apres_suppression = 2, 'Épargne devrait garder ses 2 mouvements';
-    RAISE NOTICE 'OK : supprimer un sac garde le solde des autres sacs';
+    ASSERT (SELECT id_categorie FROM suggestion WHERE id_suggestion = strategie_id) IS NULL,
+        'La stratégie vise encore la catégorie supprimée';
+    ASSERT (SELECT sum(montant_economie) FROM economie_realisee WHERE id_suggestion = strategie_id) = 2500,
+        'Les économies déjà réalisées devaient rester comptées';
+    RAISE NOTICE 'OK : supprimer la catégorie d''une stratégie acceptée garde la stratégie et ses économies';
 END;
 $$;
 
@@ -424,34 +407,27 @@ END;
 $$;
 
 
--- 6. GR Sacs : supprimer une suggestion garde le mouvement qu'elle a créé dans l'historique
---    du sac (ON DELETE SET NULL).
+-- 6. GR Stratégies : une économie réalisée suit sa stratégie (ON DELETE CASCADE).
 DO $$
 DECLARE
-    identifiant_de_l_utilisateur_des_suggestions uuid;
-    identifiant_du_sac_qui_recoit_l_economie uuid;
-    identifiant_de_la_suggestion_que_le_test_supprime uuid;
-    identifiant_du_mouvement_cree_par_la_suggestion uuid;
+    utilisateur_id uuid;
+    strategie_id uuid;
 BEGIN
     INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-suggestions@exemple.test', 'empreinte-de-test')
-    RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_des_suggestions;
-    INSERT INTO sac (nom_sac, id_utilisateur) VALUES ('Épargne', identifiant_de_l_utilisateur_des_suggestions)
-    RETURNING id_sac INTO identifiant_du_sac_qui_recoit_l_economie;
+    VALUES ('test-economies@exemple.test', 'empreinte-de-test')
+    RETURNING id_utilisateur INTO utilisateur_id;
     INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
-                            id_utilisateur)
-    VALUES ('epargne_insuffisante', DATE '2026-10-01', 2000, 'acceptee', now(), identifiant_de_l_utilisateur_des_suggestions)
-    RETURNING id_suggestion INTO identifiant_de_la_suggestion_que_le_test_supprime;
-    INSERT INTO mouvement_sac (montant_mouvement, id_sac_arrivee, id_suggestion)
-    VALUES (2000, identifiant_du_sac_qui_recoit_l_economie, identifiant_de_la_suggestion_que_le_test_supprime)
-    RETURNING id_mouvement INTO identifiant_du_mouvement_cree_par_la_suggestion;
+                            id_utilisateur, montant_reference)
+    VALUES ('epargne_insuffisante', DATE '2026-10-01', 2000, 'acceptee', now(), utilisateur_id, 1000)
+    RETURNING id_suggestion INTO strategie_id;
+    INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie)
+    VALUES (strategie_id, DATE '2026-11-01', 2000);
 
-    DELETE FROM suggestion WHERE id_suggestion = identifiant_de_la_suggestion_que_le_test_supprime;
+    DELETE FROM suggestion WHERE id_suggestion = strategie_id;
 
-    ASSERT EXISTS (SELECT 1 FROM mouvement_sac
-                   WHERE id_mouvement = identifiant_du_mouvement_cree_par_la_suggestion AND id_suggestion IS NULL),
-        'Le mouvement a disparu, ou vise encore la suggestion supprimée';
-    RAISE NOTICE 'OK : supprimer une suggestion garde son mouvement dans l''historique du sac';
+    ASSERT NOT EXISTS (SELECT 1 FROM economie_realisee WHERE id_suggestion = strategie_id),
+        'Une économie réalisée reste sans sa stratégie';
+    RAISE NOTICE 'OK : une économie réalisée part avec sa stratégie';
 END;
 $$;
 
@@ -486,15 +462,11 @@ DECLARE
     identifiant_de_la_categorie_autres_effacee uuid;
     identifiant_de_la_connexion_bancaire_effacee uuid;
     identifiant_du_compte_bancaire_efface_avec_lui uuid;
-    identifiant_du_premier_sac_de_l_utilisateur uuid;
-    identifiant_du_second_sac_de_l_utilisateur uuid;
+    identifiant_de_la_strategie_de_l_utilisateur uuid;
     identifiant_de_la_demande_de_l_utilisateur uuid;
     identifiants_des_evenements_du_journal_de_securite uuid[];
-    nombre_de_mouvements_avant_les_insertions_du_test integer;
     nombre_de_lignes_restantes_apres_l_effacement integer;
 BEGIN
-    SELECT count(*) INTO nombre_de_mouvements_avant_les_insertions_du_test FROM mouvement_sac;
-
     INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur)
     VALUES ('test-effacement@exemple.test', 'empreinte-de-test', 'Martin', 'Alex')
     RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_a_effacer;
@@ -516,18 +488,12 @@ BEGIN
     VALUES ('operation-effacement', current_date, 'BOULANGERIE', -350,
             identifiant_du_compte_bancaire_efface_avec_lui, identifiant_de_la_categorie_autres_effacee);
 
-    -- Deux sacs reliés par un mouvement : sans le déclencheur, effacer les sacs viderait les deux
-    -- côtés de ce mouvement, ce que la contrainte « au moins un sac » refuse.
-    INSERT INTO sac (nom_sac, id_utilisateur) VALUES ('Vacances', identifiant_de_l_utilisateur_a_effacer)
-    RETURNING id_sac INTO identifiant_du_premier_sac_de_l_utilisateur;
-    INSERT INTO sac (nom_sac, id_utilisateur) VALUES ('Épargne', identifiant_de_l_utilisateur_a_effacer)
-    RETURNING id_sac INTO identifiant_du_second_sac_de_l_utilisateur;
-    INSERT INTO mouvement_sac (montant_mouvement, id_sac_depart, id_sac_arrivee) VALUES
-        (500, NULL, identifiant_du_premier_sac_de_l_utilisateur),
-        (200, identifiant_du_premier_sac_de_l_utilisateur, identifiant_du_second_sac_de_l_utilisateur);
-
-    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, id_utilisateur)
-    VALUES ('argent_disponible', DATE '2026-10-01', 3000, identifiant_de_l_utilisateur_a_effacer);
+    INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
+                            id_utilisateur, montant_reference)
+    VALUES ('epargne_insuffisante', DATE '2026-10-01', 3000, 'acceptee', now(), identifiant_de_l_utilisateur_a_effacer, 0)
+    RETURNING id_suggestion INTO identifiant_de_la_strategie_de_l_utilisateur;
+    INSERT INTO economie_realisee (id_suggestion, mois_economie, montant_economie)
+    VALUES (identifiant_de_la_strategie_de_l_utilisateur, DATE '2026-11-01', 1500);
     INSERT INTO parametrer (id_utilisateur, code_type_alerte, alerte_activee)
     VALUES (identifiant_de_l_utilisateur_a_effacer, 'budget_atteint', FALSE);
     WITH alerte_envoyee_a_l_utilisateur AS (
@@ -539,7 +505,7 @@ BEGIN
     INSERT INTO demande_email (type_demande_email, adresse_email_demande, id_utilisateur)
     VALUES ('avis_ancienne_adresse', 'ancienne-adresse@exemple.test', identifiant_de_l_utilisateur_a_effacer);
     INSERT INTO demande_support (message_demande, id_utilisateur)
-    VALUES ('Question sur mes sacs', identifiant_de_l_utilisateur_a_effacer)
+    VALUES ('Question sur mes stratégies', identifiant_de_l_utilisateur_a_effacer)
     RETURNING id_demande INTO identifiant_de_la_demande_de_l_utilisateur;
     INSERT INTO reponse_support (contenu_reponse, id_demande)
     VALUES ('Voici la réponse', identifiant_de_la_demande_de_l_utilisateur);
@@ -570,8 +536,8 @@ BEGIN
          + (SELECT count(*) FROM connexion_bancaire WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
          + (SELECT count(*) FROM compte_bancaire WHERE id_connexion = identifiant_de_la_connexion_bancaire_effacee)
          + (SELECT count(*) FROM transaction WHERE id_compte = identifiant_du_compte_bancaire_efface_avec_lui)
-         + (SELECT count(*) FROM sac WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
          + (SELECT count(*) FROM suggestion WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
+         + (SELECT count(*) FROM economie_realisee WHERE id_suggestion = identifiant_de_la_strategie_de_l_utilisateur)
          + (SELECT count(*) FROM parametrer WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
          + (SELECT count(*) FROM alerte WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
          + (SELECT count(*) FROM demande_email WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
@@ -585,8 +551,6 @@ BEGIN
 
     ASSERT nombre_de_lignes_restantes_apres_l_effacement = 0,
         'Des données de l''utilisateur restent après son effacement';
-    ASSERT (SELECT count(*) FROM mouvement_sac) = nombre_de_mouvements_avant_les_insertions_du_test,
-        'Des mouvements de ses sacs restent après son effacement';
     ASSERT (SELECT count(*) FROM evenement_securite
             WHERE id_evenement = ANY (identifiants_des_evenements_du_journal_de_securite)
               AND id_utilisateur IS NULL AND adresse_ip_evenement IS NULL) = 2,
@@ -671,7 +635,7 @@ END;
 $$;
 
 
--- 12. GR Sacs et DD §8 : une suggestion porte sur le premier jour d'un mois, pour un montant d'au moins 1 centime,
+-- 12. GR Stratégies et DD §8 : une stratégie porte sur le premier jour d'un mois, pour un montant d'au moins 1 centime,
 --     et une même règle ne crée qu'une suggestion par mois, et par catégorie pour le dépassement.
 --     Supprimer deux catégories dont les suggestions acceptées portent sur le même mois reste possible.
 DO $$
@@ -695,24 +659,23 @@ BEGIN
                             id_utilisateur, id_categorie)
     VALUES ('depassement_categorie', DATE '2026-10-01', 1200, 'acceptee', now(), utilisateur_id, alimentation_id),
            ('depassement_categorie', DATE '2026-10-01', 800, 'acceptee', now(), utilisateur_id, loisirs_id),
-           ('argent_disponible', DATE '2026-10-01', 5000, 'proposee', NULL, utilisateur_id, NULL),
            ('epargne_insuffisante', DATE '2026-10-01', 3000, 'proposee', NULL, utilisateur_id, NULL),
-           ('argent_disponible', DATE '2026-11-01', 4000, 'proposee', NULL, utilisateur_id, NULL);
+           ('epargne_insuffisante', DATE '2026-11-01', 4000, 'proposee', NULL, utilisateur_id, NULL);
     RAISE NOTICE 'OK : chaque règle, chaque catégorie et chaque mois a sa propre suggestion';
 
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, id_utilisateur)
-             SELECT 'argent_disponible', DATE '2026-10-15', 1000, identifiant
+             SELECT 'epargne_insuffisante', DATE '2026-10-15', 1000, identifiant
              FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_mois'$sql$,
         '23514', 'une suggestion porte sur le premier jour d''un mois');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, id_utilisateur)
-             SELECT 'argent_disponible', DATE '2026-12-01', 0, identifiant
+             SELECT 'epargne_insuffisante', DATE '2026-12-01', 0, identifiant
              FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_mois'$sql$,
         '23514', 'une suggestion fait économiser au moins 1 centime');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, id_utilisateur)
-             SELECT 'argent_disponible', DATE '2026-10-01', 1000, identifiant
+             SELECT 'epargne_insuffisante', DATE '2026-10-01', 1000, identifiant
              FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_mois'$sql$,
         '23505', 'une règle sans catégorie ne crée qu''une suggestion par mois');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -733,13 +696,11 @@ $$;
 
 
 -- 13. GR Notif et DD §9.3 : une alerte vise exactement ce que son type demande, et ne part qu'une fois :
---     par catégorie, mois et seuil ; par utilisateur et par mois ; par sac ; par connexion.
+--     par catégorie, mois et seuil ; par utilisateur et par mois ; par connexion.
 DO $$
 DECLARE
     utilisateur_id uuid;
     categorie_id uuid;
-    sac_id uuid;
-    sac_sans_alerte_id uuid;
     connexion_id uuid;
 BEGIN
     INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
@@ -747,16 +708,12 @@ BEGIN
     RETURNING id_utilisateur INTO utilisateur_id;
     INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Loisirs', utilisateur_id)
     RETURNING id_categorie INTO categorie_id;
-    INSERT INTO sac (nom_sac, montant_objectif, id_utilisateur) VALUES ('Vacances', 50000, utilisateur_id)
-    RETURNING id_sac INTO sac_id;
-    INSERT INTO sac (nom_sac, montant_objectif, id_utilisateur) VALUES ('Voiture', 90000, utilisateur_id)
-    RETURNING id_sac INTO sac_sans_alerte_id;
     INSERT INTO connexion_bancaire (id_connexion_externe, nom_banque, date_expiration_autorisation, id_utilisateur)
     VALUES ('connexion-alertes', 'Banque de test', now() + interval '5 days', utilisateur_id)
     RETURNING id_connexion INTO connexion_id;
     INSERT INTO donnees_communes_aux_tests_de_contraintes VALUES
         ('utilisateur_des_alertes', utilisateur_id), ('categorie_des_alertes', categorie_id),
-        ('sac_des_alertes', sac_id), ('sac_sans_alerte', sac_sans_alerte_id), ('connexion_des_alertes', connexion_id);
+        ('connexion_des_alertes', connexion_id);
 
     -- Chaque type avec ce qu'il vise, les deux seuils d'un même mois et le même seuil un autre mois : tout est permis ensemble.
     INSERT INTO alerte (code_type_alerte, mois_alerte, seuil_alerte, id_utilisateur, id_categorie)
@@ -765,7 +722,6 @@ BEGIN
            ('budget_atteint', DATE '2026-12-01', 80, utilisateur_id, categorie_id);
     INSERT INTO alerte (code_type_alerte, mois_alerte, id_utilisateur)
     VALUES ('nouvelle_suggestion', DATE '2026-10-01', utilisateur_id);
-    INSERT INTO alerte (code_type_alerte, id_utilisateur, id_sac) VALUES ('objectif_sac_atteint', utilisateur_id, sac_id);
     INSERT INTO alerte (code_type_alerte, id_utilisateur, id_connexion)
     VALUES ('autorisation_bancaire', utilisateur_id, connexion_id);
     RAISE NOTICE 'OK : chaque type d''alerte s''enregistre avec ce qu''il vise, et chaque seuil a sa propre alerte';
@@ -776,10 +732,9 @@ BEGIN
              FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'$sql$,
         '23514', 'une alerte de budget vise une catégorie');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO alerte (code_type_alerte, id_utilisateur, id_sac, id_connexion)
-             SELECT 'objectif_sac_atteint',
+        $sql$INSERT INTO alerte (code_type_alerte, mois_alerte, id_utilisateur, id_connexion)
+             SELECT 'nouvelle_suggestion', DATE '2027-02-01',
                     (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'),
-                    (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'sac_sans_alerte'),
                     (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'connexion_des_alertes')$sql$,
         '23514', 'une alerte ne vise rien d''autre que ce que son type demande');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -803,13 +758,7 @@ BEGIN
         $sql$INSERT INTO alerte (code_type_alerte, mois_alerte, id_utilisateur)
              SELECT 'nouvelle_suggestion', DATE '2026-10-01', identifiant
              FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'$sql$,
-        '23505', 'une alerte de suggestion ne part qu''une fois par mois');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO alerte (code_type_alerte, id_utilisateur, id_sac)
-             SELECT 'objectif_sac_atteint',
-                    (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'),
-                    (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'sac_des_alertes')$sql$,
-        '23505', 'une alerte d''objectif ne part qu''une fois par sac');
+        '23505', 'une alerte de stratégie ne part qu''une fois par mois');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO alerte (code_type_alerte, id_utilisateur, id_connexion)
              SELECT 'autorisation_bancaire',
@@ -826,10 +775,11 @@ $$;
 DO $$
 DECLARE
     utilisateur_id uuid;
-    alerte_du_sac_id uuid;
+    alerte_de_la_connexion_id uuid;
 BEGIN
     SELECT identifiant INTO utilisateur_id FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes';
-    SELECT id_alerte INTO alerte_du_sac_id FROM alerte WHERE code_type_alerte = 'objectif_sac_atteint' AND id_utilisateur = utilisateur_id;
+    SELECT id_alerte INTO alerte_de_la_connexion_id FROM alerte
+    WHERE code_type_alerte = 'autorisation_bancaire' AND id_utilisateur = utilisateur_id;
 
     INSERT INTO demande_email (type_demande_email, adresse_email_demande, adresse_ip_demande)
     VALUES ('recuperation_mdp', 'visiteur@exemple.test', '192.0.2.20');
@@ -838,7 +788,8 @@ BEGIN
     INSERT INTO demande_email (type_demande_email, adresse_email_demande, id_utilisateur)
     VALUES ('changement_email', 'nouvelle-adresse@exemple.test', utilisateur_id),
            ('avis_ancienne_adresse', 'ancienne-adresse@exemple.test', utilisateur_id);
-    INSERT INTO demande_email (type_demande_email, id_utilisateur, id_alerte) VALUES ('alerte', utilisateur_id, alerte_du_sac_id);
+    INSERT INTO demande_email (type_demande_email, id_utilisateur, id_alerte)
+    VALUES ('alerte', utilisateur_id, alerte_de_la_connexion_id);
     RAISE NOTICE 'OK : chaque type d''e-mail entre dans la file avec ce qu''il demande';
 
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -883,22 +834,20 @@ BEGIN
         '23514', 'seul un e-mail d''alerte est lié à une alerte');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO demande_email (type_demande_email, id_utilisateur, id_alerte)
-             SELECT 'alerte', id_utilisateur, id_alerte FROM alerte WHERE code_type_alerte = 'objectif_sac_atteint'
+             SELECT 'alerte', id_utilisateur, id_alerte FROM alerte WHERE code_type_alerte = 'autorisation_bancaire'
                AND id_utilisateur = (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes
                                      WHERE nom = 'utilisateur_des_alertes')$sql$,
         '23505', 'une alerte n''a qu''un seul e-mail');
 
-    -- Supprimer la catégorie, le sac et la connexion efface leurs alertes, et l'e-mail de l'alerte du sac avec elle.
+    -- Supprimer la catégorie et la connexion efface leurs alertes, et l'e-mail de l'alerte de la connexion avec elle.
     DELETE FROM categorie WHERE id_categorie = (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes
                                                 WHERE nom = 'categorie_des_alertes');
-    DELETE FROM sac WHERE id_sac = (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes
-                                    WHERE nom = 'sac_des_alertes');
     DELETE FROM connexion_bancaire WHERE id_connexion = (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes
                                                          WHERE nom = 'connexion_des_alertes');
     ASSERT (SELECT array_agg(code_type_alerte) FROM alerte WHERE id_utilisateur = utilisateur_id) = ARRAY['nouvelle_suggestion']::varchar[],
-        'ÉCHEC : seule l''alerte de suggestion devait rester';
-    ASSERT NOT EXISTS (SELECT 1 FROM demande_email WHERE id_alerte = alerte_du_sac_id),
-        'ÉCHEC : l''e-mail de l''alerte du sac devait disparaître avec elle';
+        'ÉCHEC : seule l''alerte de stratégie devait rester';
+    ASSERT NOT EXISTS (SELECT 1 FROM demande_email WHERE id_alerte = alerte_de_la_connexion_id),
+        'ÉCHEC : l''e-mail de l''alerte de la connexion devait disparaître avec elle';
     ASSERT (SELECT count(*) FROM demande_email WHERE id_utilisateur = utilisateur_id) = 5,
         'ÉCHEC : les autres e-mails de l''utilisateur devaient rester';
     RAISE NOTICE 'OK : une alerte disparaît avec ce qu''elle vise, et son e-mail avec elle';
@@ -988,9 +937,9 @@ DECLARE
 BEGIN
     SELECT identifiant INTO utilisateur_id FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur';
 
-    INSERT INTO demande_support (message_demande, id_utilisateur) VALUES ('Où est mon sac ?', utilisateur_id)
+    INSERT INTO demande_support (message_demande, id_utilisateur) VALUES ('Où est mon budget ?', utilisateur_id)
     RETURNING id_demande INTO demande_id;
-    INSERT INTO reponse_support (contenu_reponse, id_demande) VALUES ('Dans la liste des sacs.', demande_id)
+    INSERT INTO reponse_support (contenu_reponse, id_demande) VALUES ('Dans la liste des catégories.', demande_id)
     RETURNING id_reponse INTO reponse_id;
     ASSERT (SELECT date_demande FROM demande_support WHERE id_demande = demande_id) = now()
        AND (SELECT date_reponse FROM reponse_support WHERE id_reponse = reponse_id) = now(),
@@ -1040,10 +989,10 @@ DECLARE
 BEGIN
     SELECT identifiant INTO utilisateur_id FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur';
 
-    ASSERT (SELECT count(*) FROM type_alerte) = 10
+    ASSERT (SELECT count(*) FROM type_alerte) = 9
        AND (SELECT count(*) FROM type_alerte WHERE NOT est_desactivable) = 6,
-        'ÉCHEC : il devait y avoir 10 types d''alerte, dont 6 alertes de sécurité';
-    RAISE NOTICE 'OK : les 10 types d''alerte sont là, dont 6 alertes de sécurité';
+        'ÉCHEC : il devait y avoir 9 types d''alerte, dont 6 alertes de sécurité';
+    RAISE NOTICE 'OK : les 9 types d''alerte sont là, dont 6 alertes de sécurité';
 
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format($sql$INSERT INTO parametrer (id_utilisateur, code_type_alerte, alerte_activee)
@@ -1219,12 +1168,12 @@ BEGIN
         '23514', 'une empreinte de mot de passe n''est jamais vide');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format($sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, id_utilisateur)
-                    VALUES ('argent_disponible', DATE '2025-01-01', 100, 'ignoree', %L)$sql$, utilisateur_id),
+                    VALUES ('epargne_insuffisante', DATE '2025-01-01', 100, 'ignoree', %L)$sql$, utilisateur_id),
         '23514', 'une suggestion répondue a toujours la date de sa réponse');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format($sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, date_statut_suggestion,
                                             id_utilisateur)
-                    VALUES ('argent_disponible', DATE '2025-02-01', 100, now(), %L)$sql$, utilisateur_id),
+                    VALUES ('epargne_insuffisante', DATE '2025-02-01', 100, now(), %L)$sql$, utilisateur_id),
         '23514', 'une suggestion proposée n''a pas encore de date de réponse');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format($sql$INSERT INTO demande_email (type_demande_email, adresse_ip_demande, id_utilisateur)
@@ -1327,10 +1276,14 @@ BEGIN
                     VALUES (repeat('8', 64), 'Banque de test', now(), now(), %L)$sql$, utilisateur_id),
         '23514', 'une autorisation attend toujours après son début');
 
-    INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES (utilisateur_id, 'sacs'), (utilisateur_id, 'support');
+    INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou)
+    VALUES (utilisateur_id, 'strategies'), (utilisateur_id, 'support');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format($sql$INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES (%L, 'banque')$sql$, utilisateur_id),
         '23514', 'un verrou porte sur un domaine connu');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        format($sql$INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES (%L, 'sacs')$sql$, utilisateur_id),
+        '23514', 'le verrou des sacs n''existe plus');
 
     INSERT INTO essai_limite (cle_limite, date_essai) VALUES (repeat('9', 64), now());
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -1410,14 +1363,9 @@ END;
 $$;
 
 CREATE TEMP TABLE evenement_securite (date_evenement timestamptz, adresse_ip_evenement inet, id_utilisateur uuid);
-CREATE TRIGGER piege BEFORE DELETE ON pg_temp.evenement_securite
+CREATE TRIGGER piege BEFORE DELETE OR UPDATE ON pg_temp.evenement_securite
     FOR EACH ROW EXECUTE FUNCTION pg_temp.declencher_le_piege();
 INSERT INTO pg_temp.evenement_securite VALUES (now() - interval '2 years');
-
-CREATE TEMP TABLE sac (id_sac uuid, id_utilisateur uuid);
-CREATE TEMP TABLE mouvement_sac (id_sac_depart uuid, id_sac_arrivee uuid);
-CREATE TRIGGER piege BEFORE DELETE ON pg_temp.mouvement_sac
-    FOR EACH ROW EXECUTE FUNCTION pg_temp.declencher_le_piege();
 
 DO $$
 DECLARE
@@ -1426,8 +1374,8 @@ BEGIN
     INSERT INTO public.utilisateur (email_utilisateur, mot_de_passe_hash, email_confirme)
     VALUES ('test-piege-temporaire@exemple.test', 'empreinte', TRUE)
     RETURNING id_utilisateur INTO compte_piege_id;
-    INSERT INTO pg_temp.sac VALUES ('00000000-0000-0000-0000-0000000000f1', compte_piege_id);
-    INSERT INTO pg_temp.mouvement_sac VALUES ('00000000-0000-0000-0000-0000000000f1', NULL);
+    -- L'effacement du compte efface l'adresse IP de ses événements : une table temporaire ne doit pas recevoir cette écriture.
+    INSERT INTO pg_temp.evenement_securite VALUES (now(), '192.0.2.99', compte_piege_id);
 
     PERFORM public.fn_effacer_vieux_evenements();
     DELETE FROM public.utilisateur WHERE id_utilisateur = compte_piege_id;
@@ -1439,16 +1387,14 @@ BEGIN
 END;
 $$;
 
--- Les déclencheurs tournent avec les droits de l'application : une table temporaire à leurs noms ne doit ni contourner le
--- refus de désactiver une alerte de sécurité (type_alerte), ni détourner l'effacement des mouvements d'un sac supprimé
--- (mouvement_sac, déjà piégée ci-dessus).
+-- Les déclencheurs tournent avec les droits de l'application : une table temporaire à leur nom ne doit pas contourner le
+-- refus de désactiver une alerte de sécurité (type_alerte).
 DISCARD PLANS;
 CREATE TEMP TABLE type_alerte (code_type_alerte VARCHAR(30), est_desactivable BOOLEAN);
 INSERT INTO pg_temp.type_alerte VALUES ('nouvel_appareil', TRUE);
 DO $$
 DECLARE
     compte_id uuid;
-    sac_id uuid;
 BEGIN
     INSERT INTO public.utilisateur (email_utilisateur, mot_de_passe_hash)
     VALUES ('test-declencheurs-temporaires@exemple.test', 'empreinte')
@@ -1458,18 +1404,10 @@ BEGIN
         format($sql$INSERT INTO public.parametrer (id_utilisateur, code_type_alerte, alerte_activee)
                     VALUES (%L, 'nouvel_appareil', FALSE)$sql$, compte_id),
         'P0001', 'une table temporaire type_alerte ne permet pas de désactiver une alerte de sécurité');
-
-    INSERT INTO public.sac (nom_sac, id_utilisateur) VALUES ('Piège', compte_id) RETURNING id_sac INTO sac_id;
-    INSERT INTO public.mouvement_sac (montant_mouvement, id_sac_arrivee) VALUES (500, sac_id);
-    DELETE FROM public.sac WHERE id_sac = sac_id;
-    ASSERT NOT EXISTS (SELECT 1 FROM public.mouvement_sac WHERE id_sac_arrivee = sac_id)
-        AND NOT EXISTS (SELECT 1 FROM pg_temp.pieges_declenches),
-        'ÉCHEC : une table temporaire mouvement_sac a détourné l''effacement des mouvements du sac supprimé';
-    RAISE NOTICE 'OK : une table temporaire mouvement_sac ne détourne pas l''effacement des mouvements d''un sac supprimé';
 END;
 $$;
 
-DROP TABLE pg_temp.evenement_securite, pg_temp.sac, pg_temp.mouvement_sac, pg_temp.pieges_declenches, pg_temp.type_alerte;
+DROP TABLE pg_temp.evenement_securite, pg_temp.pieges_declenches, pg_temp.type_alerte;
 
 
 -- 29. GR Auth et SS §2 : les e-mails de l'inscription passent par la file (migration 003). Le lien qui confirme l'adresse et

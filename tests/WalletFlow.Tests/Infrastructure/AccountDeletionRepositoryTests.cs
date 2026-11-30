@@ -2,7 +2,7 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using WalletFlow.Application.Emails;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence;
@@ -30,7 +30,6 @@ public class AccountDeletionRepositoryTests
     {
         var userId = rows.Account.Id;
         var categoryIds = rows.Categories.Select(category => category.Id).ToList();
-        var bagIds = rows.Bags.Select(bag => bag.Id).ToList();
 
         return new List<int>
         {
@@ -40,11 +39,8 @@ public class AccountDeletionRepositoryTests
             await databaseContext.BankConnections.CountAsync(connection => connection.UserId == userId),
             await databaseContext.BankAccounts.CountAsync(account => account.BankConnectionId == rows.Connection.Id),
             await databaseContext.BankTransactions.CountAsync(operation => operation.BankAccountId == rows.BankAccount.Id),
-            await databaseContext.Bags.CountAsync(bag => bag.UserId == userId),
-            await databaseContext.BagMovements.CountAsync(movement =>
-                (movement.SourceBagId != null && bagIds.Contains(movement.SourceBagId.Value))
-                || (movement.DestinationBagId != null && bagIds.Contains(movement.DestinationBagId.Value))),
             await databaseContext.SavingsSuggestions.CountAsync(suggestion => suggestion.UserId == userId),
+            await databaseContext.RealizedSavings.CountAsync(saving => saving.SuggestionId == rows.Suggestion.Id),
             await databaseContext.AlertPreferences.CountAsync(preference => preference.UserId == userId),
             await databaseContext.Alerts.CountAsync(alert => alert.UserId == userId),
             await databaseContext.SupportRequests.CountAsync(request => request.UserId == userId),

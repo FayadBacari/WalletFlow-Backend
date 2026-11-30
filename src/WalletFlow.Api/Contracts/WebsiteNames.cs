@@ -1,5 +1,5 @@
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 
@@ -35,7 +35,6 @@ public static class WebsiteNames
     private static readonly Dictionary<SuggestionRule, string> SuggestionRules = new Dictionary<SuggestionRule, string>
     {
         { SuggestionRule.CategoryOverrun, "categoryOverrun" },
-        { SuggestionRule.UnallocatedMoney, "unallocatedMoney" },
         { SuggestionRule.InsufficientSavings, "insufficientSavings" },
     };
 
@@ -50,7 +49,6 @@ public static class WebsiteNames
     {
         { AlertKind.BudgetReached, "budgetReached" },
         { AlertKind.NewSuggestion, "newSuggestion" },
-        { AlertKind.BagGoalReached, "bagGoalReached" },
         { AlertKind.BankAuthorizationToRenew, "bankAuthorizationToRenew" },
         { AlertKind.NewDevice, "newDevice" },
         { AlertKind.AccountLocked, "accountLocked" },

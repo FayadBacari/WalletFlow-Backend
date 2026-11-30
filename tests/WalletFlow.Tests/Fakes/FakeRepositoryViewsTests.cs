@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Application.Administration;
-using WalletFlow.Application.Bags;
 using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Categories;
 using WalletFlow.Application.Emails;
@@ -96,7 +95,6 @@ public class FakeRepositoryViewsTests
             (api.CategoryRepository, services.GetRequiredService<ICategoryRepository>()),
             (api.BankRepository, services.GetRequiredService<IBankConnectionRepository>()),
             (api.TransactionRepository, services.GetRequiredService<ITransactionRepository>()),
-            (api.BagRepository, services.GetRequiredService<IBagRepository>()),
             (api.SuggestionRepository, services.GetRequiredService<ISuggestionRepository>()),
             (api.EmailRequests, services.GetRequiredService<IEmailRequestRepository>()),
             (api.AlertRepository, services.GetRequiredService<IAlertRepository>()),
@@ -119,7 +117,7 @@ public class FakeRepositoryViewsTests
             }
         }
 
-        Assert.True(sharedListCount >= 25, "Seules " + sharedListCount + " listes enregistrées ont été comparées.");
+        Assert.True(sharedListCount >= 24, "Seules " + sharedListCount + " listes enregistrées ont été comparées.");
     }
 
     // Dans une API de test, chaque portée de services a ses propres vues et sa propre unité de travail, et une même portée garde

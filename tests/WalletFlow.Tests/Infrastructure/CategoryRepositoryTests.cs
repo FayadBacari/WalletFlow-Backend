@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using WalletFlow.Application.Categories;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence;
 using WalletFlow.Infrastructure.Persistence.Repositories;
@@ -248,7 +248,7 @@ public class CategoryRepositoryTests
         var otherProposals = new List<SavingsSuggestion>
         {
             new SavingsSuggestion { Rule = SuggestionRule.CategoryOverrun, Month = october, MonthlySavingsInCents = 700, UserId = account.Id, CategoryId = health.Id },
-            new SavingsSuggestion { Rule = SuggestionRule.UnallocatedMoney, Month = october, MonthlySavingsInCents = 5000, UserId = account.Id }
+            new SavingsSuggestion { Rule = SuggestionRule.InsufficientSavings, Month = october, MonthlySavingsInCents = 5000, UserId = account.Id }
         };
         databaseContext.CategorizationRules.Add(new CategorizationRule { Label = "CINEMA", CategoryId = leisure.Id, UserId = leisure.UserId });
         databaseContext.SavingsSuggestions.AddRange(proposed, accepted);

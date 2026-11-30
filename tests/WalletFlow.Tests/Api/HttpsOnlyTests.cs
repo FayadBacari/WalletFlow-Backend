@@ -66,7 +66,7 @@ public class HttpsOnlyTests
             await AssertHttpsRefusalAsync(response);
         }
 
-        Assert.True(testedRouteCount >= 64, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
+        Assert.True(testedRouteCount >= 57, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
     }
 
     // En production, une inscription en HTTP simple est refusée sans rien enregistrer ni poser de cookie. Le refus va au journal

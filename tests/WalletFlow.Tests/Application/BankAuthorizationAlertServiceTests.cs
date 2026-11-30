@@ -170,8 +170,8 @@ public class BankAuthorizationAlertServiceTests
         Assert.Equal(2, QueuedAlertEmails().Count);
     }
 
-    // SS §7 : les alertes de budget et de suggestion sont effacées deux mois après leur mois. Le 4 novembre, celles d'août
-    // partent, celles de septembre restent, comme celles d'un sac ou d'une connexion, qui ne partent qu'avec eux.
+    // SS §7 : les alertes de budget et de stratégie sont effacées deux mois après leur mois. Le 4 novembre, celles d'août
+    // partent, celles de septembre restent, comme celle d'une connexion, qui ne part qu'avec elle.
     [Fact]
     public async Task OldBudgetAndSuggestionAlertsAreErasedTwoMonthsAfterTheirMonth()
     {
@@ -184,14 +184,13 @@ public class BankAuthorizationAlertServiceTests
             Alert.ForSuggestions(services.UserId, august, services.Now),
             Alert.ForBudget(services.UserId, categoryId, september, 100, services.Now),
             Alert.ForSuggestions(services.UserId, september, services.Now),
-            Alert.ForBagGoal(services.UserId, Guid.NewGuid(), services.Now.AddYears(-1)),
             Alert.ForBankAuthorization(services.UserId, Guid.NewGuid(), services.Now.AddYears(-1)),
         });
 
         var deletedCount = await new AlertCleanupService(services.Alerts, services.Clock).DeleteOldAlertsAsync();
 
         Assert.Equal(2, deletedCount);
-        Assert.Equal(4, services.Alerts.SavedAlerts.Count);
+        Assert.Equal(3, services.Alerts.SavedAlerts.Count);
         Assert.DoesNotContain(services.Alerts.SavedAlerts, alert => alert.Month == august);
     }
 

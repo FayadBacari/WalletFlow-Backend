@@ -8,22 +8,19 @@ public class FakeResourceOwnershipRepository : IResourceOwnershipRepository
 {
     private readonly FakeCategoryRepository categoryRepository;
     private readonly FakeBankConnectionRepository bankRepository;
-    private readonly FakeBagRepository bagRepository;
     private readonly FakeSuggestionRepository? suggestionRepository;
     private readonly FakeSupportRequestRepository? supportRepository;
 
-    // Reçoit les faux dépôts où chercher : les catégories et les opérations, les connexions et leurs comptes, les sacs,
-    // et les suggestions et les demandes de support si le test en a.
+    // Reçoit les faux dépôts où chercher : les catégories et les opérations, les connexions et leurs comptes, et les
+    // stratégies et les demandes de support si le test en a.
     public FakeResourceOwnershipRepository(
         FakeCategoryRepository categoryRepository,
         FakeBankConnectionRepository bankRepository,
-        FakeBagRepository bagRepository,
         FakeSuggestionRepository? suggestionRepository = null,
         FakeSupportRequestRepository? supportRepository = null)
     {
         this.categoryRepository = categoryRepository;
         this.bankRepository = bankRepository;
-        this.bagRepository = bagRepository;
         this.suggestionRepository = suggestionRepository;
         this.supportRepository = supportRepository;
     }
@@ -41,8 +38,6 @@ public class FakeResourceOwnershipRepository : IResourceOwnershipRepository
                 return Task.FromResult(suggestionRepository?.SavedSuggestions.SingleOrDefault(suggestion => suggestion.Id == resourceId)?.UserId);
             case OwnedResource.SupportRequest:
                 return Task.FromResult(supportRepository?.SavedRequests.SingleOrDefault(request => request.Id == resourceId)?.UserId);
-            case OwnedResource.Bag:
-                return Task.FromResult(bagRepository.SavedBags.SingleOrDefault(bag => bag.Id == resourceId)?.UserId);
             case OwnedResource.BankConnection:
                 return Task.FromResult(bankRepository.SavedConnections.SingleOrDefault(connection => connection.Id == resourceId)?.UserId);
             case OwnedResource.BankAccount:

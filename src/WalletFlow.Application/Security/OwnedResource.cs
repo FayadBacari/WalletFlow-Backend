@@ -7,7 +7,6 @@ public enum OwnedResource
     Transaction,
     BankConnection,
     BankAccount,
-    Bag,
     Suggestion,
     SupportRequest
 }

@@ -265,7 +265,7 @@ if (healthPort != null)
 }
 
 // Les jours se comptent à l'heure de Paris (voir UsersCalendar) : sans ce fuseau sur la machine, par exemple dans une image
-// sans tzdata, l'API refuse de démarrer, au lieu de répondre 500 aux graphiques, aux sacs et aux lectures de la banque.
+// sans tzdata, l'API refuse de démarrer, au lieu de répondre 500 aux graphiques, aux stratégies et aux lectures de la banque.
 TimeZoneInfo.FindSystemTimeZoneById(UsersCalendar.TimeZoneId);
 
 // Hors du développement, l'API ne démarre pas sans un vrai moyen d'envoyer les e-mails : personne ne pourrait confirmer son

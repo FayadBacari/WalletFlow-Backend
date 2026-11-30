@@ -3,8 +3,8 @@ using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Domain.AccountsAndCategories;
 
-// Règle du nom que l'utilisateur donne lui-même à une catégorie ou à un sac (SS §5) : 1 à 50 caractères, sans caractère
-// invisible. Les deux suivent exactement la même règle : elle n'est écrite qu'ici.
+// Règle du nom que l'utilisateur donne lui-même à une catégorie (SS §5) : 1 à 50 caractères, sans caractère
+// invisible. La règle des catégories (CategoryRules) s'en sert : elle n'est écrite qu'ici.
 public static class ChosenNameRules
 {
     public const int MaximumLength = 50;

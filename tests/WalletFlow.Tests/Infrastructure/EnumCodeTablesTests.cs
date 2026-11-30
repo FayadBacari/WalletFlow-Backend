@@ -1,5 +1,5 @@
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence.DatabaseCodes;
@@ -102,7 +102,6 @@ public class EnumCodeTablesTests
 
     [Theory]
     [InlineData(SuggestionRule.CategoryOverrun, "depassement_categorie")]
-    [InlineData(SuggestionRule.UnallocatedMoney, "argent_disponible")]
     [InlineData(SuggestionRule.InsufficientSavings, "epargne_insuffisante")]
     public void SuggestionRuleIsConvertedIntoItsDatabaseCodeAndBack(
         SuggestionRule suggestionRule, string databaseCode)
@@ -129,7 +128,6 @@ public class EnumCodeTablesTests
     [Theory]
     [InlineData(AlertKind.BudgetReached, "budget_atteint")]
     [InlineData(AlertKind.NewSuggestion, "nouvelle_suggestion")]
-    [InlineData(AlertKind.BagGoalReached, "objectif_sac_atteint")]
     [InlineData(AlertKind.BankAuthorizationToRenew, "autorisation_bancaire")]
     [InlineData(AlertKind.NewDevice, "nouvel_appareil")]
     [InlineData(AlertKind.AccountLocked, "compte_bloque")]

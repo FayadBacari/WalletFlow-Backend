@@ -1,10 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence.TableConfigurations.AccountsAndCategories;
-using WalletFlow.Infrastructure.Persistence.TableConfigurations.BagsAndSuggestions;
+using WalletFlow.Infrastructure.Persistence.TableConfigurations.Suggestions;
 using WalletFlow.Infrastructure.Persistence.TableConfigurations.NotificationsAndSupport;
 using WalletFlow.Infrastructure.Persistence.Rows;
 using WalletFlow.Infrastructure.Persistence.TableConfigurations.UsersAndSecurity;
@@ -37,10 +37,9 @@ public class WalletFlowDatabaseContext : DbContext
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<CategorizationRule> CategorizationRules => Set<CategorizationRule>();
 
-    // Sacs et suggestions
-    public DbSet<Bag> Bags => Set<Bag>();
-    public DbSet<BagMovement> BagMovements => Set<BagMovement>();
+    // Stratégies d'économies et économies réalisées
     public DbSet<SavingsSuggestion> SavingsSuggestions => Set<SavingsSuggestion>();
+    public DbSet<RealizedSaving> RealizedSavings => Set<RealizedSaving>();
 
     // Notifications et support
     public DbSet<AlertType> AlertTypes => Set<AlertType>();
@@ -85,9 +84,8 @@ public class WalletFlowDatabaseContext : DbContext
         modelBuilder.ApplyConfiguration(new CategoryTableConfiguration());
         modelBuilder.ApplyConfiguration(new CategorizationRuleTableConfiguration());
 
-        modelBuilder.ApplyConfiguration(new BagTableConfiguration());
-        modelBuilder.ApplyConfiguration(new BagMovementTableConfiguration());
         modelBuilder.ApplyConfiguration(new SavingsSuggestionTableConfiguration());
+        modelBuilder.ApplyConfiguration(new RealizedSavingTableConfiguration());
 
         modelBuilder.ApplyConfiguration(new AlertTypeTableConfiguration());
         modelBuilder.ApplyConfiguration(new AlertPreferenceTableConfiguration());

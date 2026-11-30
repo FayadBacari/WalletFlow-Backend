@@ -86,8 +86,8 @@ Les e-mails et la banque renvoient l'utilisateur vers sept pages du site, à l'a
 - **Un montant est un nombre entier de centimes**, écrit comme un nombre JSON. L'API refuse `"3000"` écrit comme un texte (SS §5).
 - Une date s'écrit `AAAA-MM-JJ`. Une date avec une heure est en UTC, au format ISO 8601 : convertis-la à l'heure de l'utilisateur pour l'afficher.
 - Les valeurs des listes s'écrivent en texte, en camelCase : `inProgress`, `inError`, `notConfirmed`.
-- Les opérations et l'historique d'un sac arrivent par pages de 50, numérotées de 1 à 200. Les opérations plus anciennes se
-  retrouvent en filtrant par dates. `totalCount` s'arrête à 10 001 : à cette valeur, affiche « plus de 10 000 ».
+- Les opérations arrivent par pages de 50, numérotées de 1 à 200. Les opérations plus anciennes se retrouvent en filtrant
+  par dates. `totalCount` s'arrête à 10 001 : à cette valeur, affiche « plus de 10 000 ».
 - Les valeurs passées dans l'adresse s'écrivent comme les champs du JSON, et OpenAPI les nomme ainsi : `?from=2026-11-01&to=2026-11-30&accountId=…`. Une valeur refusée revient sous ce même nom dans `errors`.
 
 
@@ -126,7 +126,7 @@ Au-delà d'une limite, l'API répond 429 avec l'en-tête `Retry-After`.
 | Limite                   | Valeur                                     | Routes                                                                                                                 |
 |--------------------------|--------------------------------------------|------------------------------------------------------------------------------------------------------------------------|
 | Toutes les requêtes      | 600 par minute et par adresse IP           | Toutes                                                                                                                 |
-| Lectures coûteuses       | 60 par minute et par utilisateur, ensemble | `GET /api/transactions`, `/api/charts/*`, `/api/bags`, `/api/bags/{bagId}/movements`, `/api/suggestions`               |
+| Lectures coûteuses       | 60 par minute et par utilisateur, ensemble | `GET /api/transactions`, `/api/charts/*`, `/api/suggestions`                                                           |
 | Banque                   | 20 par heure et par utilisateur, ensemble  | `GET /api/banks`, `POST /api/bank-connections`, `…/renew`, `…/finish`, `DELETE /api/bank-connections/{connectionId}`   |
 | Mise à jour des soldes   | 1 par minute et par utilisateur            | `POST /api/bank-connections/refresh`                                                                                   |
 | Mots de passe redemandés | 10 par heure et par compte, ensemble       | `POST /api/account/password`, `/email`, `/export`, `/delete`, `/two-factor/start-activation`, `/two-factor/deactivate` |
@@ -145,6 +145,7 @@ Les autres limites, propres à une action (inscription, mot de passe oublié…)
 - La date et l'heure de la dernière mise à jour des soldes.
 - Une confirmation avant de déconnecter une banque, et avant de demander la suppression du compte.
 - L'invitation à confirmer son adresse, quand la connexion répond qu'elle ne l'est pas.
+- Pour un dépassement de catégorie, le choix de fixer ou non le budget proposé en acceptant la stratégie : `POST /api/suggestions/{suggestionId}/accept` avec `{ setBudget }`. Le budget proposé est `proposedBudgetInCents` dans la liste, et la réponse donne le nouveau budget (`newBudgetInCents`), ou `null` si rien n'a changé.
 
 
 ## 9. Les versions de l'API

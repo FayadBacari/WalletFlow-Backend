@@ -11,7 +11,7 @@ using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
 using WalletFlow.Api.Controllers;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.UsersAndSecurity;
 using static WalletFlow.Tests.Api.LoginRequestTestValues;
 using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
@@ -19,7 +19,7 @@ using WalletFlow.Tests.Fakes;
 
 namespace WalletFlow.Tests.Api;
 
-// Vérifie les routes des suggestions (GR Sacs, SS §4, §5, §6 et §11) dans la vraie API, avec une fausse base.
+// Vérifie les routes des stratégies d'économies (GR Stratégies, SS §4, §5, §6 et §11) dans la vraie API, avec une fausse base.
 // Chaque test avance l'horloge du 4 au 5 novembre 2026 avant toute connexion : le mois évalué est octobre.
 public class SuggestionEndpointTests
 {
@@ -59,19 +59,21 @@ public class SuggestionEndpointTests
         return new LoggedInUser(client, csrfToken, account);
     }
 
-    // Garde directement une suggestion proposée de ce compte pour octobre.
+    // Garde directement une stratégie proposée de ce compte pour octobre, avec la référence de son mois évalué.
     private static SavingsSuggestion SaveSuggestion(
         ApiFactoryWithFakes api,
         User account,
         SuggestionRule rule,
         int savingsInCents,
-        Guid? categoryId = null)
+        Guid? categoryId = null,
+        long? referenceInCents = null)
     {
         var suggestion = new SavingsSuggestion
         {
             Rule = rule,
             Month = October,
             MonthlySavingsInCents = savingsInCents,
+            ReferenceInCents = referenceInCents,
             UserId = account.Id,
             CategoryId = categoryId
         };
@@ -80,13 +82,16 @@ public class SuggestionEndpointTests
         return suggestion;
     }
 
-    // Garde directement un sac de ce compte.
-    private static Bag SaveBag(ApiFactoryWithFakes api, User account, string name)
+    // Donne la catégorie de ce compte qui porte ce nom.
+    private static Category CategoryOf(ApiFactoryWithFakes api, User account, string name)
     {
-        var bag = new Bag { Name = name, UserId = account.Id };
-        api.BagRepository.SavedBags.Add(bag);
+        return api.CategoryRepository.SavedCategories.Single(category => category.UserId == account.Id && category.Name == name);
+    }
 
-        return bag;
+    // Garde un dépassement d'octobre dans « Alimentation » : 130 € dépensés, 30 € à économiser, et donc 100 € de budget proposé.
+    private static SavingsSuggestion SaveFoodOverrun(ApiFactoryWithFakes api, User account)
+    {
+        return SaveSuggestion(api, account, SuggestionRule.CategoryOverrun, 3_000, CategoryOf(api, account, "Alimentation").Id, 13_000);
     }
 
     // Envoie cette requête, avec ce corps et ce jeton anti-CSRF si le test en donne.
@@ -107,25 +112,25 @@ public class SuggestionEndpointTests
         return await client.SendAsync(request);
     }
 
-    // Accepte cette suggestion en plaçant ce montant dans ce sac.
-    private static async Task<HttpResponseMessage> AcceptAsync(LoggedInUser user, Guid suggestionId, Guid bagId, int amountInCents)
+    // Accepte cette stratégie, en demandant ou non le budget proposé.
+    private static async Task<HttpResponseMessage> AcceptAsync(LoggedInUser user, Guid suggestionId, bool setBudget)
     {
-        return await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestionId), new { bagId, amountInCents }, user.CsrfToken);
+        return await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestionId), new { setBudget }, user.CsrfToken);
     }
 
-    // Ignore cette suggestion.
+    // Ignore cette stratégie.
     private static async Task<HttpResponseMessage> IgnoreAsync(LoggedInUser user, Guid suggestionId)
     {
         return await SendAsync(user.Client, HttpMethod.Post, IgnoreAddress(suggestionId), null, user.CsrfToken);
     }
 
-    // Adresse de l'acceptation de cette suggestion.
+    // Adresse de l'acceptation de cette stratégie.
     private static string AcceptAddress(Guid suggestionId)
     {
         return SuggestionsEndpoint + "/" + suggestionId + "/accept";
     }
 
-    // Adresse de l'ignorance de cette suggestion.
+    // Adresse de l'ignorance de cette stratégie.
     private static string IgnoreAddress(Guid suggestionId)
     {
         return SuggestionsEndpoint + "/" + suggestionId + "/ignore";
@@ -162,32 +167,31 @@ public class SuggestionEndpointTests
         var anyId = Guid.NewGuid();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(SuggestionsEndpoint)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, AcceptAddress(anyId), new { bagId = anyId, amountInCents = 1 }, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, AcceptAddress(anyId), new { setBudget = true }, null)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, IgnoreAddress(anyId), null, null)).StatusCode);
     }
 
-    // SS §6 : sans jeton anti-CSRF, une réponse à une suggestion est refusée, et rien ne change.
+    // SS §6 : sans jeton anti-CSRF, une réponse à une stratégie est refusée, et rien ne change, ni le budget.
     [Fact]
     public async Task AnswersWithoutCsrfTokenChangeNothing()
     {
         using var api = new ApiFactoryWithFakes();
         var user = await LogInWithBalanceAsync(api, 100_000);
-        var bag = SaveBag(api, user.Account, "Épargne");
-        var suggestion = SaveSuggestion(api, user.Account, SuggestionRule.UnallocatedMoney, 30_000);
+        var suggestion = SaveFoodOverrun(api, user.Account);
 
-        var acceptance = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { bagId = bag.Id, amountInCents = 30_000 }, null);
+        var acceptance = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { setBudget = true }, null);
         var dismissal = await SendAsync(user.Client, HttpMethod.Post, IgnoreAddress(suggestion.Id), null, null);
 
         Assert.Equal(HttpStatusCode.BadRequest, acceptance.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, dismissal.StatusCode);
         Assert.Equal(SuggestionStatus.Proposed, suggestion.Status);
-        Assert.Empty(api.BagRepository.SavedMovements);
+        Assert.Null(CategoryOf(api, user.Account, "Alimentation").MonthlyBudgetInCents);
     }
 
     // --- Liste
 
-    // SS §6 : la lecture ne calcule rien. La tâche horaire calcule octobre : 1 000 € hors des sacs, et 2 000 € de revenus
-    // pour 1 700 € de dépenses. La lecture suivante donne le mois, la règle en clair, le montant par mois, et les économies
+    // SS §6 : la lecture ne calcule rien. La tâche horaire calcule octobre : 2 000 € de revenus pour 1 700 € de dépenses. La
+    // lecture suivante donne le mois, la règle en clair, le montant par mois, l'absence de budget proposé, et les économies
     // déjà réalisées. Ce sont des données financières : la réponse interdit toute copie en cache.
     [Fact]
     public async Task ReadingNeverCalculatesAndTheHourlyTaskDoes()
@@ -234,17 +238,16 @@ public class SuggestionEndpointTests
         var body = await ReadJsonAsync(response);
         Assert.Equal("2026-10-01", body.GetProperty("month").GetString());
         Assert.Equal(0, body.GetProperty("savedInCents").GetInt64());
-        var suggestions = body.GetProperty("suggestions").EnumerateArray().ToList();
-        Assert.Equal(2, suggestions.Count);
-        Assert.Equal("unallocatedMoney", suggestions[0].GetProperty("rule").GetString());
-        Assert.Equal(100_000, suggestions[0].GetProperty("monthlySavingsInCents").GetInt32());
-        Assert.Equal("insufficientSavings", suggestions[1].GetProperty("rule").GetString());
-        Assert.Equal(10_000, suggestions[1].GetProperty("monthlySavingsInCents").GetInt32());
-        Assert.Equal(JsonValueKind.Null, suggestions[1].GetProperty("categoryId").ValueKind);
+        var only = Assert.Single(body.GetProperty("suggestions").EnumerateArray());
+        Assert.Equal("insufficientSavings", only.GetProperty("rule").GetString());
+        Assert.Equal(10_000, only.GetProperty("monthlySavingsInCents").GetInt32());
+        Assert.Equal(JsonValueKind.Null, only.GetProperty("categoryId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, only.GetProperty("proposedBudgetInCents").ValueKind);
         Assert.Equal(October, user.Account.LastSuggestionMonth);
     }
 
-    // La règle « dépassement » donne sa catégorie et son nom ; une suggestion d'un autre n'apparaît jamais (SS §4).
+    // La règle « dépassement » donne sa catégorie, son nom et son budget proposé ; une stratégie d'un autre n'apparaît
+    // jamais, ni ses économies (SS §4).
     [Fact]
     public async Task ListGivesTheCategoryOfAnOverrunAndOnlyOwnSuggestions()
     {
@@ -252,94 +255,86 @@ public class SuggestionEndpointTests
         var user = await LogInWithBalanceAsync(api, 0);
         var other = await AddAccountAsync(api, OtherUserEmail);
         user.Account.NoteSuggestionMonth(October);
-        var food = api.CategoryRepository.SavedCategories.Single(category => category.UserId == user.Account.Id && category.Name == "Alimentation");
-        var overrun = SaveSuggestion(api, user.Account, SuggestionRule.CategoryOverrun, 3_000, food.Id);
-        SaveSuggestion(api, other, SuggestionRule.UnallocatedMoney, 9_000);
+        var overrun = SaveFoodOverrun(api, user.Account);
+        var ofOther = SaveSuggestion(api, other, SuggestionRule.InsufficientSavings, 9_000, referenceInCents: 1_000);
+        ofOther.Accept(api.Clock.GetUtcNow().UtcDateTime);
+        api.SuggestionRepository.SavedRealizedSavings.Add(new RealizedSaving { SuggestionId = ofOther.Id, Month = October.AddMonths(1), AmountInCents = 9_000 });
 
         var body = await ReadJsonAsync(await user.Client.GetAsync(SuggestionsEndpoint));
 
         var only = Assert.Single(body.GetProperty("suggestions").EnumerateArray());
         Assert.Equal(overrun.Id, only.GetProperty("id").GetGuid());
         Assert.Equal("categoryOverrun", only.GetProperty("rule").GetString());
-        Assert.Equal(food.Id, only.GetProperty("categoryId").GetGuid());
+        Assert.Equal(overrun.CategoryId, only.GetProperty("categoryId").GetGuid());
         Assert.Equal("Alimentation", only.GetProperty("categoryName").GetString());
         Assert.Equal("2026-10-01", only.GetProperty("month").GetString());
+        Assert.Equal(10_000, only.GetProperty("proposedBudgetInCents").GetInt32());
+        Assert.Equal(0, body.GetProperty("savedInCents").GetInt64());
     }
 
     // --- Accepter
 
-    // Accepter place l'argent dans le sac et répond 201 avec le mouvement ; les économies réalisées le comptent ensuite.
+    // Accepter sans le budget répond 200, sans nouveau budget : la catégorie garde le sien. Les économies que la stratégie
+    // réalise ensuite s'ajoutent à la liste.
     [Fact]
-    public async Task AcceptingPlacesTheMoneyInTheBag()
+    public async Task AcceptingWithoutBudgetOnlyAnswers()
     {
         using var api = new ApiFactoryWithFakes();
         var user = await LogInWithBalanceAsync(api, 100_000);
         user.Account.NoteSuggestionMonth(October);
-        var bag = SaveBag(api, user.Account, "Épargne");
-        var suggestion = SaveSuggestion(api, user.Account, SuggestionRule.UnallocatedMoney, 30_000);
+        var suggestion = SaveFoodOverrun(api, user.Account);
 
-        var response = await AcceptAsync(user, suggestion.Id, bag.Id, 25_000);
+        var response = await AcceptAsync(user, suggestion.Id, false);
 
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        var body = await ReadJsonAsync(response);
-        Assert.Equal(25_000, body.GetProperty("amountInCents").GetInt32());
-        Assert.Equal(JsonValueKind.Null, body.GetProperty("sourceBagId").ValueKind);
-        Assert.Equal(bag.Id, body.GetProperty("destinationBagId").GetGuid());
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(JsonValueKind.Null, (await ReadJsonAsync(response)).GetProperty("newBudgetInCents").ValueKind);
         Assert.Equal(SuggestionStatus.Accepted, suggestion.Status);
-        Assert.Equal(suggestion.Id, Assert.Single(api.BagRepository.SavedMovements).SavingsSuggestionId);
-        Assert.Equal(25_000, (await ReadJsonAsync(await user.Client.GetAsync(SuggestionsEndpoint))).GetProperty("savedInCents").GetInt64());
+        Assert.Null(CategoryOf(api, user.Account, "Alimentation").MonthlyBudgetInCents);
+        api.SuggestionRepository.SavedRealizedSavings.Add(new RealizedSaving { SuggestionId = suggestion.Id, Month = October.AddMonths(1), AmountInCents = 2_500 });
+        Assert.Equal(2_500, (await ReadJsonAsync(await user.Client.GetAsync(SuggestionsEndpoint))).GetProperty("savedInCents").GetInt64());
     }
 
-    // SS §6 : accepter une suggestion déplace de l'argent. Au-delà de 1 000 déplacements sur 24 heures, la réponse est
-    // « trop de requêtes », avec le délai de cette limite, et la suggestion attend toujours sa réponse.
+    // GR Stratégies : accepter avec le budget fixe celui de la catégorie à sa moyenne des 3 mois, et la réponse le donne.
     [Fact]
-    public async Task AcceptanceBeyondTheDailyMovementLimitIsTooManyRequests()
+    public async Task AcceptingWithBudgetSetsTheProposedBudget()
     {
         using var api = new ApiFactoryWithFakes();
         var user = await LogInWithBalanceAsync(api, 100_000);
-        user.Account.NoteSuggestionMonth(October);
-        var bag = SaveBag(api, user.Account, "Épargne");
-        var suggestion = SaveSuggestion(api, user.Account, SuggestionRule.UnallocatedMoney, 30_000);
+        var suggestion = SaveFoodOverrun(api, user.Account);
 
-        for (var number = 1; number <= BagRules.MaximumMovementsPerDay; number++)
-        {
-            api.BagRepository.SavedMovements.Add(new BagMovement { AmountInCents = 1, MovedAt = api.Clock.GetUtcNow().UtcDateTime, DestinationBagId = bag.Id });
-        }
+        var response = await AcceptAsync(user, suggestion.Id, true);
 
-        var response = await AcceptAsync(user, suggestion.Id, bag.Id, 25_000);
-
-        await TooManyRequestsAssertions.AssertTooManyRequestsAsync(response, 86400);
-        Assert.Equal(SuggestionStatus.Proposed, suggestion.Status);
-        Assert.Equal(BagRules.MaximumMovementsPerDay, api.BagRepository.SavedMovements.Count);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(10_000, (await ReadJsonAsync(response)).GetProperty("newBudgetInCents").GetInt32());
+        Assert.Equal(10_000, CategoryOf(api, user.Account, "Alimentation").MonthlyBudgetInCents);
+        Assert.Equal(SuggestionStatus.Accepted, suggestion.Status);
     }
 
-    // Les refus : un montant hors limites, l'argent disponible qui ne suffit pas, une suggestion déjà répondue,
-    // et un champ manquant. Aucun ne déplace d'argent par erreur.
+    // Les refus : le budget demandé à une stratégie qui n'en propose aucun, un champ manquant ou d'un autre type, et une
+    // stratégie déjà répondue. Aucun ne change de budget par erreur.
     [Fact]
     public async Task AcceptanceRefusalsExplainWhy()
     {
         using var api = new ApiFactoryWithFakes();
         var user = await LogInWithBalanceAsync(api, 20_000);
-        var bag = SaveBag(api, user.Account, "Épargne");
-        var suggestion = SaveSuggestion(api, user.Account, SuggestionRule.UnallocatedMoney, 30_000);
+        var suggestion = SaveSuggestion(api, user.Account, SuggestionRule.InsufficientSavings, 30_000, referenceInCents: 1_000);
 
-        var tooBig = await AcceptAsync(user, suggestion.Id, bag.Id, 30_001);
-        var tooLow = await AcceptAsync(user, suggestion.Id, bag.Id, 25_000);
-        var missingBag = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { amountInCents = 1_000 }, user.CsrfToken);
-        var missingAmount = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { bagId = bag.Id }, user.CsrfToken);
+        var withoutBudget = await AcceptAsync(user, suggestion.Id, true);
+        var missingField = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { }, user.CsrfToken);
+        var wrongType = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { setBudget = "oui" }, user.CsrfToken);
+        var noBody = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), null, user.CsrfToken);
 
-        Assert.Equal(HttpStatusCode.BadRequest, tooBig.StatusCode);
-        Assert.Equal(ErrorMessages.SuggestionAmountBreaksRules, await ReadFieldErrorAsync(tooBig, "amountInCents"));
-        Assert.Equal(HttpStatusCode.BadRequest, tooLow.StatusCode);
-        Assert.Equal(ErrorMessages.AvailableMoneyTooLow, await ReadFieldErrorAsync(tooLow, "amountInCents"));
-        Assert.Equal(HttpStatusCode.BadRequest, missingBag.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, missingAmount.StatusCode);
-        Assert.Empty(api.BagRepository.SavedMovements);
+        Assert.Equal(HttpStatusCode.BadRequest, withoutBudget.StatusCode);
+        Assert.Equal(ErrorMessages.StrategyWithoutBudget, await ReadFieldErrorAsync(withoutBudget, "setBudget"));
+        Assert.Equal(HttpStatusCode.BadRequest, missingField.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongType.StatusCode);
+        Assert.NotEqual(HttpStatusCode.OK, noBody.StatusCode);
+        Assert.Equal(SuggestionStatus.Proposed, suggestion.Status);
 
-        Assert.Equal(HttpStatusCode.Created, (await AcceptAsync(user, suggestion.Id, bag.Id, 20_000)).StatusCode);
-        await AssertProblemTitleAsync(await AcceptAsync(user, suggestion.Id, bag.Id, 1), HttpStatusCode.Conflict, ErrorMessages.SuggestionAlreadyAnswered);
+        Assert.Equal(HttpStatusCode.OK, (await AcceptAsync(user, suggestion.Id, false)).StatusCode);
+        await AssertProblemTitleAsync(await AcceptAsync(user, suggestion.Id, false), HttpStatusCode.Conflict, ErrorMessages.SuggestionAlreadyAnswered);
         await AssertProblemTitleAsync(await IgnoreAsync(user, suggestion.Id), HttpStatusCode.Conflict, ErrorMessages.SuggestionAlreadyAnswered);
-        Assert.Single(api.BagRepository.SavedMovements);
+        Assert.All(api.CategoryRepository.SavedCategories, category => Assert.Null(category.MonthlyBudgetInCents));
     }
 
     // --- Ignorer
@@ -360,37 +355,32 @@ public class SuggestionEndpointTests
 
     // --- Contrôle d'accès (SS §4 et §11)
 
-    // La suggestion ou le sac d'un autre répond 404, comme un identifiant inconnu, et l'essai est noté au journal.
-    // Un identifiant inconnu n'est pas noté : personne ne possède la ressource.
+    // La stratégie d'un autre répond 404, comme un identifiant inconnu, et l'essai est noté au journal. Son budget ne
+    // change jamais. Un identifiant inconnu n'est pas noté : personne ne possède la ressource.
     [Fact]
     public async Task ResourcesOfAnotherAreNotFoundAndJournaled()
     {
         using var api = new ApiFactoryWithFakes();
         var user = await LogInWithBalanceAsync(api, 100_000);
         var other = await AddAccountAsync(api, OtherUserEmail);
-        var ownBag = SaveBag(api, user.Account, "Épargne");
-        var ownSuggestion = SaveSuggestion(api, user.Account, SuggestionRule.UnallocatedMoney, 30_000);
-        var suggestionOfOther = SaveSuggestion(api, other, SuggestionRule.UnallocatedMoney, 30_000);
-        var bagOfOther = SaveBag(api, other, "Épargne");
+        api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(other.Id));
+        var suggestionOfOther = SaveFoodOverrun(api, other);
 
-        var acceptOther = await AcceptAsync(user, suggestionOfOther.Id, ownBag.Id, 1_000);
+        var acceptOther = await AcceptAsync(user, suggestionOfOther.Id, true);
         var ignoreOther = await IgnoreAsync(user, suggestionOfOther.Id);
-        var intoOtherBag = await AcceptAsync(user, ownSuggestion.Id, bagOfOther.Id, 1_000);
         var unknown = await IgnoreAsync(user, Guid.NewGuid());
 
         Assert.Equal(HttpStatusCode.NotFound, acceptOther.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, ignoreOther.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, intoOtherBag.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-        Assert.Equal(3, CountAccessDenied(api, user.Account));
+        Assert.Equal(2, CountAccessDenied(api, user.Account));
         Assert.Equal(SuggestionStatus.Proposed, suggestionOfOther.Status);
-        Assert.Equal(SuggestionStatus.Proposed, ownSuggestion.Status);
-        Assert.Empty(api.BagRepository.SavedMovements);
+        Assert.Null(CategoryOf(api, other, "Alimentation").MonthlyBudgetInCents);
     }
 
     // --- Limites
 
-    // Chaque réponse à une suggestion limite la taille de sa requête, et une acceptation tient largement dans cette limite.
+    // Chaque réponse à une stratégie limite la taille de sa requête, et une acceptation tient largement dans cette limite.
     [Fact]
     public void AnswerRoutesLimitTheirRequestSize()
     {
@@ -400,7 +390,7 @@ public class SuggestionEndpointTests
             Assert.NotNull(limit);
         }
 
-        var json = "{\"bagId\":\"" + Guid.NewGuid() + "\",\"amountInCents\":1000000000}";
+        var json = "{\"setBudget\":false}";
         Assert.True(Encoding.UTF8.GetByteCount(json) * 6 <= RequestSizeConfiguration.MaximumSuggestionRequestBytes);
     }
 }

@@ -34,9 +34,9 @@ public class HealthPortTests
         Assert.Equal(HttpStatusCode.OK, (await GetOnPortAsync(client, HealthConfiguration.ReadyPath, HealthPort)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await GetOnPortAsync(client, HealthConfiguration.LivePath, ApiPort)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await GetOnPortAsync(client, HealthConfiguration.TasksPath, ApiPort)).StatusCode);
-        var bagRoute = "/api/bags/" + Guid.NewGuid() + "/movements";
-        Assert.Equal(HttpStatusCode.NotFound, (await GetOnPortAsync(client, bagRoute, HealthPort)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await GetOnPortAsync(client, bagRoute, ApiPort)).StatusCode);
+        var supportRoute = "/api/support-requests/" + Guid.NewGuid();
+        Assert.Equal(HttpStatusCode.NotFound, (await GetOnPortAsync(client, supportRoute, HealthPort)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await GetOnPortAsync(client, supportRoute, ApiPort)).StatusCode);
     }
 
     [Theory]

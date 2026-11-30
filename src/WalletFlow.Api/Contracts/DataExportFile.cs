@@ -11,8 +11,6 @@ public record DataExportFile(
     List<TransactionInFile> Transactions,
     List<CategoryInFile> Categories,
     List<CategorizationRuleInFile> CategorizationRules,
-    List<BagInFile> Bags,
-    List<BagMovementInFile> BagMovements,
     List<SuggestionInFile> Suggestions,
     List<AlertSettingInFile> AlertSettings,
     List<AlertInFile> Alerts,
@@ -30,10 +28,6 @@ public record CategoryInFile(Guid Id, string Name, int? MonthlyBudgetInCents, bo
 
 public record CategorizationRuleInFile(string Label, Guid CategoryId);
 
-public record BagInFile(Guid Id, string Name, int? TargetAmountInCents, DateOnly? TargetDate);
-
-public record BagMovementInFile(Guid Id, DateTime MovedAt, int AmountInCents, Guid? SourceBagId, Guid? DestinationBagId, Guid? SuggestionId);
-
 public record SuggestionInFile(Guid Id, DateOnly Month, string Rule, Guid? CategoryId, int MonthlySavingsInCents, string Status, DateTime? StatusChangedAt);
 
 public record AlertSettingInFile(string Type, bool IsEnabled);
@@ -45,7 +39,6 @@ public record AlertInFile(
     DateOnly? Month,
     short? Threshold,
     Guid? CategoryId,
-    Guid? BagId,
     Guid? BankConnectionId);
 
 public record SupportRequestInFile(Guid Id, DateTime SentAt, string Status, string Message, List<SupportResponseInFile> Responses);

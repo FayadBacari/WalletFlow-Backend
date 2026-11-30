@@ -2,7 +2,7 @@ using WalletFlow.Domain.NotificationsAndSupport;
 
 namespace WalletFlow.Tests.Domain;
 
-// Vérifie quand partent les alertes qu'on peut désactiver, et combien de temps elles sont gardées (GR Dépenses, GR Sacs,
+// Vérifie quand partent les alertes qu'on peut désactiver, et combien de temps elles sont gardées (GR Dépenses, GR Stratégies,
 // GR Comptes, DD §9.3, §11 et §12).
 public class AlertRulesTests
 {
@@ -58,17 +58,6 @@ public class AlertRulesTests
     public void AlertIsKeptForTheTwoMonthsAfterItsMonth(int year, int month, int day, int expectedYear, int expectedMonth)
     {
         Assert.Equal(new DateOnly(expectedYear, expectedMonth, 1), AlertRules.FindFirstKeptMonth(new DateOnly(year, month, day)));
-    }
-
-    // Un sac atteint son objectif dès que son solde l'égale. Sans objectif, il n'atteint rien.
-    [Theory]
-    [InlineData(99_999, 100_000, false)]
-    [InlineData(100_000, 100_000, true)]
-    [InlineData(150_000, 100_000, true)]
-    [InlineData(150_000, null, false)]
-    public void BagGoalIsReachedWhenTheBalanceEqualsIt(long balanceInCents, int? targetInCents, bool expectedReached)
-    {
-        Assert.Equal(expectedReached, AlertRules.IsBagGoalReached(balanceInCents, targetInCents));
     }
 
     // L'utilisateur est prévenu à partir de 7 jours avant la fin, et après la fin s'il ne l'a pas été.

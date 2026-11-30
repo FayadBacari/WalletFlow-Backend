@@ -106,7 +106,7 @@ public class AlertSettingsEndpointTests
         Assert.Empty(api.AlertRepository.SavedPreferences);
     }
 
-    // Les 10 types, dans l'ordre de la liste, avec leur nom pour le site, leur libellé et leur choix. Ce sont des données
+    // Les 9 types, dans l'ordre de la liste, avec leur nom pour le site, leur libellé et leur choix. Ce sont des données
     // personnelles : aucun navigateur ni intermédiaire ne doit les garder.
     [Fact]
     public async Task SettingsGiveTheTenTypesAndAreNeverCached()
@@ -124,16 +124,16 @@ public class AlertSettingsEndpointTests
         Assert.Equal(
             new List<string?>
             {
-                "budgetReached", "newSuggestion", "bagGoalReached", "bankAuthorizationToRenew",
+                "budgetReached", "newSuggestion", "bankAuthorizationToRenew",
                 "newDevice", "accountLocked", "passwordChange", "emailChange", "twoFactorDeactivation", "backupCodeUse"
             },
             alerts.Select(alert => alert.GetProperty("type").GetString()).ToList());
         Assert.Equal(
-            new List<bool> { true, true, true, true, false, false, false, false, false, false },
+            new List<bool> { true, true, true, false, false, false, false, false, false },
             alerts.Select(alert => alert.GetProperty("canBeDisabled").GetBoolean()).ToList());
         Assert.All(alerts, alert => Assert.True(alert.GetProperty("isEnabled").GetBoolean()));
-        Assert.Equal("Objectif d'un sac atteint", alerts[2].GetProperty("label").GetString());
-        Assert.Equal("Utilisation d'un code de secours", alerts[9].GetProperty("label").GetString());
+        Assert.Equal("Nouvelle stratégie d'économies", alerts[1].GetProperty("label").GetString());
+        Assert.Equal("Utilisation d'un code de secours", alerts[8].GetProperty("label").GetString());
     }
 
     // Couper une alerte répond avec les réglages à jour, et la remettre aussi.
@@ -143,17 +143,17 @@ public class AlertSettingsEndpointTests
         using var api = new ApiFactoryWithFakes();
         var user = await LogInAsync(api);
 
-        var off = await PutAsync(user.Client, AlertAddress("bagGoalReached"), new { isEnabled = false }, user.CsrfToken);
+        var off = await PutAsync(user.Client, AlertAddress("newSuggestion"), new { isEnabled = false }, user.CsrfToken);
         Assert.Equal(HttpStatusCode.OK, off.StatusCode);
-        Assert.False(IsEnabledIn(await ReadJsonAsync(off), "bagGoalReached"));
+        Assert.False(IsEnabledIn(await ReadJsonAsync(off), "newSuggestion"));
         Assert.False(Assert.Single(api.AlertRepository.SavedPreferences).IsEnabled);
 
-        var on = await PutAsync(user.Client, AlertAddress("bagGoalReached"), new { isEnabled = true }, user.CsrfToken);
+        var on = await PutAsync(user.Client, AlertAddress("newSuggestion"), new { isEnabled = true }, user.CsrfToken);
 
         Assert.Equal(HttpStatusCode.OK, on.StatusCode);
-        Assert.True(IsEnabledIn(await ReadJsonAsync(on), "bagGoalReached"));
+        Assert.True(IsEnabledIn(await ReadJsonAsync(on), "newSuggestion"));
         Assert.True(Assert.Single(api.AlertRepository.SavedPreferences).IsEnabled);
-        Assert.Equal(AlertKind.BagGoalReached, api.AlertRepository.SavedPreferences[0].Kind);
+        Assert.Equal(AlertKind.NewSuggestion, api.AlertRepository.SavedPreferences[0].Kind);
         Assert.Equal(user.Account.Id, api.AlertRepository.SavedPreferences[0].UserId);
     }
 

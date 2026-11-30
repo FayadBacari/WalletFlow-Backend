@@ -9,15 +9,15 @@ L'objectif est de fermer tous les axes d'attaque réalistes pour une application
 
 **Ce qu'on protège :**
 - les comptes des utilisateurs (accès, identité) ;
-- leurs données financières (comptes, transactions, sacs, suggestions) ;
+- leurs données financières (comptes, transactions, budgets, stratégies d'économies) ;
 - l'accès en lecture à leurs comptes bancaires, que chacun autorise auprès de sa banque ;
-- l'intégrité des montants (un sac ne doit jamais devenir faux) ;
+- l'intégrité des montants (un budget ou une économie réalisée ne doit jamais devenir faux) ;
 - la confiance dans les e-mails envoyés par WalletFlow.
 
 **Contre qui :**
 - des robots qui testent des mots de passe en masse ;
 - un utilisateur curieux qui essaie de voir les données d'un autre ;
-- quelqu'un qui envoie du contenu piégé (libellé, nom de sac, message au support) ;
+- quelqu'un qui envoie du contenu piégé (libellé, nom de catégorie, message au support) ;
 - un compte administrateur compromis ;
 - une fuite accidentelle (sauvegarde, journal, dépendance vulnérable).
 
@@ -26,17 +26,17 @@ L'objectif est de fermer tous les axes d'attaque réalistes pour une application
 | Menace                                    | Exemple dans WalletFlow                                                          | Parade   |
 |-------------------------------------------|----------------------------------------------------------------------------------|----------|
 | Mots de passe testés en masse             | Un robot essaie des milliers de couples e-mail / mot de passe                    | §2 et §6 |
-| Accès aux données d'un autre              | Changer `/sacs/12` en `/sacs/13` dans l'adresse                                  | §4       |
+| Accès aux données d'un autre              | Changer `/categories/12` en `/categories/13` dans l'adresse                      | §4       |
 | Injection SQL                             | La recherche par libellé                                                         | §5       |
 | Script injecté (XSS)                      | Un libellé ou un message au support qui contient du code                         | §5       |
-| Action forcée (CSRF)                      | Un site piégé qui déclenche un déplacement d'argent ou une suppression de compte | §6       |
+| Action forcée (CSRF)                      | Un site piégé qui change un budget ou supprime un compte                         | §6       |
 | Vol de session                            | Un cookie de session récupéré                                                    | §3       |
 | Détournement des liens envoyés par e-mail | Rejouer un lien de récupération du mot de passe                                  | §2       |
 | Compte administrateur compromis           | Accès à tous les comptes utilisateurs                                            | §8       |
 | Connexion bancaire détournée              | Un lien piégé fait autoriser l'accès à sa banque au profit d'un autre compte     | §7 et §9 |
 | Clé du prestataire bancaire volée         | La clé d'API, qui ouvre les données bancaires de tous les utilisateurs           | §7       |
 | Fuite de données                          | Une base, une sauvegarde ou un journal exposé                                    | §7       |
-| Montants incohérents                      | Deux déplacements simultanés qui rendent un sac négatif                          | §5       |
+| Montants incohérents                      | Deux clics simultanés qui répondent deux fois à la même stratégie                | §5       |
 | Dépendance vulnérable                     | Une bibliothèque avec une faille connue                                          | §10      |
 | Faux e-mails au nom de WalletFlow         | Hameçonnage                                                                      | §9       |
 | Spam et saturation                        | Le formulaire de support ouvert aux visiteurs                                    | §6       |
@@ -131,9 +131,9 @@ Les mauvais mots de passe saisis ici ne comptent pas pour le blocage du compte :
 C'est **le risque numéro un** de WalletFlow : chaque utilisateur ne doit voir et modifier que ses propres données.
 
 - L'identifiant de l'utilisateur vient **toujours de la session**, jamais d'un paramètre envoyé par le navigateur (adresse, formulaire, corps de requête).
-- Chaque accès à une ressource vérifie qu'elle appartient à l'utilisateur connecté. Cela concerne les connexions bancaires, les comptes, les transactions, les catégories, les sacs, les mouvements, les suggestions et les demandes de support.
+- Chaque accès à une ressource vérifie qu'elle appartient à l'utilisateur connecté. Cela concerne les connexions bancaires, les comptes, les transactions, les catégories, les stratégies d'économies et les demandes de support.
 - La vérification porte aussi sur **tous les identifiants d'une même requête**. Par exemple :
-  - un déplacement d'argent vérifie que le sac de départ **et** le sac d'arrivée appartiennent à l'utilisateur ;
+  - accepter une stratégie avec son budget vérifie que la stratégie **et** sa catégorie appartiennent à l'utilisateur ;
   - changer la catégorie d'une transaction vérifie que la transaction **et** la catégorie lui appartiennent.
 - Une ressource qui appartient à quelqu'un d'autre renvoie « introuvable » (404), et non « interdit » (403), pour ne pas confirmer qu'elle existe.
 - Seuls les champs prévus peuvent être modifiés (liste blanche). Un utilisateur ne doit jamais pouvoir modifier lui-même son rôle, l'état de confirmation de son e-mail ou son compteur de tentatives, en ajoutant un champ à sa requête.
@@ -152,21 +152,22 @@ Toute donnée est validée **côté serveur**, même si l'interface la valide d�
 | Montant                               | Nombre entier en **centimes** (jamais de nombre à virgule), au plus 1 000 000 000 centimes en valeur absolue |
 | Montant d'une transaction             | Jamais nul                                                                                                   |
 | Libellé de transaction                | 1 à 255 caractères                                                                                           |
-| Nom de compte, de sac ou de catégorie | 1 à 50 caractères                                                                                            |
+| Nom de compte ou de catégorie         | 1 à 50 caractères                                                                                            |
 | Date d'une transaction                | À partir du 01/01/2000                                                                                       |
 | Adresse e-mail                        | Format valide, 254 caractères au plus                                                                        |
 | Message au support ou réponse         | 1 à 5 000 caractères, sans caractère invisible autre que le retour à la ligne                                |
 
 ### Injections
 - **SQL** : uniquement des requêtes paramétrées ou un ORM, jamais de requête construite en collant des morceaux de texte. Pour la recherche par libellé, les caractères spéciaux `%` et `_` saisis par l'utilisateur sont neutralisés.
-- **Scripts (XSS)** : les libellés et les noms de comptes reçus de la banque, les noms de sacs et de catégories, et les messages au support sont du contenu non fiable.
+- **Scripts (XSS)** : les libellés et les noms de comptes reçus de la banque, les noms de catégories, et les messages au support sont du contenu non fiable.
   - Ils sont toujours affichés comme du texte, grâce à l'échappement automatique du framework.
   - On n'injecte jamais de HTML brut (`innerHTML`, `v-html`, `dangerouslySetInnerHTML`…).
   - Les infobulles des graphiques sont configurées en texte et non en HTML : beaucoup de bibliothèques de graphiques acceptent le HTML par défaut.
 
 ### Intégrité des montants
-- Les règles sur les sacs (jamais négatif, total ≤ solde total) sont appliquées **par le serveur**, dans la transaction de base de données du déplacement. Elle écrit le verrou des sacs de l'utilisateur en vérifiant sa version : de deux déplacements lancés en même temps, le second échoue et refait ses contrôles. Les autres écritures du compte, comme une connexion, ne gênent pas ce verrou. Deux déplacements ne peuvent donc pas contourner la règle.
-- Accepter une suggestion ne crée qu'un seul mouvement, même en cas de double clic.
+- Une stratégie d'économies ne reçoit qu'une seule réponse, même en cas de double clic. La réponse écrit le verrou des stratégies de l'utilisateur en vérifiant sa version : de deux réponses lancées en même temps, la seconde échoue, relit, et trouve la stratégie déjà répondue. Les autres écritures du compte, comme une connexion, ne gênent pas ce verrou.
+- Le budget proposé est calculé **par le serveur**, jamais reçu du navigateur : la requête dit seulement s'il faut le fixer. L'acceptation et le nouveau budget s'enregistrent ensemble, ou rien.
+- Le calcul du mois écrit le même verrou : il n'a lieu qu'une fois par mois. Une économie réalisée n'est mesurée qu'une fois par stratégie et par mois, ce que garantit la clé primaire de sa table, et va de 0 à l'économie de la stratégie : une mesure ne retire jamais rien.
 
 ### Export de données
 - L'export est un fichier JSON. Il ne contient aucun secret : ni empreinte de mot de passe, ni secret de double authentification, ni code de secours, ni jeton, ni identifiant de session. Il ne contient pas non plus le journal de sécurité, qui peut garder l'adresse IP d'un inconnu.
@@ -199,7 +200,7 @@ Les valeurs ci-dessous sont des points de départ, à ajuster selon l'usage rée
 | Demande de support (utilisateur)                       | 10 sur 24 heures glissantes, par utilisateur                                             |
 | Téléchargement des données                             | 3 essais par heure et par utilisateur, bons ou mauvais                                   |
 | Mise à jour des comptes                                | 1 par minute et par utilisateur                                                          |
-| Recherche, graphiques, sacs et suggestions             | 60 par minute et par utilisateur, toutes ces lectures ensemble                           |
+| Recherche, graphiques et stratégies d'économies        | 60 par minute et par utilisateur, toutes ces lectures ensemble                           |
 | Banque : liste, connexion, renouvellement, déconnexion | 20 par heure et par utilisateur, toutes ensemble                                         |
 | Toutes les requêtes                                    | 600 par minute et par adresse IP, en plus des limites ci-dessus                          |
 
@@ -207,15 +208,13 @@ Au-delà de la limite, le serveur répond « trop de requêtes » (429), avec le
 
 Chaque limite compte dans une fenêtre glissante : à cheval sur deux fenêtres, personne ne passe le double. Les limites des routes et des actions sont gardées en base : toutes les instances de l'API partagent leurs compteurs, et un redémarrage ne les remet pas à zéro. La base ne garde que l'empreinte SHA-256 de la limite et de ce qu'elle compte, jamais l'adresse IP ni l'adresse e-mail. Une limite par adresse IP refuse avant toute lecture de la session ; une limite par utilisateur suit l'utilisateur, même s'il ouvre plusieurs sessions. La limite de toutes les requêtes, elle, est gardée en mémoire par chaque instance, et passe avant toute lecture de la base.
 
-La recherche des opérations et l'historique d'un sac donnent 200 pages de 50 lignes au plus, et leur total s'arrête à 10 001 : une page plus loin, ou un total complet, ferait parcourir à la base des centaines de milliers de lignes à chaque lecture. La mise à jour des comptes demandée par l'utilisateur laisse 40 secondes en tout aux lectures de la banque : une banque lente garde son dernier solde, et la tâche de fond la mettra à jour.
+La recherche des opérations donne 200 pages de 50 lignes au plus, et son total s'arrête à 10 001 : une page plus loin, ou un total complet, ferait parcourir à la base des centaines de milliers de lignes à chaque lecture. La mise à jour des comptes demandée par l'utilisateur laisse 40 secondes en tout aux lectures de la banque : une banque lente garde son dernier solde, et la tâche de fond la mettra à jour.
 
 Une adresse IPv6 compte pour tout son bloc /64 : un abonné en reçoit un entier, et pourrait changer d'adresse à chaque requête pour échapper aux limites. Une adresse IPv4 vue en IPv6 redevient une adresse IPv4.
 
 Derrière un proxy inverse, l'adresse du client et le protocole d'origine ne sont lus dans les en-têtes `X-Forwarded-For` et `X-Forwarded-Proto` que si la requête vient d'un proxy déclaré (réglage `ReverseProxy` : des adresses ou des réseaux) ou de la même machine. Sinon, n'importe qui choisirait l'adresse sous laquelle il est compté par les limites et noté au journal. Une déclaration illisible empêche le serveur de démarrer.
 
 Un utilisateur a au plus 100 catégories, les 8 par défaut comprises : un script ne peut pas remplir la base en créant des catégories sans fin.
-
-Un utilisateur a au plus 100 sacs, et fait au plus 1 000 déplacements d'argent sur les dernières 24 heures : un script ne peut pas remplir la base en créant des sacs ou des mouvements sans fin. Au-delà des 1 000 déplacements, le serveur répond « trop de requêtes » (429).
 
 Une période de graphique couvre au plus 10 ans : une requête ne peut pas faire calculer des milliers de mois.
 
@@ -227,7 +226,7 @@ Une requête abandonnée par son client, ou interrompue par l'arrêt du serveur,
 - Les clés qui signent ce jeton sont gardées dans un dossier qui survit aux redéploiements (réglage `DataProtection:KeysFolder`), sur le disque chiffré du serveur, lisible seulement par l'API. Elles y sont aussi chiffrées avec un certificat X.509 (réglages `DataProtection:CertificatePath` et `DataProtection:CertificateKeyPath`) : un fichier de clés copié ne sert à rien sans la clé privée du certificat, gardée à part. Sans ces réglages, l'API refuse de démarrer hors du développement : chaque redéploiement perdrait les clés, et refuserait tous les jetons en cours.
 - Sur les routes d'administration, le jeton anti-CSRF est vérifié avant le rôle : une écriture sans jeton est refusée sans lire le compte ni rien noter au journal. L'adresse d'un compte cherché passe dans le corps de la requête, jamais dans son adresse (§7).
 - Les routes appelées sans session (inscription, confirmation, connexion) n'ont pas besoin de ce jeton : elles n'agissent au nom de personne, et n'acceptent que du JSON, qu'un site piégé ne peut pas envoyer sans autorisation.
-- Aucune requête `GET` ne modifie de données. Les suggestions, par exemple, sont calculées par la tâche horaire, jamais par leur lecture.
+- Aucune requête `GET` ne modifie de données. Les stratégies d'économies, par exemple, sont calculées et mesurées par la tâche horaire, jamais par leur lecture.
 
 ### Origines (CORS)
 - Si l'interface et le serveur sont sur le même domaine, aucune règle CORS n'est nécessaire.
@@ -259,7 +258,7 @@ Aucun script tiers (publicité, traceur, outil d'analyse externe) sur les pages 
 ### Minimisation
 - WalletFlow n'enregistre **ni IBAN ni numéro de compte**, même si le prestataire les fournit : un compte n'a besoin que de son nom et de son solde. Une donnée qu'on ne stocke pas ne peut pas fuiter.
 - WalletFlow ne voit jamais les identifiants ni le mot de passe de la banque : l'utilisateur s'identifie sur la page de sa banque (règle de gestion).
-- Une alerte envoyée n'est gardée que pour ne pas l'envoyer deux fois : une alerte de budget ou de suggestion est effacée deux mois après son mois, une alerte de sac ou de connexion bancaire part avec eux.
+- Une alerte envoyée n'est gardée que pour ne pas l'envoyer deux fois : une alerte de budget ou de stratégie est effacée deux mois après son mois, une alerte de connexion bancaire part avec la connexion.
 - Une demande de la file d'e-mails est effacée dès que l'e-mail est parti, ou après son dernier essai raté.
 - Une demande de support est effacée un an après son envoi, avec ses réponses (règle de gestion).
 - Une demande d'e-mail ne garde l'adresse IP de sa requête que pour une récupération du mot de passe, où elle sert au journal ; la base refuse une adresse IP pour tout autre e-mail.
@@ -307,7 +306,7 @@ Aucun script tiers (publicité, traceur, outil d'analyse externe) sur les pages 
 - Pendant les 30 jours de délai (règle de gestion), le compte est inaccessible, sauf pour annuler la suppression : la demande ferme toutes ses sessions et annule ses liens en attente, et seule une connexion réussie le rouvre, en annulant la suppression. La récupération du mot de passe et le déblocage restent possibles, pour pouvoir revenir. Les tâches de fond ne touchent plus au compte.
 - Dès la demande, l'autorisation donnée à la banque est révoquée chez le prestataire (règle de gestion).
 - Si le prestataire ne répond pas, la demande est acceptée quand même : la révocation est réessayée en arrière-plan, puis une dernière fois avant l'effacement. Une connexion qui annule la suppression arrête ces essais : la banque reste connectée.
-- Passé ce délai, sont effacés : l'utilisateur, ses connexions bancaires, ses comptes bancaires et leurs transactions, ses catégories et ses règles de classement, ses sacs et leurs mouvements, ses suggestions, ses préférences d'alerte, ses alertes envoyées, ses e-mails en attente, ses demandes de support et leurs réponses, ses appareils, ses sessions, ses jetons et ses codes de secours. Dans le journal de sécurité, ses événements restent, mais sans son identifiant ni son adresse IP, et les actions d'un administrateur sur son compte ne le désignent plus.
+- Passé ce délai, sont effacés : l'utilisateur, ses connexions bancaires, ses comptes bancaires et leurs transactions, ses catégories et ses règles de classement, ses stratégies d'économies et leurs économies réalisées, ses préférences d'alerte, ses alertes envoyées, ses e-mails en attente, ses demandes de support et leurs réponses, ses appareils, ses sessions, ses jetons et ses codes de secours. Dans le journal de sécurité, ses événements restent, mais sans son identifiant ni son adresse IP, et les actions d'un administrateur sur son compte ne le désignent plus.
 - Les données disparaissent des sauvegardes au plus tard 30 jours plus tard, quand la dernière sauvegarde qui les contient expire. C'est à indiquer dans la politique de confidentialité.
 
 ### Journaux
@@ -316,7 +315,7 @@ Les journaux techniques ne contiennent jamais de mot de passe, de jeton, de code
 
 ## 8. Administration et support
 
-- L'administrateur **ne voit ni les comptes, ni les transactions, ni les soldes, ni les sacs** des utilisateurs. Il voit uniquement :
+- L'administrateur **ne voit ni les comptes, ni les transactions, ni les soldes** des utilisateurs. Il voit uniquement :
   - l'adresse e-mail ;
   - l'état du compte (non confirmé, actif, bloqué, en cours de suppression), et si la double authentification est activée ;
   - les demandes de support ;

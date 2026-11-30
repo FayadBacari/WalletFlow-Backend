@@ -1,4 +1,4 @@
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 
 namespace WalletFlow.Infrastructure.Persistence.DatabaseCodes;
 

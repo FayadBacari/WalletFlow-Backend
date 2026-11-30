@@ -141,14 +141,14 @@ CREATE TABLE essai_limite (
 );
 
 -- Les écritures d'un même utilisateur dans un même domaine passent une par une : chacune réécrit la ligne de son domaine,
--- et la seconde de deux écritures simultanées recommence sur les données à jour (sacs et suggestions, demandes de support).
+-- et la seconde de deux écritures simultanées recommence sur les données à jour (stratégies d'économies, demandes de support).
 CREATE TABLE verrou_utilisateur (
     id_utilisateur UUID        NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
     domaine_verrou VARCHAR(10) NOT NULL,
     version_verrou BIGINT      NOT NULL DEFAULT 0,
     PRIMARY KEY (id_utilisateur, domaine_verrou),
-    CONSTRAINT ck_verrou_domaine CHECK (domaine_verrou IN ('sacs', 'support'))
+    CONSTRAINT ck_verrou_domaine CHECK (domaine_verrou IN ('strategies', 'support'))
 );
 
 -- 2. Banques, comptes, transactions et catégories (GR Comptes, GR Dépenses)
@@ -246,20 +246,10 @@ CREATE TABLE regle_classement (
 
 CREATE UNIQUE INDEX ux_regle_libelle ON regle_classement (id_utilisateur, libelle_regle);
 
--- 3. Sacs et suggestions (GR Sacs)
+-- 3. Stratégies d'économies (GR Stratégies)
 
-CREATE TABLE sac (
-    id_sac           UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    nom_sac          VARCHAR(50) NOT NULL,
-    montant_objectif INTEGER,
-    date_objectif    DATE,
-    id_utilisateur   UUID        NOT NULL
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    CONSTRAINT ck_sac_nom CHECK (char_length(nom_sac) >= 1),
-    CONSTRAINT ck_sac_objectif CHECK (montant_objectif BETWEEN 1 AND 1000000000),
-    CONSTRAINT ck_sac_date_objectif CHECK (date_objectif IS NULL OR montant_objectif IS NOT NULL)
-);
-
+-- Une stratégie d'économies a pour nom technique « suggestion ». Sa référence, figée au calcul, sert à mesurer ses économies :
+-- pour un dépassement, la dépense de la catégorie pendant le mois évalué ; pour l'épargne du mois, l'épargne de ce mois.
 CREATE TABLE suggestion (
     id_suggestion          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     regle_suggestion       VARCHAR(30) NOT NULL,
@@ -271,8 +261,8 @@ CREATE TABLE suggestion (
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
     id_categorie           UUID
         REFERENCES categorie (id_categorie) ON DELETE SET NULL,
-    CONSTRAINT ck_suggestion_regle CHECK (regle_suggestion IN (
-        'depassement_categorie', 'argent_disponible', 'epargne_insuffisante')),
+    montant_reference      BIGINT,
+    CONSTRAINT ck_suggestion_regle CHECK (regle_suggestion IN ('depassement_categorie', 'epargne_insuffisante')),
     CONSTRAINT ck_suggestion_mois CHECK (EXTRACT(DAY FROM mois_suggestion) = 1),
     CONSTRAINT ck_suggestion_economie CHECK (economie_mensuelle BETWEEN 1 AND 1000000000),
     CONSTRAINT ck_suggestion_statut CHECK (
@@ -280,10 +270,12 @@ CREATE TABLE suggestion (
     CONSTRAINT ck_suggestion_categorie CHECK (
         id_categorie IS NULL OR regle_suggestion = 'depassement_categorie'),
     CONSTRAINT ck_suggestion_date_statut CHECK (
-        (statut_suggestion = 'proposee') = (date_statut_suggestion IS NULL))
+        (statut_suggestion = 'proposee') = (date_statut_suggestion IS NULL)),
+    CONSTRAINT ck_suggestion_reference CHECK (
+        montant_reference IS NULL OR regle_suggestion <> 'depassement_categorie' OR montant_reference >= economie_mensuelle)
 );
 
--- Une seule suggestion par mois pour une même catégorie dépassée, et une seule pour chacune des deux autres règles.
+-- Une seule suggestion par mois pour une même catégorie dépassée, et une seule pour l'autre règle.
 -- Une suggestion acceptée dont la catégorie est supprimée n'a plus de catégorie : elle sort de la première unicité,
 -- et la suppression de la catégorie ne peut pas échouer sur deux suggestions du même mois.
 CREATE UNIQUE INDEX ux_suggestion_categorie_mois ON suggestion (id_utilisateur, id_categorie, mois_suggestion)
@@ -291,17 +283,16 @@ CREATE UNIQUE INDEX ux_suggestion_categorie_mois ON suggestion (id_utilisateur, 
 CREATE UNIQUE INDEX ux_suggestion_regle_mois ON suggestion (id_utilisateur, regle_suggestion, mois_suggestion)
     WHERE regle_suggestion <> 'depassement_categorie';
 
-CREATE TABLE mouvement_sac (
-    id_mouvement      UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    montant_mouvement INTEGER     NOT NULL,
-    date_mouvement    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    id_sac_depart     UUID        REFERENCES sac (id_sac) ON DELETE SET NULL,
-    id_sac_arrivee    UUID        REFERENCES sac (id_sac) ON DELETE SET NULL,
-    id_suggestion     UUID        UNIQUE
-        REFERENCES suggestion (id_suggestion) ON DELETE SET NULL,
-    CONSTRAINT ck_mouvement_montant CHECK (montant_mouvement BETWEEN 1 AND 1000000000),
-    CONSTRAINT ck_mouvement_un_sac CHECK (id_sac_depart IS NOT NULL OR id_sac_arrivee IS NOT NULL),
-    CONSTRAINT ck_mouvement_sacs_differents CHECK (id_sac_depart <> id_sac_arrivee)
+-- Ce qu'une stratégie acceptée a fait économiser pendant un des 3 mois qui suivent son mois évalué : une ligne par mois mesuré,
+-- de 0 à l'économie de la stratégie, que l'application vérifie.
+CREATE TABLE economie_realisee (
+    id_suggestion    UUID    NOT NULL
+        REFERENCES suggestion (id_suggestion) ON DELETE CASCADE,
+    mois_economie    DATE    NOT NULL,
+    montant_economie INTEGER NOT NULL,
+    PRIMARY KEY (id_suggestion, mois_economie),
+    CONSTRAINT ck_economie_mois CHECK (EXTRACT(DAY FROM mois_economie) = 1),
+    CONSTRAINT ck_economie_montant CHECK (montant_economie BETWEEN 0 AND 1000000000)
 );
 
 -- 4. Notifications et support (GR Notif, GR Admin)
@@ -322,8 +313,8 @@ CREATE TABLE parametrer (
     PRIMARY KEY (id_utilisateur, code_type_alerte)
 );
 
--- Les alertes envoyées des quatre types désactivables (DD §9.3). Chaque type porte exactement ce dont il a besoin :
--- une catégorie, un mois et un seuil pour le budget ; un mois pour les suggestions ; un sac ; une connexion.
+-- Les alertes envoyées des trois types désactivables (DD §9.3). Chaque type porte exactement ce dont il a besoin :
+-- une catégorie, un mois et un seuil pour le budget ; un mois pour les stratégies ; une connexion.
 CREATE TABLE alerte (
     id_alerte        UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     date_alerte      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -335,8 +326,6 @@ CREATE TABLE alerte (
         REFERENCES type_alerte (code_type_alerte),
     id_categorie     UUID
         REFERENCES categorie (id_categorie) ON DELETE CASCADE,
-    id_sac           UUID
-        REFERENCES sac (id_sac) ON DELETE CASCADE,
     id_connexion     UUID
         REFERENCES connexion_bancaire (id_connexion) ON DELETE CASCADE,
     CONSTRAINT ck_alerte_mois CHECK (EXTRACT(DAY FROM mois_alerte) = 1),
@@ -344,25 +333,20 @@ CREATE TABLE alerte (
     CONSTRAINT ck_alerte_contenu CHECK (
         (code_type_alerte = 'budget_atteint'
             AND id_categorie IS NOT NULL AND mois_alerte IS NOT NULL AND seuil_alerte IS NOT NULL
-            AND id_sac IS NULL AND id_connexion IS NULL)
+            AND id_connexion IS NULL)
         OR (code_type_alerte = 'nouvelle_suggestion'
             AND mois_alerte IS NOT NULL
-            AND id_categorie IS NULL AND seuil_alerte IS NULL AND id_sac IS NULL AND id_connexion IS NULL)
-        OR (code_type_alerte = 'objectif_sac_atteint'
-            AND id_sac IS NOT NULL
-            AND id_categorie IS NULL AND mois_alerte IS NULL AND seuil_alerte IS NULL AND id_connexion IS NULL)
+            AND id_categorie IS NULL AND seuil_alerte IS NULL AND id_connexion IS NULL)
         OR (code_type_alerte = 'autorisation_bancaire'
             AND id_connexion IS NOT NULL
-            AND id_categorie IS NULL AND mois_alerte IS NULL AND seuil_alerte IS NULL AND id_sac IS NULL))
+            AND id_categorie IS NULL AND mois_alerte IS NULL AND seuil_alerte IS NULL))
 );
 
--- Une alerte ne part qu'une fois : par catégorie, mois et seuil ; par utilisateur et par mois ; par sac ; par connexion.
+-- Une alerte ne part qu'une fois : par catégorie, mois et seuil ; par utilisateur et par mois ; par connexion.
 CREATE UNIQUE INDEX ux_alerte_budget ON alerte (id_categorie, mois_alerte, seuil_alerte)
     WHERE code_type_alerte = 'budget_atteint';
 CREATE UNIQUE INDEX ux_alerte_suggestion ON alerte (id_utilisateur, mois_alerte)
     WHERE code_type_alerte = 'nouvelle_suggestion';
-CREATE UNIQUE INDEX ux_alerte_sac ON alerte (id_sac)
-    WHERE code_type_alerte = 'objectif_sac_atteint';
 CREATE UNIQUE INDEX ux_alerte_autorisation ON alerte (id_connexion)
     WHERE code_type_alerte = 'autorisation_bancaire';
 
@@ -443,14 +427,10 @@ CREATE INDEX ix_categorie_utilisateur ON categorie (id_utilisateur);
 CREATE INDEX ix_transaction_compte_date ON transaction (id_compte, date_transaction);
 CREATE INDEX ix_transaction_categorie ON transaction (id_categorie);
 CREATE INDEX ix_regle_categorie ON regle_classement (id_categorie);
-CREATE INDEX ix_sac_utilisateur ON sac (id_utilisateur);
 CREATE INDEX ix_suggestion_utilisateur ON suggestion (id_utilisateur);
 CREATE INDEX ix_suggestion_categorie ON suggestion (id_categorie);
-CREATE INDEX ix_mouvement_depart ON mouvement_sac (id_sac_depart);
-CREATE INDEX ix_mouvement_arrivee ON mouvement_sac (id_sac_arrivee);
 CREATE INDEX ix_alerte_utilisateur ON alerte (id_utilisateur);
 CREATE INDEX ix_alerte_categorie ON alerte (id_categorie);
-CREATE INDEX ix_alerte_sac ON alerte (id_sac);
 CREATE INDEX ix_alerte_connexion ON alerte (id_connexion);
 CREATE INDEX ix_demande_utilisateur ON demande_support (id_utilisateur);
 CREATE INDEX ix_demande_statut_date ON demande_support (statut_demande, date_demande);
@@ -466,12 +446,11 @@ CREATE INDEX ix_autorisation_attente_expiration ON autorisation_attente (date_ex
 CREATE INDEX ix_essai_limite_cle_date ON essai_limite (cle_limite, date_essai);
 CREATE INDEX ix_essai_limite_date ON essai_limite (date_essai);
 
--- 6. Données de référence : les 10 types d'alerte (GR Notif)
+-- 6. Données de référence : les 9 types d'alerte (GR Notif)
 
 INSERT INTO type_alerte (code_type_alerte, libelle_type_alerte, est_desactivable) VALUES
     ('budget_atteint',            'Budget d''une catégorie atteint',             TRUE),
-    ('nouvelle_suggestion',       'Nouvelle suggestion d''épargne',              TRUE),
-    ('objectif_sac_atteint',      'Objectif d''un sac atteint',                  TRUE),
+    ('nouvelle_suggestion',       'Nouvelle stratégie d''économies',             TRUE),
     ('autorisation_bancaire',     'Autorisation bancaire à renouveler',          TRUE),
     ('nouvel_appareil',           'Connexion depuis un nouvel appareil',         FALSE),
     ('compte_bloque',             'Compte bloqué',                               FALSE),
@@ -482,28 +461,8 @@ INSERT INTO type_alerte (code_type_alerte, libelle_type_alerte, est_desactivable
 
 -- 7. Déclencheurs
 
--- GR Sacs : supprimer un sac remet son montant dans l'argent disponible.
--- Ses mouvements avec l'argent disponible disparaissent ; ceux avec un autre sac
--- gardent l'autre sac (ON DELETE SET NULL), dont le solde ne change donc pas.
--- Comme toutes les fonctions de ce script, elle cherche les tables temporaires en dernier et nomme le schéma de chaque
--- table : une table temporaire de l'application ne peut pas prendre la place d'une vraie table.
-CREATE FUNCTION fn_sac_avant_suppression() RETURNS trigger LANGUAGE plpgsql
-    SET search_path = public, pg_temp AS $$
-BEGIN
-    DELETE FROM public.mouvement_sac
-    WHERE (id_sac_depart = OLD.id_sac AND id_sac_arrivee IS NULL)
-       OR (id_sac_arrivee = OLD.id_sac AND id_sac_depart IS NULL);
-    RETURN OLD;
-END;
-$$;
-
-CREATE TRIGGER tg_sac_avant_suppression
-    BEFORE DELETE ON sac
-    FOR EACH ROW EXECUTE FUNCTION fn_sac_avant_suppression();
-
 -- GR Suppression : effacement définitif d'un compte utilisateur.
--- Les mouvements de ses sacs sont supprimés avant les sacs eux-mêmes, et ses
--- événements du journal perdent l'adresse IP (l'identifiant part avec ON DELETE SET NULL).
+-- Ses événements du journal perdent l'adresse IP (l'identifiant part avec ON DELETE SET NULL).
 -- SECURITY DEFINER : la fonction a les droits du propriétaire du script, car l'application
 -- ne peut pas modifier le journal elle-même (section 8). Elle cherche les tables temporaires
 -- en dernier, et nomme le schéma de chaque table : une table temporaire de l'application ne
@@ -511,11 +470,6 @@ CREATE TRIGGER tg_sac_avant_suppression
 CREATE FUNCTION fn_utilisateur_avant_suppression() RETURNS trigger LANGUAGE plpgsql
     SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-    DELETE FROM public.mouvement_sac m
-    USING public.sac s
-    WHERE s.id_utilisateur = OLD.id_utilisateur
-      AND s.id_sac IN (m.id_sac_depart, m.id_sac_arrivee);
-
     UPDATE public.evenement_securite
     SET adresse_ip_evenement = NULL
     WHERE id_utilisateur = OLD.id_utilisateur;

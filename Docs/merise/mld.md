@@ -110,33 +110,23 @@
 | #id_categorie           | FK → CATEGORIE, avec #id_utilisateur    |
 | #id_utilisateur         | FK → UTILISATEUR, celui de la catégorie |
 
-| SAC              | Clé              |
-|------------------|------------------|
-| **id_sac**       | PK               |
-| nom_sac          |                  |
-| montant_objectif |                  |
-| date_objectif    |                  |
-| #id_utilisateur  | FK → UTILISATEUR |
-
 | SUGGESTION             | Clé                                                                 |
 |------------------------|---------------------------------------------------------------------|
 | **id_suggestion**      | PK                                                                  |
 | regle_suggestion       | Unique avec #id_utilisateur et mois_suggestion, sauf le dépassement |
 | mois_suggestion        | Unique avec #id_utilisateur et #id_categorie pour le dépassement    |
 | economie_mensuelle     |                                                                     |
+| montant_reference      |                                                                     |
 | statut_suggestion      |                                                                     |
 | date_statut_suggestion |                                                                     |
 | #id_utilisateur        | FK → UTILISATEUR                                                    |
 | #id_categorie          | FK → CATEGORIE, facultative                                         |
 
-| MOUVEMENT_SAC     | Clé                                  |
-|-------------------|--------------------------------------|
-| **id_mouvement**  | PK                                   |
-| montant_mouvement |                                      |
-| date_mouvement    |                                      |
-| #id_sac_depart    | FK → SAC, facultative                |
-| #id_sac_arrivee   | FK → SAC, facultative                |
-| #id_suggestion    | FK → SUGGESTION, facultative, unique |
+| ECONOMIE_REALISEE  | Clé                 |
+|--------------------|---------------------|
+| **#id_suggestion** | PK, FK → SUGGESTION |
+| **mois_economie**  | PK                  |
+| montant_economie   |                     |
 
 | TYPE_ALERTE          | Clé |
 |----------------------|-----|
@@ -159,7 +149,6 @@
 | #id_utilisateur   | FK → UTILISATEUR                                        |
 | #code_type_alerte | FK → TYPE_ALERTE                                        |
 | #id_categorie     | FK → CATEGORIE, facultative                             |
-| #id_sac           | FK → SAC, facultative, unique                           |
 | #id_connexion     | FK → CONNEXION_BANCAIRE, facultative, unique            |
 
 | DEMANDE_EMAIL         | Clé                                       |
@@ -241,18 +230,14 @@
 | TRANSACTION          | id_categorie            | CATEGORIE          | Oui          | CLASSER      |
 | REGLE_CLASSEMENT     | id_categorie            | CATEGORIE          | Oui          | VISER        |
 | REGLE_CLASSEMENT     | id_utilisateur          | UTILISATEUR        | Oui          | VISER        |
-| SAC                  | id_utilisateur          | UTILISATEUR        | Oui          | DETENIR      |
 | SUGGESTION           | id_utilisateur          | UTILISATEUR        | Oui          | RECEVOIR     |
 | SUGGESTION           | id_categorie            | CATEGORIE          | Non          | PORTER_SUR   |
-| MOUVEMENT_SAC        | id_sac_depart           | SAC                | Non          | DEBITER      |
-| MOUVEMENT_SAC        | id_sac_arrivee          | SAC                | Non          | CREDITER     |
-| MOUVEMENT_SAC        | id_suggestion           | SUGGESTION         | Non (unique) | GENERER      |
+| ECONOMIE_REALISEE    | id_suggestion           | SUGGESTION         | Oui          | MESURER      |
 | PARAMETRER           | id_utilisateur          | UTILISATEUR        | Oui          | PARAMETRER   |
 | PARAMETRER           | code_type_alerte        | TYPE_ALERTE        | Oui          | PARAMETRER   |
 | ALERTE               | id_utilisateur          | UTILISATEUR        | Oui          | PREVENIR     |
 | ALERTE               | code_type_alerte        | TYPE_ALERTE        | Oui          | CORRESPONDRE |
 | ALERTE               | id_categorie            | CATEGORIE          | Non          | SURVEILLER   |
-| ALERTE               | id_sac                  | SAC                | Non (unique) | ATTEINDRE    |
 | ALERTE               | id_connexion            | CONNEXION_BANCAIRE | Non (unique) | RAPPELER     |
 | DEMANDE_EMAIL        | id_utilisateur          | UTILISATEUR        | Non          | ATTENDRE     |
 | DEMANDE_EMAIL        | id_alerte               | ALERTE             | Non (unique) | ANNONCER     |
