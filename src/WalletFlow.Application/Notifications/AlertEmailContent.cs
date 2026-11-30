@@ -17,16 +17,10 @@ public abstract class AlertEmailContent
         public required short Threshold { get; init; }
     }
 
-    // Le calcul du mois propose de nouvelles suggestions d'épargne.
+    // Le calcul du mois propose de nouvelles stratégies d'économies.
     public sealed class NewSuggestions : AlertEmailContent
     {
         public required DateOnly Month { get; init; }
-    }
-
-    // Un sac atteint son objectif.
-    public sealed class BagGoalReached : AlertEmailContent
-    {
-        public required string BagName { get; init; }
     }
 
     // L'autorisation donnée à une banque est à renouveler.

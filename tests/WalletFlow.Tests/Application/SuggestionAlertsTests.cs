@@ -1,13 +1,13 @@
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using static WalletFlow.Tests.Application.SuggestionServices;
 
 namespace WalletFlow.Tests.Application;
 
-// Vérifie l'alerte « nouvelle suggestion » (GR Sacs, DD §9.3) : une seule par mois, quand le calcul du mois propose
-// au moins une suggestion, et le calcul que fait la tâche de fond. Le 5 novembre 2026, le mois évalué est octobre.
+// Vérifie l'alerte « nouvelle stratégie d'économies » (GR Stratégies, DD §9.3) : une seule par mois, quand le calcul du mois
+// propose au moins une stratégie, et le calcul que fait la tâche de fond. Le 5 novembre 2026, le mois évalué est octobre.
 public class SuggestionAlertsTests
 {
     private readonly SuggestionServices services = new SuggestionServices();
@@ -18,18 +18,19 @@ public class SuggestionAlertsTests
         return services.EmailRequests.SavedRequests.Where(request => request.Type == EmailRequestType.Alert).ToList();
     }
 
-    // Donne à l'utilisateur 500 € à la banque, hors de tout sac, et une opération en octobre : la règle de l'argent
-    // disponible propose une suggestion.
-    private void GiveUnallocatedMoney()
+    // Donne à l'utilisateur un octobre connu en entier où il épargne trop peu : 1 000 € reçus le 1er, 950 € dépensés le 2.
+    // La règle de l'épargne propose une stratégie.
+    private void GiveLowSavings()
     {
-        var account = services.AddBankAccount(50_000);
-        services.SaveTransaction(account, "Alimentation", October.AddDays(4), -1_000);
+        var account = services.AddBankAccount(0);
+        services.SaveTransaction(account, "Revenus", October, 100_000);
+        services.SaveTransaction(account, "Logement", October.AddDays(1), -95_000);
     }
 
     [Fact]
     public async Task CalculationThatProposesASuggestionSendsOneAlertForTheMonth()
     {
-        GiveUnallocatedMoney();
+        GiveLowSavings();
 
         await services.CalculateThenListAsync();
 
@@ -46,7 +47,7 @@ public class SuggestionAlertsTests
     [Fact]
     public async Task SecondPassSendsNoOtherAlert()
     {
-        GiveUnallocatedMoney();
+        GiveLowSavings();
         await services.CalculateThenListAsync();
 
         await services.CalculateThenListAsync();
@@ -56,11 +57,11 @@ public class SuggestionAlertsTests
     }
 
     // Un autre calcul du même mois s'enregistre juste avant celui-ci, avec son alerte : celui-ci échoue, relit,
-    // trouve le mois noté, et n'enregistre ni suggestion ni seconde alerte.
+    // trouve le mois noté, et n'enregistre ni stratégie ni seconde alerte.
     [Fact]
     public async Task SimultaneousCalculationOfTheSameMonthSendsOneAlert()
     {
-        GiveUnallocatedMoney();
+        GiveLowSavings();
         var otherAlert = Alert.ForSuggestions(services.UserId, October, services.Now);
         services.Suggestions.OtherRequestBeforeSave = () =>
         {
@@ -75,18 +76,12 @@ public class SuggestionAlertsTests
         Assert.Empty(services.SavedSuggestionsOfUser());
     }
 
-    // Tout l'argent est dans un sac et le mois n'a ni revenu ni historique : le calcul ne propose rien, et rien ne part.
+    // Le mois n'a ni revenu ni historique : le calcul ne propose rien, et rien ne part.
     [Fact]
     public async Task CalculationThatProposesNothingSendsNoAlert()
     {
         var account = services.AddBankAccount(10_000);
         services.SaveTransaction(account, "Alimentation", October.AddDays(4), -1_000);
-        services.Bags.SavedMovements.Add(new BagMovement
-        {
-            AmountInCents = 10_000,
-            MovedAt = services.Now,
-            DestinationBagId = services.SaveBag("Épargne").Id
-        });
 
         await services.CalculateThenListAsync();
 
@@ -96,13 +91,13 @@ public class SuggestionAlertsTests
         Assert.Empty(QueuedAlertEmails());
     }
 
-    // Une suggestion ignorée met sa règle en pause : rien n'est proposé, donc rien n'est annoncé.
+    // Une stratégie ignorée met sa règle en pause : rien n'est proposé, donc rien n'est annoncé.
     [Fact]
     public async Task PausedRuleProposesNothingAndSendsNoAlert()
     {
-        GiveUnallocatedMoney();
+        GiveLowSavings();
         services.SaveSuggestion(
-            SuggestionRule.UnallocatedMoney,
+            SuggestionRule.InsufficientSavings,
             October.AddMonths(-1),
             5_000,
             SuggestionStatus.Ignored,
@@ -113,11 +108,11 @@ public class SuggestionAlertsTests
         Assert.Empty(services.Alerts.SavedAlerts);
     }
 
-    // DD §9.3 : les suggestions sont calculées, mais l'alerte désactivée n'est pas créée.
+    // DD §9.3 : les stratégies sont calculées, mais l'alerte désactivée n'est pas créée.
     [Fact]
     public async Task DisabledSuggestionAlertIsNotCreated()
     {
-        GiveUnallocatedMoney();
+        GiveLowSavings();
         var suggestionType = services.Alerts.SavedTypes.Single(type => type.Kind == AlertKind.NewSuggestion);
         services.Alerts.SavedPreferences.Add(AlertPreference.Create(services.UserId, suggestionType, false));
 
@@ -128,11 +123,11 @@ public class SuggestionAlertsTests
         Assert.Empty(QueuedAlertEmails());
     }
 
-    // Les suggestions, le mois noté, l'alerte et son e-mail partent ensemble, ou rien.
+    // Les stratégies, le mois noté, l'alerte et son e-mail partent ensemble, ou rien.
     [Fact]
     public async Task CalculationIsNotKeptWhenItsAlertCannotBeQueued()
     {
-        GiveUnallocatedMoney();
+        GiveLowSavings();
         services.EmailRequests.IsDown = true;
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => services.CreateCalculation().CalculateAsync(services.UserId, October));
@@ -146,7 +141,7 @@ public class SuggestionAlertsTests
     [Fact]
     public async Task BackgroundCalculationSendsTheAlertWithoutAnyRead()
     {
-        GiveUnallocatedMoney();
+        GiveLowSavings();
         var calculation = services.CreateCalculation();
 
         var dueUsers = await calculation.FindUsersToCalculateAsync(October, null, 100);
@@ -159,16 +154,18 @@ public class SuggestionAlertsTests
         Assert.Single(QueuedAlertEmails());
     }
 
-    // Seuls les comptes confirmés qui ont au moins une opération et un mois à calculer attendent la tâche de fond,
-    // dans l'ordre de leur identifiant, à partir de celui qui suit le dernier lu.
+    // Seuls les comptes confirmés, hors suppression, qui ont au moins une opération et un mois à calculer attendent la tâche
+    // de fond, dans l'ordre de leur identifiant, à partir de celui qui suit le dernier lu.
     [Fact]
     public async Task BackgroundTaskFindsOnlyConfirmedAccountsWithTransactionsInIdOrder()
     {
-        GiveUnallocatedMoney();
+        GiveLowSavings();
         var unconfirmed = AddUser(isEmailConfirmed: false, withTransaction: true);
         AddUser(isEmailConfirmed: true, withTransaction: false);
         var alreadyCalculated = AddUser(isEmailConfirmed: true, withTransaction: true);
         alreadyCalculated.NoteSuggestionMonth(October);
+        var deleting = AddUser(isEmailConfirmed: true, withTransaction: true);
+        deleting.RequestDeletion(services.Now);
         var other = AddUser(isEmailConfirmed: true, withTransaction: true);
         var calculation = services.CreateCalculation();
 
@@ -181,30 +178,14 @@ public class SuggestionAlertsTests
         Assert.Equal(expected.Skip(1).ToList(), afterFirst);
         Assert.Equal(expected.Take(1).ToList(), firstOnly);
         Assert.DoesNotContain(unconfirmed.Id, dueUsers);
-    }
-
-    // Un sac qui atteint son objectif grâce à une suggestion acceptée envoie son alerte avec le mouvement.
-    [Fact]
-    public async Task AcceptedSuggestionThatReachesAGoalSendsTheBagAlert()
-    {
-        services.AddBankAccount(100_000);
-        var bag = services.SaveBag("Épargne");
-        bag.ReplaceGoal(30_000, null, UsersCalendar.FindToday(services.Bank.Clock.GetUtcNow()));
-        var suggestion = services.SaveSuggestion(SuggestionRule.UnallocatedMoney, October, 30_000);
-
-        await services.CreateAcceptance().AcceptAsync(services.UserId, suggestion.Id, bag.Id, 30_000);
-
-        var alert = Assert.Single(services.Alerts.SavedAlerts);
-        Assert.Equal(AlertKind.BagGoalReached, alert.Kind);
-        Assert.Equal(bag.Id, alert.BagId);
-        Assert.Single(QueuedAlertEmails());
+        Assert.DoesNotContain(deleting.Id, dueUsers);
     }
 
     // Garde un autre compte, avec une opération d'octobre si le test le demande.
     private User AddUser(bool isEmailConfirmed, bool withTransaction)
     {
         var user = new User { Email = Guid.NewGuid().ToString("N") + "@exemple.test", PasswordHash = "empreinte-de-test", IsEmailConfirmed = isEmailConfirmed };
-        services.Bags.SavedUsers.Add(user);
+        services.Suggestions.SavedUsers.Add(user);
         services.Bank.Categories.SavedCategories.AddRange(DefaultCategories.CreateForUser(user.Id));
 
         if (withTransaction)

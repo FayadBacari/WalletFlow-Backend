@@ -1,7 +1,6 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using WalletFlow.Application.Security;
-using WalletFlow.Domain.BagsAndSuggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 
 namespace WalletFlow.Api.Configuration;
@@ -25,9 +24,6 @@ public static class RetryDelays
 
     // Demandes de support d'un utilisateur : 10 sur 24 heures glissantes.
     public static readonly TimeSpan SupportRequests = SupportRules.RequestDay;
-
-    // Déplacements d'argent, ceux des suggestions acceptées compris : 1 000 sur 24 heures glissantes.
-    public static readonly TimeSpan BagMovements = BagRules.MovementDay;
 
     // Écrit un délai en secondes entières, arrondi au-dessus : réessayer au moment annoncé n'est jamais trop tôt.
     public static string InSeconds(TimeSpan delay)

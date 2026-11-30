@@ -1,12 +1,11 @@
 namespace WalletFlow.Domain.NotificationsAndSupport;
 
-// Les 10 types d'alerte (code_type_alerte, DD §9.1). L'utilisateur peut désactiver les quatre premiers,
+// Les 9 types d'alerte (code_type_alerte, DD §9.1). L'utilisateur peut désactiver les trois premiers,
 // jamais les six alertes de sécurité (GR Notif).
 public enum AlertKind
 {
     BudgetReached,            // budget_atteint
-    NewSuggestion,            // nouvelle_suggestion
-    BagGoalReached,           // objectif_sac_atteint
+    NewSuggestion,            // nouvelle_suggestion : une nouvelle stratégie d'économies
     BankAuthorizationToRenew, // autorisation_bancaire
     NewDevice,                // nouvel_appareil
     AccountLocked,            // compte_bloque

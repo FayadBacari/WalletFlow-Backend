@@ -1,6 +1,5 @@
 using WalletFlow.Api.Configuration;
 using WalletFlow.Application.Security;
-using WalletFlow.Domain.BagsAndSuggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 
 namespace WalletFlow.Tests.Api;
@@ -20,7 +19,6 @@ public class RetryDelaysTests
         Assert.Equal(AttemptLimits.BankUpdatePerUser.Window, RetryDelays.BankUpdate);
         Assert.Equal(AttemptLimits.PasswordCheckPerAccount.Window, RetryDelays.PasswordChecks);
         Assert.Equal(SupportRules.RequestDay, RetryDelays.SupportRequests);
-        Assert.Equal(BagRules.MovementDay, RetryDelays.BagMovements);
     }
 
     // Un délai s'écrit en secondes entières, arrondies au-dessus, et jamais sous 1 seconde.

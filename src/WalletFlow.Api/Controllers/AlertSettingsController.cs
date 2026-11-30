@@ -23,7 +23,7 @@ public class AlertSettingsController : ControllerBase
         this.settingsService = settingsService;
     }
 
-    // GET api/alert-settings : le canal et les 10 types d'alerte, avec le choix de l'utilisateur. Ce sont des données
+    // GET api/alert-settings : le canal et les 9 types d'alerte, avec le choix de l'utilisateur. Ce sont des données
     // personnelles : aucun navigateur ni intermédiaire ne doit les garder.
     [HttpGet]
     [ProducesResponseType<AlertSettingsResponse>(StatusCodes.Status200OK)]

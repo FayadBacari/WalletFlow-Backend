@@ -31,7 +31,7 @@ public class SupportRequestRepositoryTests
         var account = await SaveAccountAsync(databaseContext, "test-support-lecture@exemple.test");
         var otherAccount = await SaveAccountAsync(databaseContext, "test-support-lecture-autre@exemple.test");
         var repository = new SupportRequestRepository(databaseContext);
-        var request = SupportRequest.FromUser(account.Id, "Bonjour,\nmon sac a disparu.", Now);
+        var request = SupportRequest.FromUser(account.Id, "Bonjour,\nma stratégie a disparu.", Now);
         var visitorRequest = SupportRequest.FromVisitor("visiteur@exemple.test", "Bonjour", Now);
         repository.PrepareRequest(request);
         repository.PrepareRequest(visitorRequest);
@@ -42,7 +42,7 @@ public class SupportRequestRepositoryTests
 
         Assert.NotNull(details);
         Assert.Equal(
-            (request.Id, Now, SupportRequestStatus.Sent, "Bonjour,\nmon sac a disparu."),
+            (request.Id, Now, SupportRequestStatus.Sent, "Bonjour,\nma stratégie a disparu."),
             (details.Id, details.SentAt, details.Status, details.Message));
         Assert.Empty(details.Responses);
         Assert.Null(await repository.FindUserRequestAsync(otherAccount.Id, request.Id));
@@ -157,10 +157,10 @@ public class SupportRequestRepositoryTests
     }
 
     // Le verrou du support fait passer les demandes d'un utilisateur une par une (GR Admin) : une autre demande passée entre la
-    // lecture du verrou et l'enregistrement fait échouer celle-ci. Les sacs du même utilisateur ont leur propre verrou, qui ne la
-    // gêne pas.
+    // lecture du verrou et l'enregistrement fait échouer celle-ci. Les stratégies du même utilisateur ont leur propre verrou, qui
+    // ne la gêne pas.
     [Fact]
-    public async Task SupportLockStopsASecondRequestButNotABagWrite()
+    public async Task SupportLockStopsASecondRequestButNotAStrategyWrite()
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
@@ -176,7 +176,7 @@ public class SupportRequestRepositoryTests
         Assert.True(await second.ReadSupportLockAsync(account.Id));
         await WriteAsAnotherRequestAsync(databaseContext, async () =>
             await databaseContext.Database.ExecuteSqlInterpolatedAsync(
-                $"INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES ({account.Id}, 'sacs')"));
+                $"INSERT INTO verrou_utilisateur (id_utilisateur, domaine_verrou) VALUES ({account.Id}, 'strategies')"));
         second.PrepareRequest(SupportRequest.FromUser(account.Id, "Deuxième demande", Now));
         second.PrepareSupportLockCheck(account.Id);
         Assert.True(await TrySaveChangesAsync(databaseContext));

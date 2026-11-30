@@ -240,7 +240,7 @@ public class User
         lockoutEndsAt = null;
     }
 
-    // Note que les suggestions de ce mois sont calculées : elles ne le seront plus (GR Sacs). Le mois est un premier jour de mois,
+    // Note que les stratégies de ce mois sont calculées : elles ne le seront plus (GR Stratégies). Le mois est un premier jour de mois,
     // après le dernier mois noté : un autre jour, ou un retour en arrière, est refusé.
     public void NoteSuggestionMonth(DateOnly month)
     {

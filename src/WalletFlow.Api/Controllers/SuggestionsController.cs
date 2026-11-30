@@ -9,9 +9,10 @@ using WalletFlow.Application.Suggestions;
 
 namespace WalletFlow.Api.Controllers;
 
-// Suggestions d'épargne de l'utilisateur connecté : la liste avec les économies réalisées, l'acceptation et l'ignorance (GR Sacs).
+// Stratégies d'économies de l'utilisateur connecté (nom technique : suggestions) : la liste avec les économies réalisées,
+// l'acceptation et l'ignorance (GR Stratégies).
 // Ces routes demandent une session, que [Authorize] redit, et le jeton anti-CSRF, comme toute route
-// (voir Program.cs). La suggestion d'un autre utilisateur répond 404, comme une adresse qui n'existe pas (SS §4).
+// (voir Program.cs). La stratégie d'un autre utilisateur répond 404, comme une adresse qui n'existe pas (SS §4).
 [ApiController]
 [Route("api/suggestions")]
 [Authorize]
@@ -22,7 +23,7 @@ public class SuggestionsController : ControllerBase
     private readonly SuggestionDismissalService dismissalService;
     private readonly ForeignAccessJournalService foreignAccessJournal;
 
-    // Reçoit les cas d'utilisation des suggestions.
+    // Reçoit les cas d'utilisation des stratégies.
     public SuggestionsController(
         SuggestionListService listService,
         SuggestionAcceptanceService acceptanceService,
@@ -35,7 +36,7 @@ public class SuggestionsController : ControllerBase
         this.foreignAccessJournal = foreignAccessJournal;
     }
 
-    // GET api/suggestions : les suggestions du dernier mois complet et ce que l'utilisateur a économisé. La tâche horaire les
+    // GET api/suggestions : les stratégies du dernier mois complet et ce que l'utilisateur a économisé. La tâche horaire les
     // calcule à partir du 5 : la lecture ne change rien (SS §6). Ce sont des données financières : aucun navigateur ni
     // intermédiaire ne doit les garder.
     [HttpGet]
@@ -51,16 +52,18 @@ public class SuggestionsController : ControllerBase
                 view.Month,
                 view.CategoryId,
                 view.CategoryName,
-                view.MonthlySavingsInCents))
+                view.MonthlySavingsInCents,
+                view.ProposedBudgetInCents))
             .ToList();
 
         return Ok(new SuggestionListResponse(list.Month, suggestions, list.SavedInCents));
     }
 
-    // POST api/suggestions/{id}/accept : place le montant choisi dans le sac choisi, et accepte la suggestion.
+    // POST api/suggestions/{id}/accept : accepte la stratégie et, si l'utilisateur le demande, fixe le budget mensuel de sa
+    // catégorie au budget proposé. Les deux changent ensemble, ou rien.
     [HttpPost("{suggestionId:guid}/accept")]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumSuggestionRequestBytes)]
-    [ProducesResponseType<BagMovementResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<SuggestionAcceptanceResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Accept(Guid suggestionId, SuggestionAcceptanceRequest request, CancellationToken cancellationToken = default)
@@ -68,21 +71,12 @@ public class SuggestionsController : ControllerBase
         var result = await acceptanceService.AcceptAsync(
             SessionClaims.ReadUserId(User),
             suggestionId,
-            request.BagId,
-            request.AmountInCents,
+            request.SetBudget,
             cancellationToken);
 
         if (result is SuggestionAcceptanceResult.Accepted accepted)
         {
-            var movement = accepted.Movement;
-            var response = new BagMovementResponse(
-                movement.Id,
-                movement.MovedAt,
-                movement.AmountInCents,
-                movement.SourceBagId,
-                movement.DestinationBagId);
-
-            return StatusCode(StatusCodes.Status201Created, response);
+            return Ok(new SuggestionAcceptanceResponse(accepted.BudgetInCents));
         }
 
         if (result is SuggestionAcceptanceResult.NotFound)
@@ -92,37 +86,20 @@ public class SuggestionsController : ControllerBase
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
-        if (result is SuggestionAcceptanceResult.BagNotFound)
-        {
-            await RecordForeignAccessAsync(OwnedResource.Bag, request.BagId);
-
-            return Problem(statusCode: StatusCodes.Status404NotFound);
-        }
-
         if (result is SuggestionAcceptanceResult.AlreadyAnswered)
         {
             return Problem(statusCode: StatusCodes.Status409Conflict, title: ErrorMessages.SuggestionAlreadyAnswered);
         }
 
-        if (result is SuggestionAcceptanceResult.AmountBreaksRules)
+        if (result is SuggestionAcceptanceResult.NoProposedBudget)
         {
-            return AnswerFieldRefused(nameof(SuggestionAcceptanceRequest.AmountInCents), ErrorMessages.SuggestionAmountBreaksRules);
+            return AnswerFieldRefused(nameof(SuggestionAcceptanceRequest.SetBudget), ErrorMessages.StrategyWithoutBudget);
         }
 
-        if (result is SuggestionAcceptanceResult.AvailableMoneyTooLow)
-        {
-            return AnswerFieldRefused(nameof(SuggestionAcceptanceRequest.AmountInCents), ErrorMessages.AvailableMoneyTooLow);
-        }
-
-        if (result is SuggestionAcceptanceResult.TooManyMovements)
-        {
-            return this.AnswerTooManyRequests(RetryDelays.BagMovements);
-        }
-
-        return Problem(statusCode: StatusCodes.Status409Conflict, title: ErrorMessages.BagsChangedMeanwhile);
+        return Problem(statusCode: StatusCodes.Status409Conflict, title: ErrorMessages.StrategiesChangedMeanwhile);
     }
 
-    // POST api/suggestions/{id}/ignore : ignore la suggestion. Sa règle ne propose plus rien pendant 30 jours.
+    // POST api/suggestions/{id}/ignore : ignore la stratégie. Sa règle ne propose plus rien pendant 30 jours.
     [HttpPost("{suggestionId:guid}/ignore")]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumSuggestionRequestBytes)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -149,7 +126,7 @@ public class SuggestionsController : ControllerBase
             return Problem(statusCode: StatusCodes.Status409Conflict, title: ErrorMessages.SuggestionAlreadyAnswered);
         }
 
-        return Problem(statusCode: StatusCodes.Status409Conflict, title: ErrorMessages.BagsChangedMeanwhile);
+        return Problem(statusCode: StatusCodes.Status409Conflict, title: ErrorMessages.StrategiesChangedMeanwhile);
     }
 
     // Note au journal si la ressource visée est à un autre utilisateur (SS §11). La réponse reste la même dans tous les cas.

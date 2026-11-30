@@ -1,11 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence.DatabaseCodes;
 
-namespace WalletFlow.Infrastructure.Persistence.TableConfigurations.BagsAndSuggestions;
+namespace WalletFlow.Infrastructure.Persistence.TableConfigurations.Suggestions;
 
 // Relie l'entité SavingsSuggestion à la table suggestion du script SQL.
 public class SavingsSuggestionTableConfiguration : IEntityTypeConfiguration<SavingsSuggestion>
@@ -28,6 +28,7 @@ public class SavingsSuggestionTableConfiguration : IEntityTypeConfiguration<Savi
         builder.Property(nameof(SavingsSuggestion.StatusChangedAt)).HasColumnName("date_statut_suggestion");
         builder.Property(nameof(SavingsSuggestion.UserId)).HasColumnName("id_utilisateur");
         builder.Property(nameof(SavingsSuggestion.CategoryId)).HasColumnName("id_categorie");
+        builder.Property(nameof(SavingsSuggestion.ReferenceInCents)).HasColumnName("montant_reference");
 
         // Une suggestion appartient à un utilisateur et disparaît avec lui (ON DELETE CASCADE).
         builder.HasOne<User>().WithMany()

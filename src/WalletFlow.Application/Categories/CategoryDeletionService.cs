@@ -3,8 +3,8 @@ using WalletFlow.Application.Notifications;
 namespace WalletFlow.Application.Categories;
 
 // Cas d'utilisation : l'utilisateur connecté supprime une de ses catégories, sauf « Autres » (GR Dépenses).
-// Ses transactions passent dans « Autres », ses règles disparaissent, ses suggestions sans réponse sont retirées,
-// et ses suggestions acceptées restent sans catégorie, pour que les économies réalisées restent comptées (GR Sacs, MPD §1.3).
+// Ses transactions passent dans « Autres », ses règles disparaissent, ses stratégies sans réponse sont retirées,
+// et ses stratégies acceptées restent sans catégorie, pour que les économies réalisées restent comptées (GR Stratégies, MPD §1.3).
 // Ses alertes partent avec elle. Les dépenses du mois d'« Autres » changent : ses seuils de budget sont vérifiés juste après.
 public class CategoryDeletionService
 {

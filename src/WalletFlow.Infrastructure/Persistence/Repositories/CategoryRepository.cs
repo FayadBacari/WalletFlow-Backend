@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using WalletFlow.Application.Categories;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
@@ -115,7 +115,7 @@ public class CategoryRepository : ICategoryRepository
     // ajoutée au même instant ne peut plus la viser. Puis déplace dans « Autres » les transactions qui la visaient.
     // La clé étrangère est différée (MPD §1.3) : elle n'est vérifiée qu'à la fin, quand tout est déjà dans « Autres ».
     // Les règles de la catégorie disparaissent avec elle (ON DELETE CASCADE), ses suggestions restent sans catégorie (SET NULL).
-    // Ses suggestions sans réponse sont ensuite retirées (GR Sacs) : celles d'un dépassement encore proposées et sans catégorie.
+    // Ses suggestions sans réponse sont ensuite retirées (GR Stratégies) : celles d'un dépassement encore proposées et sans catégorie.
     // Ses suggestions acceptées restent, pour que les économies déjà réalisées restent comptées.
     private async Task<bool> DeleteThenMoveTransactionsAsync(Guid userId, Guid categoryId, CancellationToken cancellationToken = default)
     {

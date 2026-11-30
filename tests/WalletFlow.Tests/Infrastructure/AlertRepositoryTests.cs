@@ -1,9 +1,7 @@
 using Microsoft.EntityFrameworkCore;
-using WalletFlow.Application.Bags;
 using WalletFlow.Application.Emails;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence;
@@ -24,32 +22,27 @@ public class AlertRepositoryTests
     private static readonly DateOnly October = new DateOnly(2026, 10, 1);
     private static readonly DateOnly November = new DateOnly(2026, 11, 1);
 
-    // Ce que les alertes d'un compte de test visent : sa catégorie « Loisirs », un sac et une connexion bancaire.
-    private sealed record AlertTargets(User Account, Category Category, Bag Bag, BankConnection Connection);
+    // Ce que les alertes d'un compte de test visent : sa catégorie « Loisirs » et une connexion bancaire.
+    private sealed record AlertTargets(User Account, Category Category, BankConnection Connection);
 
-    // Enregistre un compte avec ses catégories, un sac et une connexion, puis oublie les objets gardés en mémoire.
+    // Enregistre un compte avec ses catégories et une connexion, puis oublie les objets gardés en mémoire.
     private static async Task<AlertTargets> SaveTargetsAsync(WalletFlowDatabaseContext databaseContext, string email)
     {
         var account = await SaveAccountAsync(databaseContext, email);
         var category = await databaseContext.Categories.AsNoTracking()
             .SingleAsync(saved => saved.UserId == account.Id && saved.Name == "Loisirs");
-        var bag = new Bag { Name = "Vacances", UserId = account.Id };
-        databaseContext.Bags.Add(bag);
-        await databaseContext.SaveChangesAsync();
-        databaseContext.ChangeTracker.Clear();
         var (connection, _) = await SaveConnectionAsync(databaseContext, account.Id, "stable-" + Guid.NewGuid().ToString("N"));
 
-        return new AlertTargets(account, category, bag, connection);
+        return new AlertTargets(account, category, connection);
     }
 
-    // Les quatre alertes d'un compte, une de chaque type.
+    // Les trois alertes d'un compte qu'on peut désactiver, une de chaque type.
     private static List<Alert> CreateOneAlertOfEachKind(AlertTargets targets)
     {
         return new List<Alert>
         {
             Alert.ForBudget(targets.Account.Id, targets.Category.Id, November, 80, Now),
             Alert.ForSuggestions(targets.Account.Id, October, Now),
-            Alert.ForBagGoal(targets.Account.Id, targets.Bag.Id, Now),
             Alert.ForBankAuthorization(targets.Account.Id, targets.Connection.Id, Now)
         };
     }
@@ -76,10 +69,10 @@ public class AlertRepositoryTests
             .SingleAsync();
     }
 
-    // Le type de chaque alerte a le code de la table type_alerte, que remplit le script, et seuls les quatre premiers
+    // Le type de chaque alerte a le code de la table type_alerte, que remplit le script, et seuls les trois premiers
     // peuvent être désactivés.
     [Fact]
-    public async Task TypesAreTheTenOfTheScriptWithTheirRule()
+    public async Task TypesAreTheNineOfTheScriptWithTheirRule()
     {
         await using var databaseContext = CreateDatabaseContext();
 
@@ -87,9 +80,11 @@ public class AlertRepositoryTests
 
         Assert.Equal(Enum.GetValues<AlertKind>().ToHashSet(), types.Select(type => type.Kind).ToHashSet());
         Assert.Equal(
-            new HashSet<AlertKind> { AlertKind.BudgetReached, AlertKind.NewSuggestion, AlertKind.BagGoalReached, AlertKind.BankAuthorizationToRenew },
+            new HashSet<AlertKind> { AlertKind.BudgetReached, AlertKind.NewSuggestion, AlertKind.BankAuthorizationToRenew },
             types.Where(type => type.CanBeDisabled).Select(type => type.Kind).ToHashSet());
+        Assert.Equal(9, types.Count);
         Assert.Equal("Autorisation bancaire à renouveler", types.Single(type => type.Kind == AlertKind.BankAuthorizationToRenew).Label);
+        Assert.Equal("Nouvelle stratégie d'économies", types.Single(type => type.Kind == AlertKind.NewSuggestion).Label);
     }
 
     // Chaque alerte est enregistrée avec son code et son e-mail, puis retrouvée par la recherche de son type,
@@ -111,11 +106,10 @@ public class AlertRepositoryTests
             codes.Add(await ReadKindCodeAsync(databaseContext, alert.Id));
         }
 
-        Assert.Equal(new List<string> { "budget_atteint", "nouvelle_suggestion", "objectif_sac_atteint", "autorisation_bancaire" }, codes);
+        Assert.Equal(new List<string> { "budget_atteint", "nouvelle_suggestion", "autorisation_bancaire" }, codes);
         Assert.Equal(alerts[0].Id, Assert.Single(await repository.FindBudgetAlertsAsync(targets.Account.Id, November)).Id);
         Assert.Empty(await repository.FindBudgetAlertsAsync(targets.Account.Id, October));
-        Assert.Equal(alerts[2].Id, (await repository.FindBagAlertAsync(targets.Bag.Id))?.Id);
-        Assert.Equal(alerts[3].Id, (await repository.FindConnectionAlertAsync(targets.Connection.Id))?.Id);
+        Assert.Equal(alerts[2].Id, (await repository.FindConnectionAlertAsync(targets.Connection.Id))?.Id);
 
         var emails = await databaseContext.EmailRequests.AsNoTracking().Where(request => request.UserId == targets.Account.Id).ToListAsync();
         Assert.Equal(alerts.Select(alert => (Guid?)alert.Id).ToHashSet(), emails.Select(email => email.AlertId).ToHashSet());
@@ -124,8 +118,7 @@ public class AlertRepositoryTests
         var budget = Assert.IsType<AlertEmailContent.BudgetReached>(await repository.ReadEmailContentAsync(alerts[0].Id));
         Assert.Equal(("Loisirs", November, (short)80), (budget.CategoryName, budget.Month, budget.Threshold));
         Assert.Equal(October, Assert.IsType<AlertEmailContent.NewSuggestions>(await repository.ReadEmailContentAsync(alerts[1].Id)).Month);
-        Assert.Equal("Vacances", Assert.IsType<AlertEmailContent.BagGoalReached>(await repository.ReadEmailContentAsync(alerts[2].Id)).BagName);
-        var authorization = Assert.IsType<AlertEmailContent.BankAuthorizationToRenew>(await repository.ReadEmailContentAsync(alerts[3].Id));
+        var authorization = Assert.IsType<AlertEmailContent.BankAuthorizationToRenew>(await repository.ReadEmailContentAsync(alerts[2].Id));
         Assert.Equal(("Banque de test", targets.Connection.AuthorizationExpiresAt), (authorization.BankName, authorization.AuthorizationExpiresAt));
         Assert.Null(await repository.ReadEmailContentAsync(Guid.NewGuid()));
     }
@@ -147,7 +140,7 @@ public class AlertRepositoryTests
             Assert.False(await TrySaveChangesAsync(databaseContext));
         }
 
-        Assert.Equal(4, await databaseContext.Alerts.CountAsync(alert => alert.UserId == targets.Account.Id));
+        Assert.Equal(3, await databaseContext.Alerts.CountAsync(alert => alert.UserId == targets.Account.Id));
     }
 
     // Le seuil de 100 % du même mois, ou le même seuil d'un autre mois, est une autre alerte.
@@ -167,7 +160,7 @@ public class AlertRepositoryTests
         Assert.Equal(3, await databaseContext.Alerts.CountAsync(alert => alert.UserId == targets.Account.Id));
     }
 
-    // Une catégorie, un sac ou une connexion supprimé par une autre requête juste avant : l'alerte qui le vise est un conflit,
+    // Une catégorie ou une connexion supprimée par une autre requête juste avant : l'alerte qui la vise est un conflit,
     // et le passage suivant ne la prépare plus.
     [Fact]
     public async Task AlertForATargetDeletedMeanwhileIsAConflict()
@@ -177,7 +170,6 @@ public class AlertRepositoryTests
         var targets = await SaveTargetsAsync(databaseContext, "test-alertes-cible@exemple.test");
         var repository = new AlertRepository(databaseContext);
         await databaseContext.Categories.Where(category => category.Id == targets.Category.Id).ExecuteDeleteAsync();
-        await databaseContext.Bags.Where(bag => bag.Id == targets.Bag.Id).ExecuteDeleteAsync();
         await databaseContext.BankConnections.Where(connection => connection.Id == targets.Connection.Id).ExecuteDeleteAsync();
 
         foreach (var alert in CreateOneAlertOfEachKind(targets).Where(alert => alert.Kind != AlertKind.NewSuggestion))
@@ -215,21 +207,21 @@ public class AlertRepositoryTests
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
         var account = await SaveConfirmedAccountAsync(databaseContext, "test-alertes-changer@exemple.test");
         var repository = new AlertRepository(databaseContext);
-        var bagType = (await repository.FindTypesAsync()).Single(type => type.Kind == AlertKind.BagGoalReached);
-        repository.PreparePreference(AlertPreference.Create(account.Id, bagType, false));
+        var strategyType = (await repository.FindTypesAsync()).Single(type => type.Kind == AlertKind.NewSuggestion);
+        repository.PreparePreference(AlertPreference.Create(account.Id, strategyType, false));
         Assert.True(await TrySaveChangesAsync(databaseContext));
         databaseContext.ChangeTracker.Clear();
 
-        Assert.False(await repository.IsEnabledAsync(account.Id, AlertKind.BagGoalReached));
+        Assert.False(await repository.IsEnabledAsync(account.Id, AlertKind.NewSuggestion));
         Assert.True(await repository.IsEnabledAsync(account.Id, AlertKind.BudgetReached));
-        Assert.True(await repository.IsEnabledAsync(Guid.NewGuid(), AlertKind.BagGoalReached));
+        Assert.True(await repository.IsEnabledAsync(Guid.NewGuid(), AlertKind.NewSuggestion));
 
-        var preference = await repository.FindPreferenceAsync(account.Id, AlertKind.BagGoalReached);
+        var preference = await repository.FindPreferenceAsync(account.Id, AlertKind.NewSuggestion);
         Assert.NotNull(preference);
-        preference.Switch(bagType, true);
+        preference.Switch(strategyType, true);
         Assert.True(await TrySaveChangesAsync(databaseContext));
 
-        Assert.True(await repository.IsEnabledAsync(account.Id, AlertKind.BagGoalReached));
+        Assert.True(await repository.IsEnabledAsync(account.Id, AlertKind.NewSuggestion));
         Assert.True(Assert.Single(await repository.FindPreferencesAsync(account.Id)).IsEnabled);
     }
 
@@ -279,8 +271,8 @@ public class AlertRepositoryTests
         Assert.DoesNotContain(ofUserWhoDisabledIt.Id, connectionIds);
     }
 
-    // SS §7 : les alertes de budget et de suggestion d'avant le premier mois gardé sont effacées, avec leur e-mail s'il
-    // attend encore. Les autres restent, comme celles d'un sac ou d'une connexion.
+    // SS §7 : les alertes de budget et de stratégie d'avant le premier mois gardé sont effacées, avec leur e-mail s'il
+    // attend encore. Les autres restent, comme celle d'une connexion.
     [Fact]
     public async Task OldMonthAlertsAreErasedWithTheirWaitingEmail()
     {
@@ -290,21 +282,20 @@ public class AlertRepositoryTests
         var oldBudget = Alert.ForBudget(targets.Account.Id, targets.Category.Id, August, 80, Now);
         var oldSuggestion = Alert.ForSuggestions(targets.Account.Id, August, Now);
         var keptBudget = Alert.ForBudget(targets.Account.Id, targets.Category.Id, September, 100, Now);
-        var bagAlert = Alert.ForBagGoal(targets.Account.Id, targets.Bag.Id, Now);
         var connectionAlert = Alert.ForBankAuthorization(targets.Account.Id, targets.Connection.Id, Now);
-        await SaveWithEmailsAsync(databaseContext, oldBudget, oldSuggestion, keptBudget, bagAlert, connectionAlert);
+        await SaveWithEmailsAsync(databaseContext, oldBudget, oldSuggestion, keptBudget, connectionAlert);
 
         var deletedCount = await new AlertRepository(databaseContext).DeleteMonthAlertsBeforeAsync(September);
 
         var keptIds = await databaseContext.Alerts.Where(alert => alert.UserId == targets.Account.Id).Select(alert => alert.Id).ToListAsync();
         Assert.True(deletedCount >= 2);
-        Assert.Equal(new HashSet<Guid> { keptBudget.Id, bagAlert.Id, connectionAlert.Id }, keptIds.ToHashSet());
+        Assert.Equal(new HashSet<Guid> { keptBudget.Id, connectionAlert.Id }, keptIds.ToHashSet());
         Assert.False(await databaseContext.EmailRequests.AnyAsync(request => request.AlertId == oldBudget.Id || request.AlertId == oldSuggestion.Id));
-        Assert.Equal(3, await databaseContext.EmailRequests.CountAsync(request => request.UserId == targets.Account.Id));
+        Assert.Equal(2, await databaseContext.EmailRequests.CountAsync(request => request.UserId == targets.Account.Id));
     }
 
     // Une alerte part avec ce qu'elle vise, et son e-mail avec elle (ON DELETE CASCADE) : rien ne part plus pour
-    // un sac supprimé, une catégorie supprimée ou une banque déconnectée.
+    // une catégorie supprimée ou une banque déconnectée.
     [Fact]
     public async Task AlertLeavesWithItsTargetAndItsWaitingEmail()
     {
@@ -313,10 +304,6 @@ public class AlertRepositoryTests
         var targets = await SaveTargetsAsync(databaseContext, "test-alertes-cascade@exemple.test");
         await SaveWithEmailsAsync(databaseContext, CreateOneAlertOfEachKind(targets).ToArray());
 
-        var bagRepository = new BagRepository(databaseContext);
-        bagRepository.PrepareDeletion(Assert.IsType<Bag>(await bagRepository.FindAsync(targets.Account.Id, targets.Bag.Id)));
-        Assert.True(await TrySaveChangesAsync(databaseContext));
-        databaseContext.ChangeTracker.Clear();
         Assert.True(await new CategoryRepository(databaseContext).DeleteAsync(targets.Account.Id, targets.Category.Id));
         Assert.True(await new BankConnectionRepository(databaseContext)
             .DeleteAsync(targets.Account.Id, targets.Connection.Id, targets.Connection.ExternalConnectionId));
@@ -324,34 +311,6 @@ public class AlertRepositoryTests
         var kinds = await databaseContext.Alerts.Where(alert => alert.UserId == targets.Account.Id).Select(alert => alert.Kind).ToListAsync();
         Assert.Equal(AlertKind.NewSuggestion, Assert.Single(kinds));
         Assert.Equal(1, await databaseContext.EmailRequests.CountAsync(request => request.UserId == targets.Account.Id));
-    }
-
-    // DD §9.3 : un nouveau montant efface l'alerte de l'ancien. Si le sac l'atteint déjà, une nouvelle alerte prend
-    // aussitôt sa place pour le même sac, dans le même enregistrement : EF Core doit effacer l'ancienne ligne avant
-    // d'écrire la nouvelle, sinon l'index ux_alerte_sac refuserait l'enregistrement à chaque essai.
-    [Fact]
-    public async Task NewGoalAlreadyReachedReplacesTheAlertInOneSave()
-    {
-        await using var databaseContext = CreateDatabaseContext();
-        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var targets = await SaveTargetsAsync(databaseContext, "test-alertes-objectif@exemple.test");
-        var clock = new FakeTimeProvider();
-        var bag = await databaseContext.Bags.SingleAsync(saved => saved.Id == targets.Bag.Id);
-        bag.ReplaceGoal(10_000, null, UsersCalendar.FindToday(clock.GetUtcNow()));
-        databaseContext.BagMovements.Add(new BagMovement { AmountInCents = 10_000, MovedAt = Now, DestinationBagId = bag.Id });
-        await databaseContext.SaveChangesAsync();
-        databaseContext.ChangeTracker.Clear();
-        var firstAlert = Alert.ForBagGoal(targets.Account.Id, bag.Id, Now);
-        await SaveWithEmailsAsync(databaseContext, firstAlert);
-        var goalService = new BagGoalService(new BagRepository(databaseContext), CreateBagGoalAlerts(databaseContext), CreateSavingService(databaseContext), clock);
-
-        var result = await goalService.ReplaceAsync(targets.Account.Id, bag.Id, 8_000, null);
-
-        Assert.IsType<BagGoalResult.Changed>(result);
-        var newAlert = await databaseContext.Alerts.AsNoTracking().SingleAsync(alert => alert.BagId == bag.Id);
-        Assert.NotEqual(firstAlert.Id, newAlert.Id);
-        var email = await databaseContext.EmailRequests.AsNoTracking().SingleAsync(request => request.UserId == targets.Account.Id);
-        Assert.Equal(newAlert.Id, email.AlertId);
     }
 
     // La connexion réécrite avec sa version fait échouer l'enregistrement si une autre requête l'a écrite depuis sa lecture.

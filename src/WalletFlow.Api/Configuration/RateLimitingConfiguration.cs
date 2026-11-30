@@ -63,7 +63,7 @@ public static class RateLimitingConfiguration
     // Lien de changement d'adresse : 10 essais par heure et par adresse IP, en plus des 5 essais par lien.
     public static readonly AttemptLimit EmailChangeLinkLimit = new AttemptLimit(EmailChangeLinkPolicy, 10, TimeSpan.FromHours(1));
 
-    // Recherche d'opérations, graphiques, liste des sacs et historique d'un sac : 60 par minute et par utilisateur, toutes ces
+    // Recherche d'opérations, graphiques et liste des stratégies d'économies : 60 par minute et par utilisateur, toutes ces
     // routes ensemble. Chacune additionne beaucoup de lignes : sans limite, un seul compte pourrait charger la base en boucle.
     public static readonly AttemptLimit CostlyReadLimit = new AttemptLimit(CostlyReadPolicy, 60, TimeSpan.FromMinutes(1));
 

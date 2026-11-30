@@ -39,7 +39,7 @@ public class AlertSettingsServiceTests
     }
 
     [Fact]
-    public async Task SettingsGiveTheTenTypesInListOrderAllEnabledByDefault()
+    public async Task SettingsGiveTheNineTypesInListOrderAllEnabledByDefault()
     {
         var settings = await CreateService().ReadAsync(user.Id);
 
@@ -48,7 +48,7 @@ public class AlertSettingsServiceTests
         Assert.Equal(Enum.GetValues<AlertKind>().ToList(), settings.Alerts.Select(setting => setting.Kind).ToList());
         Assert.All(settings.Alerts, setting => Assert.True(setting.IsEnabled));
         Assert.Equal(
-            new List<bool> { true, true, true, true, false, false, false, false, false, false },
+            new List<bool> { true, true, true, false, false, false, false, false, false },
             settings.Alerts.Select(setting => setting.CanBeDisabled).ToList());
         Assert.Equal("Budget d'une catégorie atteint", settings.Alerts[0].Label);
     }

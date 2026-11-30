@@ -122,18 +122,6 @@ public class DataExportController : ControllerBase
             data.CategorizationRules
                 .Select(rule => new CategorizationRuleInFile(rule.Label, rule.CategoryId))
                 .ToList(),
-            data.Bags
-                .Select(bag => new BagInFile(bag.Id, bag.Name, bag.TargetAmountInCents, bag.TargetDate))
-                .ToList(),
-            data.BagMovements
-                .Select(movement => new BagMovementInFile(
-                    movement.Id,
-                    movement.MovedAt,
-                    movement.AmountInCents,
-                    movement.SourceBagId,
-                    movement.DestinationBagId,
-                    movement.SuggestionId))
-                .ToList(),
             data.Suggestions
                 .Select(suggestion => new SuggestionInFile(
                     suggestion.Id,
@@ -155,7 +143,6 @@ public class DataExportController : ControllerBase
                     alert.Month,
                     alert.Threshold,
                     alert.CategoryId,
-                    alert.BagId,
                     alert.BankConnectionId))
                 .ToList(),
             data.SupportRequests

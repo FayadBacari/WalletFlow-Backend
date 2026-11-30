@@ -37,11 +37,6 @@ public class ResourceOwnershipRepository : IResourceOwnershipRepository
                     .Where(request => request.Id == resourceId)
                     .Select(request => request.UserId)
                     .SingleOrDefaultAsync(cancellationToken);
-            case OwnedResource.Bag:
-                return await databaseContext.Bags.AsNoTracking()
-                    .Where(bag => bag.Id == resourceId)
-                    .Select(bag => (Guid?)bag.UserId)
-                    .SingleOrDefaultAsync(cancellationToken);
             case OwnedResource.BankConnection:
                 return await databaseContext.BankConnections.AsNoTracking()
                     .Where(connection => connection.Id == resourceId)

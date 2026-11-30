@@ -18,8 +18,7 @@ public class CostlyReadRateLimitTests
     // Les routes qui additionnent beaucoup de lignes à chaque appel.
     private static readonly List<string> CostlyRoutes = new List<string>
     {
-        "api/transactions", "api/charts/categories", "api/charts/months", "api/charts/comparison", "api/bags", "api/bags/{bagId:guid}/movements",
-        "api/suggestions"
+        "api/transactions", "api/charts/categories", "api/charts/months", "api/charts/comparison", "api/suggestions"
     };
 
     // Ajoute un compte avec ses catégories, le connecte dans un nouveau navigateur, et renvoie ce navigateur.
@@ -41,7 +40,7 @@ public class CostlyReadRateLimitTests
         using var api = new ApiFactoryWithFakes();
         var client = await LogInAsync(api);
         var otherClient = await LogInAsync(api, OtherUserEmail);
-        var addresses = new List<string> { "/api/bags", "/api/charts/comparison", "/api/transactions", "/api/charts/categories?from=2026-11-01&to=2026-11-30" };
+        var addresses = new List<string> { "/api/suggestions", "/api/charts/comparison", "/api/transactions", "/api/charts/categories?from=2026-11-01&to=2026-11-30" };
 
         for (var readNumber = 0; readNumber < 60; readNumber++)
         {
@@ -53,7 +52,7 @@ public class CostlyReadRateLimitTests
 
         Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
         Assert.Equal("Trop de demandes. Réessaie plus tard.", JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement.GetProperty("title").GetString());
-        Assert.Equal(HttpStatusCode.OK, (await otherClient.GetAsync("/api/bags")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await otherClient.GetAsync("/api/suggestions")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/categories")).StatusCode);
     }
 
@@ -68,10 +67,10 @@ public class CostlyReadRateLimitTests
 
         for (var readNumber = 0; readNumber < 60; readNumber++)
         {
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/bags")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/suggestions")).StatusCode);
         }
 
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await secondSession.GetAsync("/api/bags")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await secondSession.GetAsync("/api/suggestions")).StatusCode);
     }
 
     // Chaque route limitée nomme une limite connue : un nom mal écrit ferait tomber la route en panne au lieu de la limiter.

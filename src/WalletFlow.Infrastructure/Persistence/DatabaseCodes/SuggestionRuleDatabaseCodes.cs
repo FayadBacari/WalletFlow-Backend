@@ -1,4 +1,4 @@
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 
 namespace WalletFlow.Infrastructure.Persistence.DatabaseCodes;
 
@@ -11,7 +11,6 @@ public static class SuggestionRuleDatabaseCodes
             new Dictionary<SuggestionRule, string>
             {
                 { SuggestionRule.CategoryOverrun, "depassement_categorie" },
-                { SuggestionRule.UnallocatedMoney, "argent_disponible" },
                 { SuggestionRule.InsufficientSavings, "epargne_insuffisante" },
             });
 }

@@ -97,27 +97,20 @@
 | **id_regle_classement** |
 | libelle_regle           |
 
-| SAC              |
-|------------------|
-| **id_sac**       |
-| nom_sac          |
-| montant_objectif |
-| date_objectif    |
-
-| MOUVEMENT_SAC     |
-|-------------------|
-| **id_mouvement**  |
-| montant_mouvement |
-| date_mouvement    |
-
 | SUGGESTION             |
 |------------------------|
 | **id_suggestion**      |
 | regle_suggestion       |
 | mois_suggestion        |
 | economie_mensuelle     |
+| montant_reference      |
 | statut_suggestion      |
 | date_statut_suggestion |
+
+| ECONOMIE_REALISEE |
+|-------------------|
+| **mois_economie** |
+| montant_economie  |
 
 | TYPE_ALERTE          |
 |----------------------|
@@ -246,21 +239,6 @@
 | CATEGORIE        | 0,n   |
 | REGLE_CLASSEMENT | 1,1   |
 
-| DETENIR     | Card. |
-|-------------|-------|
-| UTILISATEUR | 0,n   |
-| SAC         | 1,1   |
-
-| DEBITER       | Card. |
-|---------------|-------|
-| SAC           | 0,n   |
-| MOUVEMENT_SAC | 0,1   |
-
-| CREDITER      | Card. |
-|---------------|-------|
-| SAC           | 0,n   |
-| MOUVEMENT_SAC | 0,1   |
-
 | RECEVOIR    | Card. |
 |-------------|-------|
 | UTILISATEUR | 0,n   |
@@ -271,10 +249,10 @@
 | CATEGORIE  | 0,n   |
 | SUGGESTION | 0,1   |
 
-| GENERER       | Card. |
-|---------------|-------|
-| SUGGESTION    | 0,1   |
-| MOUVEMENT_SAC | 0,1   |
+| MESURER           | Card. |
+|-------------------|-------|
+| SUGGESTION        | 0,n   |
+| ECONOMIE_REALISEE | 1,1   |
 
 | PARAMETRER     | Card.     |
 |----------------|-----------|
@@ -296,11 +274,6 @@
 |------------|-------|
 | CATEGORIE  | 0,n   |
 | ALERTE     | 0,1   |
-
-| ATTEINDRE | Card. |
-|-----------|-------|
-| SAC       | 0,1   |
-| ALERTE    | 0,1   |
 
 | RAPPELER           | Card. |
 |--------------------|-------|

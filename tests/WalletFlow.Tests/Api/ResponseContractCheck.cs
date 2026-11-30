@@ -31,7 +31,7 @@ public static class ResponseContractCheck
         services.Configure<MvcOptions>(options => options.Filters.Add(new BodyTypeFilter()));
     }
 
-    // Donne la clé d'une opération, écrite comme dans le document : « POST /api/bags/{bagId} ».
+    // Donne la clé d'une opération, écrite comme dans le document : « POST /api/suggestions/{suggestionId}/accept ».
     public static string ReadOperationKey(string method, string routeTemplate)
     {
         return method.ToUpperInvariant() + " /" + Regex.Replace(routeTemplate, ":[^}]+}", "}");

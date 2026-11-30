@@ -6,8 +6,8 @@ using WalletFlow.Domain.NotificationsAndSupport;
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
 // Lit dans la base PostgreSQL toutes les données d'un compte pour le fichier de ses données (GR Compte, SS §6).
-// Chaque lecture ne prend que les lignes du compte : directement par son identifiant, ou par la banque, la catégorie, le sac ou
-// la demande qui le relie au compte. Aucune colonne secrète n'est lue.
+// Chaque lecture ne prend que les lignes du compte : directement par son identifiant, ou par la banque, la catégorie ou la
+// demande qui le relie au compte. Aucune colonne secrète n'est lue.
 public class DataExportRepository : IDataExportRepository
 {
     private readonly WalletFlowDatabaseContext databaseContext;
@@ -19,7 +19,7 @@ public class DataExportRepository : IDataExportRepository
     }
 
     // Toutes les lectures se font dans une transaction REPEATABLE READ en lecture seule : PostgreSQL leur montre la base telle
-    // qu'elle était à la première, et une opération, un sac ou un déplacement enregistré entre deux lectures n'apparaît dans
+    // qu'elle était à la première, et une opération ou une catégorie enregistrée entre deux lectures n'apparaît dans
     // aucune. Une transaction déjà ouverte par l'appelant est gardée : EF Core refuse d'en ouvrir une seconde.
     public async Task<AccountData?> ReadAsync(Guid userId, CancellationToken cancellationToken = default)
     {
@@ -53,7 +53,6 @@ public class DataExportRepository : IDataExportRepository
         var accounts = databaseContext.BankAccounts.AsNoTracking()
             .Where(account => connections.Any(connection => connection.Id == account.BankConnectionId));
         var categories = databaseContext.Categories.AsNoTracking().Where(category => category.UserId == userId);
-        var bags = databaseContext.Bags.AsNoTracking().Where(bag => bag.UserId == userId);
         var requests = databaseContext.SupportRequests.AsNoTracking().Where(request => request.UserId == userId);
 
         return new AccountData(
@@ -87,23 +86,6 @@ public class DataExportRepository : IDataExportRepository
                 .OrderBy(rule => rule.Label).ThenBy(rule => rule.Id)
                 .Select(rule => new ExportedCategorizationRule(rule.Label, rule.CategoryId))
                 .ToListAsync(cancellationToken),
-            await bags
-                .OrderBy(bag => bag.Name).ThenBy(bag => bag.Id)
-                .Select(bag => new ExportedBag(bag.Id, bag.Name, bag.TargetAmountInCents, bag.TargetDate))
-                .ToListAsync(cancellationToken),
-            await databaseContext.BagMovements.AsNoTracking()
-                .Where(movement =>
-                    bags.Any(bag => bag.Id == movement.SourceBagId)
-                    || bags.Any(bag => bag.Id == movement.DestinationBagId))
-                .OrderBy(movement => movement.MovedAt).ThenBy(movement => movement.Id)
-                .Select(movement => new ExportedBagMovement(
-                    movement.Id,
-                    movement.MovedAt,
-                    movement.AmountInCents,
-                    movement.SourceBagId,
-                    movement.DestinationBagId,
-                    movement.SavingsSuggestionId))
-                .ToListAsync(cancellationToken),
             await databaseContext.SavingsSuggestions.AsNoTracking()
                 .Where(suggestion => suggestion.UserId == userId)
                 .OrderBy(suggestion => suggestion.Month).ThenBy(suggestion => suggestion.Id)
@@ -127,7 +109,6 @@ public class DataExportRepository : IDataExportRepository
                     alert.Month,
                     alert.Threshold,
                     alert.CategoryId,
-                    alert.BagId,
                     alert.ConnectionId))
                 .ToListAsync(cancellationToken),
             await ReadSupportRequestsAsync(requests, cancellationToken));

@@ -40,7 +40,7 @@ Les données sont regroupées par domaine. Chaque groupe correspond à une entit
 | GR Cadre       | Cadre général                    |
 | GR Auth        | Interface et Authentification    |
 | GR Comptes     | Comptes Bancaires                |
-| GR Sacs        | Sacs et Épargne                  |
+| GR Stratégies  | Stratégies d'économies           |
 | GR Dépenses    | Dépenses et graphiques           |
 | GR Perso       | Compte et données personnelles   |
 | GR Admin       | Administrateur et administration |
@@ -56,8 +56,8 @@ Les données sont regroupées par domaine. Chaque groupe correspond à une entit
 | 4       | Sécurité du compte                | CODE_SECOURS, JETON, APPAREIL, SESSION, EVENEMENT_SECURITE, CONNEXION_ATTENTE, SECRET_ATTENTE, AUTORISATION_ATTENTE, ESSAI_LIMITE, VERROU_UTILISATEUR |
 | 5       | Comptes bancaires et transactions | CONNEXION_BANCAIRE, COMPTE_BANCAIRE, TRANSACTION                                                                                                      |
 | 6       | Catégories et classement          | CATEGORIE, REGLE_CLASSEMENT                                                                                                                           |
-| 7       | Sacs                              | SAC, MOUVEMENT_SAC                                                                                                                                    |
-| 8       | Suggestions d'épargne             | SUGGESTION                                                                                                                                            |
+| 7       | Économies réalisées               | ECONOMIE_REALISEE                                                                                                                                     |
+| 8       | Stratégies d'économies            | SUGGESTION                                                                                                                                            |
 | 9       | Notifications                     | TYPE_ALERTE, ALERTE, DEMANDE_EMAIL                                                                                                                    |
 | 10      | Support                           | DEMANDE_SUPPORT, REPONSE_SUPPORT                                                                                                                      |
 
@@ -82,7 +82,7 @@ Les sections 11 à 13 complètent le dictionnaire : données calculées, paramè
 | nb_blocages              | Nombre de blocages successifs     | N    | 1      | Oui    | GR Auth         |
 | date_fin_blocage         | Fin du blocage en cours           | DH   | —      | Non    | GR Auth         |
 | date_demande_suppression | Date de la demande de suppression | DH   | —      | Non    | GR Suppression  |
-| dernier_mois_suggestions | Mois des dernières suggestions    | D    | —      | Non    | GR Sacs         |
+| dernier_mois_suggestions | Mois des dernières stratégies     | D    | —      | Non    | GR Stratégies   |
 | dernier_pas_totp         | Pas du dernier code accepté       | N    | 19     | Non    | SS §2           |
 | version_cgu_acceptee     | Version des CGU acceptées         | AN   | 20     | Non    | CGU §1          |
 | date_acceptation_cgu     | Date de l'acceptation des CGU     | DH   | —      | Non    | CGU §1          |
@@ -103,7 +103,7 @@ Les sections 11 à 13 complètent le dictionnaire : données calculées, paramè
 - `nb_blocages` : 0 par défaut. Sert à doubler la durée de chaque nouveau blocage. Il s'arrête à 8 : la durée maximale est alors atteinte. Remis à 0 après une connexion réussie.
 - `date_fin_blocage` : vide si le compte n'est pas bloqué.
 - `date_demande_suppression` : vide s'il n'y a pas de demande. Effacement définitif 30 jours après. Une connexion réussie avant l'effacement la vide : la suppression est annulée (GR Suppression).
-- `dernier_mois_suggestions` : premier jour du dernier mois dont les suggestions ont été calculées, vide avant le premier calcul. Les suggestions d'un mois ne sont calculées qu'une fois (GR Sacs).
+- `dernier_mois_suggestions` : premier jour du dernier mois dont les stratégies d'économies ont été calculées, vide avant le premier calcul. Les stratégies d'un mois ne sont calculées qu'une fois (GR Stratégies).
 - `version_cgu_acceptee` et `date_acceptation_cgu` : la version des CGU que l'utilisateur a acceptées en s'inscrivant, en confirmant avoir au moins 18 ans, et la date de cette acceptation. Remplies ensemble, ou vides ensemble pour un compte créé avant leur enregistrement. Une nouvelle inscription d'un compte non confirmé les remplace.
 - `dernier_pas_totp` : pas de temps du dernier code de l'application accepté, c'est-à-dire les secondes depuis 1970 divisées par 30. Positif, et rempli seulement si la double authentification est activée. Un code de ce pas, ou d'un pas plus ancien, est refusé : un code ne sert qu'une fois, même après un redémarrage ou sur un autre serveur. Noté dans la même transaction que l'action que le code autorise, et dès l'activation pour le premier code ; effacé à la désactivation.
 
@@ -231,7 +231,7 @@ Ces lignes servent la sécurité, et non l'utilisateur : toutes les instances de
 - SECRET_ATTENTE : le secret remis à l'utilisateur pour activer la double authentification, chiffré comme `secret_totp_chiffre`, 10 minutes au plus. Un seul par utilisateur : un nouveau remplace le précédent.
 - AUTORISATION_ATTENTE : une autorisation bancaire commencée, qui attend le retour de la banque, 15 minutes au plus, 5 au plus par utilisateur. Seule l'empreinte du paramètre `state` est gardée ; il ne sert qu'une fois, et le `state` d'un autre utilisateur est oublié sans servir. La connexion renouvelée, s'il y en a une, est à l'utilisateur.
 - ESSAI_LIMITE : un essai compté par une limite de débit, dans sa fenêtre glissante. Ni adresse IP ni adresse e-mail en clair : seule l'empreinte SHA-256 de la limite et de ce qu'elle compte. Effacé après un jour.
-- VERROU_UTILISATEUR : `sacs` ou `support`. Les écritures d'un même domaine d'un utilisateur passent une par une : de deux déplacements d'argent simultanés, le second échoue et refait ses contrôles.
+- VERROU_UTILISATEUR : `strategies` ou `support`. Les écritures d'un même domaine d'un utilisateur passent une par une : de deux réponses simultanées à une stratégie, la seconde échoue et refait ses contrôles.
 
 
 ## 5. Comptes bancaires et transactions
@@ -336,66 +336,48 @@ Une règle de l'utilisateur associe un libellé à l'une de ses catégories. Ell
 Les règles communes, comme « CARREFOUR » → Alimentation, font partie de la configuration de l'application (§12) : elles ne sont pas stockées pour chaque utilisateur. Une règle commune désigne une catégorie par son nom ; si l'utilisateur l'a renommée ou supprimée, la transaction va dans « Autres ». Elle reconnaît un mot entier du libellé, sans tenir compte des majuscules ni des accents ; la plus longue l'emporte. Le nom de la catégorie est comparé sans tenir compte des majuscules. Quand une règle de l'utilisateur et une règle commune visent le même libellé, celle de l'utilisateur l'emporte.
 
 
-## 7. Sacs
+## 7. Économies réalisées
 
-### 7.1 Sac
-
-| Code             | Désignation                | Type | Taille | Oblig. | Source         |
-|------------------|----------------------------|------|--------|--------|----------------|
-| id_sac           | Identifiant du sac         | AN   | 36     | Oui    | SS §4          |
-| nom_sac          | Nom du sac                 | AN   | 50     | Oui    | GR Sacs, SS §5 |
-| montant_objectif | Montant à atteindre        | N    | 10     | Non    | GR Sacs        |
-| date_objectif    | Date visée pour l'objectif | D    | —      | Non    | GR Sacs        |
+| Code             | Désignation                       | Type | Taille | Oblig. | Source        |
+|------------------|-----------------------------------|------|--------|--------|---------------|
+| mois_economie    | Mois mesuré                       | D    | —      | Oui    | GR Stratégies |
+| montant_economie | Économie réalisée pendant ce mois | N    | 10     | Oui    | GR Stratégies |
 
 **Contraintes**
 
-- `id_sac` : UUID.
-- `nom_sac` : 1 à 50 caractères, sans caractère invisible.
-- `montant_objectif` : en centimes, supérieur à 0.
-- `date_objectif` : postérieure à la date du jour, à Paris, au moment de la saisie. Elle est vérifiée à chaque saisie de l'objectif, même si elle n'a pas changé.
+- `mois_economie` : premier jour d'un des 3 mois qui suivent le mois évalué de la stratégie. Une seule économie par stratégie et par mois.
+- `montant_economie` : en centimes, de 0 à l'économie mensuelle de la stratégie (§8). Pour un dépassement, ce que la catégorie a dépensé en moins que pendant le mois évalué ; pour l'épargne du mois, ce que l'utilisateur a épargné en plus. Jamais moins de zéro.
 
-Si le solde total passe sous le total des sacs, l'application prévient l'utilisateur et lui demande de retirer de l'argent d'un ou plusieurs sacs (GR Sacs).
-
-### 7.2 Mouvement de sac
-
-| Code              | Désignation              | Type | Taille | Oblig. | Source         |
-|-------------------|--------------------------|------|--------|--------|----------------|
-| id_mouvement      | Identifiant du mouvement | AN   | 36     | Oui    | SS §4          |
-| montant_mouvement | Montant déplacé          | N    | 10     | Oui    | GR Sacs, SS §5 |
-| date_mouvement    | Date du mouvement        | DH   | —      | Oui    | GR Sacs        |
-
-**Contraintes**
-
-- `id_mouvement` : UUID.
-- `montant_mouvement` : en centimes, supérieur à 0. Ne doit ni rendre le sac de départ négatif, ni porter le total des sacs au-dessus du solde total.
-- `date_mouvement` : renseignée automatiquement.
-
-Un mouvement part de l'argent disponible ou d'un sac, et arrive dans un sac ou dans l'argent disponible : au moins l'un des deux est un sac, et ils sont différents (GR Sacs). Un mouvement créé en acceptant une suggestion est lié à cette suggestion. Ces liens sont les associations DEBITER, CREDITER et GENERER du MCD.
-
-Quand un sac est supprimé, ses mouvements avec l'argent disponible disparaissent. Ceux avec un autre sac restent dans l'historique de cet autre sac, comme des mouvements avec l'argent disponible : le solde de l'autre sac ne change pas (GR Sacs).
+Une économie réalisée mesure une stratégie acceptée, mois après mois, au premier calcul mensuel qui suit la fin du mois mesuré (§12) : une opération que la banque transmet ensuite ne la change plus. Un mois sans aucune opération de l'utilisateur n'est pas mesuré : sans données, par exemple quand sa banque est déconnectée, il ne prouverait aucune économie. Une stratégie de dépassement dont la catégorie a été supprimée n'est plus mesurée, et ses économies déjà réalisées restent comptées (GR Stratégies). Une économie est liée à sa stratégie : c'est l'association MESURER du MCD.
 
 
-## 8. Suggestions d'épargne
+## 8. Stratégies d'économies
 
-| Code                   | Désignation                         | Type | Taille | Oblig. | Source  |
-|------------------------|-------------------------------------|------|--------|--------|---------|
-| id_suggestion          | Identifiant de la suggestion        | AN   | 36     | Oui    | SS §4   |
-| regle_suggestion       | Règle qui a déclenché la suggestion | AN   | 30     | Oui    | GR Sacs |
-| mois_suggestion        | Mois évalué par la suggestion       | D    | —      | Oui    | GR Sacs |
-| economie_mensuelle     | Économie estimée par mois           | N    | 10     | Oui    | GR Sacs |
-| statut_suggestion      | État de la suggestion               | AN   | 10     | Oui    | GR Sacs |
-| date_statut_suggestion | Date du dernier changement d'état   | DH   | —      | Non    | GR Sacs |
+Une stratégie d'économies est enregistrée dans l'entité SUGGESTION, son nom technique.
+
+| Code                   | Désignation                        | Type | Taille | Oblig. | Source        |
+|------------------------|------------------------------------|------|--------|--------|---------------|
+| id_suggestion          | Identifiant de la stratégie        | AN   | 36     | Oui    | SS §4         |
+| regle_suggestion       | Règle qui a déclenché la stratégie | AN   | 30     | Oui    | GR Stratégies |
+| mois_suggestion        | Mois évalué par la stratégie       | D    | —      | Oui    | GR Stratégies |
+| economie_mensuelle     | Économie estimée par mois          | N    | 10     | Oui    | GR Stratégies |
+| montant_reference      | Référence du mois évalué           | N    | 19     | Non    | GR Stratégies |
+| statut_suggestion      | État de la stratégie               | AN   | 10     | Oui    | GR Stratégies |
+| date_statut_suggestion | Date du dernier changement d'état  | DH   | —      | Non    | GR Stratégies |
 
 **Contraintes**
 
 - `id_suggestion` : UUID.
-- `regle_suggestion` : `depassement_categorie`, `argent_disponible` ou `epargne_insuffisante`.
-- `mois_suggestion` : premier jour du mois évalué, à Paris : le mois d'avant à partir du 5, celui d'encore avant du 1er au 4. Une seule suggestion par règle et par mois, et par catégorie pour `depassement_categorie`.
-- `economie_mensuelle` : en centimes, de 1 à 1 000 000 000. Selon la règle : ce que la catégorie a dépensé au-dessus de sa moyenne, l'argent disponible au moment du calcul, ou ce qui manque à l'épargne du mois pour atteindre 20 % des revenus.
-- `statut_suggestion` : `proposee`, `acceptee` ou `ignoree`, `proposee` par défaut. Une suggestion acceptée ou ignorée ne change plus.
-- `date_statut_suggestion` : vide tant que la suggestion est proposée, remplie à sa réponse. Pendant 30 jours après une suggestion ignorée, aucune suggestion de la même règle, ni de la même catégorie, n'est proposée.
+- `regle_suggestion` : `depassement_categorie` ou `epargne_insuffisante`.
+- `mois_suggestion` : premier jour du mois évalué, à Paris : le mois d'avant à partir du 5, celui d'encore avant du 1er au 4. Une seule stratégie par règle et par mois, et par catégorie pour `depassement_categorie`.
+- `economie_mensuelle` : en centimes, de 1 à 1 000 000 000. Selon la règle : ce que la catégorie a dépensé au-dessus de sa moyenne, ou ce qui manque à l'épargne du mois pour atteindre 20 % des revenus.
+- `montant_reference` : en centimes, figé au calcul. Pour un dépassement, la dépense de la catégorie pendant le mois évalué, au moins égale à l'économie : sa moyenne des 3 mois vaut cette référence moins l'économie. Pour l'épargne du mois, les revenus moins les dépenses du mois évalué, qui peuvent être négatifs. Vide pour une stratégie calculée avant son ajout : elle n'est pas mesurée (§7).
+- `statut_suggestion` : `proposee`, `acceptee` ou `ignoree`, `proposee` par défaut. Une stratégie acceptée ou ignorée ne change plus.
+- `date_statut_suggestion` : vide tant que la stratégie est proposée, remplie à sa réponse. Pendant 30 jours après une stratégie ignorée, aucune stratégie de la même règle, ni de la même catégorie, n'est proposée.
 
-Une suggestion proposée est effacée au calcul du mois suivant, ou quand sa catégorie est supprimée. Une suggestion ignorée est effacée après ses 30 jours, par la tâche des suggestions, même quand aucun calcul n'a lieu.
+Accepter une stratégie de dépassement peut aussi fixer le budget mensuel de sa catégorie (§6.1) à sa moyenne des 3 mois (GR Stratégies).
+
+Une stratégie proposée est effacée au calcul du mois suivant, ou quand sa catégorie est supprimée. Une stratégie ignorée est effacée après ses 30 jours, par la tâche des stratégies, même quand aucun calcul n'a lieu.
 
 
 ## 9. Notifications
@@ -417,8 +399,7 @@ Une suggestion proposée est effacée au calcul du mois suivant, ou quand sa cat
 | code_type_alerte          | Libellé                                     | Désactivable |
 |---------------------------|---------------------------------------------|--------------|
 | budget_atteint            | Budget d'une catégorie atteint              | Oui          |
-| nouvelle_suggestion       | Nouvelle suggestion d'épargne               | Oui          |
-| objectif_sac_atteint      | Objectif d'un sac atteint                   | Oui          |
+| nouvelle_suggestion       | Nouvelle stratégie d'économies              | Oui          |
 | autorisation_bancaire     | Autorisation bancaire à renouveler          | Oui          |
 | nouvel_appareil           | Connexion depuis un nouvel appareil         | Non          |
 | compte_bloque             | Compte bloqué                               | Non          |
@@ -441,27 +422,27 @@ Cette donnée dépend à la fois de l'utilisateur et du type d'alerte : elle est
 
 ### 9.3 Alerte
 
-| Code         | Désignation                | Type | Taille | Oblig. | Source               |
-|--------------|----------------------------|------|--------|--------|----------------------|
-| id_alerte    | Identifiant de l'alerte    | AN   | 36     | Oui    | SS §4                |
-| date_alerte  | Date de l'alerte           | DH   | —      | Oui    | GR Notif             |
-| mois_alerte  | Mois concerné par l'alerte | D    | —      | Non    | GR Dépenses, GR Sacs |
-| seuil_alerte | Seuil de budget atteint    | N    | 3      | Non    | GR Dépenses          |
+| Code         | Désignation                | Type | Taille | Oblig. | Source                     |
+|--------------|----------------------------|------|--------|--------|----------------------------|
+| id_alerte    | Identifiant de l'alerte    | AN   | 36     | Oui    | SS §4                      |
+| date_alerte  | Date de l'alerte           | DH   | —      | Oui    | GR Notif                   |
+| mois_alerte  | Mois concerné par l'alerte | D    | —      | Non    | GR Dépenses, GR Stratégies |
+| seuil_alerte | Seuil de budget atteint    | N    | 3      | Non    | GR Dépenses                |
 
 **Contraintes**
 
 - `id_alerte` : UUID.
 - `date_alerte` : renseignée automatiquement, à la création de l'alerte.
-- `mois_alerte` : premier jour d'un mois, seulement pour `budget_atteint` (le mois des dépenses) et `nouvelle_suggestion` (le mois des suggestions).
+- `mois_alerte` : premier jour d'un mois, seulement pour `budget_atteint` (le mois des dépenses) et `nouvelle_suggestion` (le mois des stratégies).
 - `seuil_alerte` : 80 ou 100, seulement pour `budget_atteint`.
 
-Une alerte est gardée pour les quatre types désactivables, pour ne jamais envoyer deux fois la même : une par catégorie, par mois et par seuil pour `budget_atteint` ; une par mois pour `nouvelle_suggestion` ; une par sac pour `objectif_sac_atteint` ; une par connexion pour `autorisation_bancaire`. Quand les deux seuils de budget sont atteints d'un coup, l'alerte de 80 % est gardée sans e-mail : elle ne part pas plus tard dans le mois. Changer le montant de l'objectif d'un sac, ou l'enlever, efface son alerte ; changer seulement sa date la garde. Renouveler l'autorisation d'une connexion efface aussi son alerte : le nouvel objectif ou la nouvelle autorisation peut en déclencher une autre (GR Sacs, GR Comptes).
+Une alerte est gardée pour les trois types désactivables, pour ne jamais envoyer deux fois la même : une par catégorie, par mois et par seuil pour `budget_atteint` ; une par mois pour `nouvelle_suggestion` ; une par connexion pour `autorisation_bancaire`. Quand les deux seuils de budget sont atteints d'un coup, l'alerte de 80 % est gardée sans e-mail : elle ne part pas plus tard dans le mois. Renouveler l'autorisation d'une connexion efface son alerte : la nouvelle autorisation peut en déclencher une autre (GR Comptes).
 
 Une alerte que l'utilisateur a désactivée n'est pas créée. Les alertes de sécurité ne sont pas gardées ici : elles partent directement par la file d'e-mails (§9.4).
 
-Une alerte de budget ou de suggestion est effacée deux mois après son mois. Une alerte de budget part aussi avec sa catégorie, une alerte de sac avec son sac, une alerte d'autorisation avec sa connexion (SS §7).
+Une alerte de budget ou de stratégie est effacée deux mois après son mois. Une alerte de budget part aussi avec sa catégorie, une alerte d'autorisation avec sa connexion (SS §7).
 
-Une alerte est liée à son utilisateur et à son type, et selon son type à une catégorie, à un sac ou à une connexion bancaire. Ces liens sont les associations PREVENIR, CORRESPONDRE, SURVEILLER, ATTEINDRE et RAPPELER du MCD.
+Une alerte est liée à son utilisateur et à son type, et selon son type à une catégorie ou à une connexion bancaire. Ces liens sont les associations PREVENIR, CORRESPONDRE, SURVEILLER et RAPPELER du MCD.
 
 ### 9.4 Demande d'e-mail
 
@@ -529,19 +510,16 @@ Seul l'administrateur écrit une réponse. Elle part par e-mail, avec son texte,
 
 ## 11. Données calculées
 
-Ces données ne sont **pas stockées** : elles sont recalculées à chaque affichage. Les stocker créerait un risque d'incohérence, par exemple un solde de sac qui ne correspondrait plus à ses mouvements.
+Ces données ne sont **pas stockées** : elles sont recalculées à chaque affichage. Les stocker créerait un risque d'incohérence, par exemple un solde total qui ne correspondrait plus aux soldes des comptes.
 
 | Donnée                   | Calcul                                                    | Source         |
 |--------------------------|-----------------------------------------------------------|----------------|
 | solde_total              | Somme des soldes de tous les comptes de l'utilisateur     | GR Comptes     |
-| solde_sac                | Mouvements arrivés dans le sac − mouvements partis du sac | GR Sacs        |
-| argent_disponible        | solde_total − somme des soldes des sacs                   | GR Sacs        |
-| progression_sac          | solde_sac ÷ montant_objectif × 100                        | GR Sacs        |
 | depenses_categorie_mois  | Dépenses de la catégorie sur le mois (hors transferts)    | GR Dépenses    |
-| moyenne_categorie_3_mois | Moyenne mensuelle de la catégorie sur 3 mois              | GR Sacs        |
+| moyenne_categorie_3_mois | Moyenne mensuelle de la catégorie sur 3 mois              | GR Stratégies  |
 | taux_budget              | depenses_categorie_mois ÷ budget_mensuel × 100            | GR Dépenses    |
-| epargne_mois             | Revenus du mois − dépenses du mois (hors transferts)      | GR Sacs        |
-| economies_realisees      | Somme des mouvements liés aux suggestions acceptées       | GR Sacs        |
+| epargne_mois             | Revenus du mois − dépenses du mois (hors transferts)      | GR Stratégies  |
+| economies_realisees      | Somme des économies réalisées (§7)                        | GR Stratégies  |
 | duree_blocage            | 15 minutes × 2^(nb_blocages − 1), 24 heures au plus       | GR Auth        |
 | etat_compte              | État déduit de trois données (voir ci-dessous)            | GR Auth, SS §8 |
 | date_effacement          | date_demande_suppression + 30 jours                       | GR Suppression |
@@ -549,8 +527,6 @@ Ces données ne sont **pas stockées** : elles sont recalculées à chaque affic
 
 **Précisions**
 
-- `argent_disponible` : négatif quand le total des sacs dépasse le solde total. C'est alors le montant que l'utilisateur doit retirer de ses sacs (GR Sacs).
-- `progression_sac` : arrondie vers le bas : 100 % n'est atteint qu'une fois l'objectif vraiment atteint. Elle peut dépasser 100 %.
 - `depenses_categorie_mois` : total net de la catégorie sur le mois, quand il est négatif : un remboursement réduit la dépense. Un total positif est un revenu.
 - `moyenne_categorie_3_mois` : porte sur les 3 mois complets avant le mois en cours, divisés par 3, et n'existe qu'avec 3 mois complets d'historique. Sert aussi à comparer le mois en cours avec les 3 derniers mois, catégorie par catégorie (GR Dépenses).
 - `taux_budget` : arrondi vers le bas : 80 % n'est atteint qu'une fois 80 % vraiment dépensés.
@@ -588,21 +564,21 @@ Les limites de débit (essais par adresse IP, par adresse e-mail, par utilisateu
 | Mises à jour en arrière-plan                 | 4 par jour au plus                                        | GR Comptes     |
 | Catégories créées à l'inscription            | 8 (voir §6.1)                                             | GR Dépenses    |
 | Catégories par utilisateur                   | 100 au plus                                               | SS §6          |
-| Sacs par utilisateur                         | 100 au plus                                               | SS §6          |
 | Pages des opérations et de l'historique      | 50 lignes par page, 200 pages au plus                     | SS §6          |
 | Lectures de la banque à la mise à jour       | 40 secondes en tout                                       | SS §6          |
 | Règles de classement communes                | Liste fournie par l'application                           | GR Dépenses    |
-| Seuil de dépassement d'une catégorie         | Moyenne sur 3 mois + 20 %                                 | GR Sacs        |
-| Historique minimal (suggestions par moyenne) | 3 mois                                                    | GR Sacs        |
-| Seuil d'épargne mensuelle                    | 20 % des revenus                                          | GR Sacs        |
-| Pause après une suggestion ignorée           | 30 jours                                                  | GR Sacs        |
-| Calcul des suggestions d'un mois             | À partir du 5 du mois suivant                             | GR Sacs        |
+| Seuil de dépassement d'une catégorie         | Moyenne sur 3 mois + 20 %                                 | GR Stratégies  |
+| Historique minimal (stratégies par moyenne)  | 3 mois                                                    | GR Stratégies  |
+| Seuil d'épargne mensuelle                    | 20 % des revenus                                          | GR Stratégies  |
+| Pause après une stratégie ignorée            | 30 jours                                                  | GR Stratégies  |
+| Calcul des stratégies d'un mois              | À partir du 5 du mois suivant                             | GR Stratégies  |
+| Mesure d'une stratégie acceptée              | Les 3 mois qui suivent le mois évalué                     | GR Stratégies  |
 | Seuils d'alerte de budget                    | 80 % et 100 %, une fois par mois                          | GR Dépenses    |
 | Alertes envoyées tant que le mobile n'existe | Par e-mail                                                | GR Notif       |
 | Essais d'envoi d'un e-mail                   | 5 au plus                                                 | SS §9          |
 | Attente entre deux essais d'envoi            | 1 min, 5 min, 30 min, 2 h                                 | SS §9          |
 | Conservation d'une alerte de budget          | 2 mois après son mois                                     | SS §7          |
-| Conservation d'une alerte de suggestion      | 2 mois après son mois                                     | SS §7          |
+| Conservation d'une alerte de stratégie       | 2 mois après son mois                                     | SS §7          |
 | Conservation d'une demande de support        | 1 an après son envoi                                      | GR Admin       |
 | Durée d'une période de graphique             | 10 ans au plus                                            | SS §6          |
 | Délai avant effacement d'un compte           | 30 jours                                                  | GR Suppression |

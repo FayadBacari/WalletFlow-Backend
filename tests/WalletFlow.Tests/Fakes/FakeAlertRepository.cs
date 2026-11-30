@@ -3,7 +3,7 @@ using WalletFlow.Domain.NotificationsAndSupport;
 
 namespace WalletFlow.Tests.Fakes;
 
-// Remplace la vraie base dans les tests : garde les 10 types d'alerte, les choix des utilisateurs et les alertes envoyées
+// Remplace la vraie base dans les tests : garde les 9 types d'alerte, les choix des utilisateurs et les alertes envoyées
 // en mémoire. Ce qui est préparé n'est gardé qu'avec les autres changements (voir FakeDatabaseUnitOfWork). Comme les index
 // uniques de la vraie base, une alerte gardée deux fois fait échouer l'enregistrement : un cas d'utilisation qui la
 // préparerait deux fois est en faute, et le test le voit. Les noms visés par un e-mail se lisent dans les faux dépôts
@@ -24,8 +24,7 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
         public List<AlertType> SavedTypes { get; } = new List<AlertType>
         {
             new AlertType { Kind = AlertKind.BudgetReached, Label = "Budget d'une catégorie atteint", CanBeDisabled = true },
-            new AlertType { Kind = AlertKind.NewSuggestion, Label = "Nouvelle suggestion d'épargne", CanBeDisabled = true },
-            new AlertType { Kind = AlertKind.BagGoalReached, Label = "Objectif d'un sac atteint", CanBeDisabled = true },
+            new AlertType { Kind = AlertKind.NewSuggestion, Label = "Nouvelle stratégie d'économies", CanBeDisabled = true },
             new AlertType { Kind = AlertKind.BankAuthorizationToRenew, Label = "Autorisation bancaire à renouveler", CanBeDisabled = true },
             new AlertType { Kind = AlertKind.NewDevice, Label = "Connexion depuis un nouvel appareil", CanBeDisabled = false },
             new AlertType { Kind = AlertKind.AccountLocked, Label = "Compte bloqué", CanBeDisabled = false },
@@ -42,8 +41,6 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
         public List<int> AlertsPerCommit { get; set; } = new List<int>();
 
         public FakeCategoryRepository? Categories { get; set; } = null;
-
-        public FakeBagRepository? Bags { get; set; } = null;
 
         public FakeBankConnectionRepository? Connections { get; set; } = null;
 
@@ -62,7 +59,7 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
     private readonly ReadCopies<AlertPreference> readPreferences = new ReadCopies<AlertPreference>();
     private Action? concurrentChanges = null;
 
-    // Les 10 types d'alerte, comme le script SQL les remplit.
+    // Les 9 types d'alerte, comme le script SQL les remplit.
     public List<AlertType> SavedTypes => store.SavedTypes;
 
     // Ce que la fausse base contient.
@@ -77,11 +74,6 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
     {
         get => store.Categories;
         set => store.Categories = value;
-    }
-    public FakeBagRepository? Bags
-    {
-        get => store.Bags;
-        set => store.Bags = value;
     }
     public FakeBankConnectionRepository? Connections
     {
@@ -138,7 +130,7 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
         return new FakeAlertRepository(store);
     }
 
-    // Donne les 10 types d'alerte.
+    // Donne les 9 types d'alerte.
     public Task<List<AlertType>> FindTypesAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfDown();
@@ -210,17 +202,6 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
                 .ToList();
 
             return Task.FromResult(alerts);
-        }
-    }
-
-    // Cherche l'alerte d'objectif gardée pour ce sac.
-    public Task<Alert?> FindBagAlertAsync(Guid bagId, CancellationToken cancellationToken = default)
-    {
-        ThrowIfDown();
-
-        lock (pendingChangesLock)
-        {
-            return Task.FromResult(SavedAlerts.SingleOrDefault(alert => alert.BagId == bagId && alert.Kind == AlertKind.BagGoalReached));
         }
     }
 
@@ -394,8 +375,8 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
     }
 
     // Fait les effacements préparés, puis garde les alertes et les choix préparés. Comme la vraie base, une alerte qui
-    // existe déjà pour la même catégorie, le même mois et le même seuil, le même mois de suggestions, le même sac ou la même
-    // connexion, ou un second choix pour le même type, fait échouer l'enregistrement.
+    // existe déjà pour la même catégorie, le même mois et le même seuil, le même mois de stratégies ou la même connexion,
+    // ou un second choix pour le même type, fait échouer l'enregistrement.
     public void Commit()
     {
         lock (pendingChangesLock)
@@ -455,7 +436,6 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
         {
             AlertKind.BudgetReached => saved.CategoryId == alert.CategoryId && saved.Month == alert.Month && saved.Threshold == alert.Threshold,
             AlertKind.NewSuggestion => saved.UserId == alert.UserId && saved.Month == alert.Month,
-            AlertKind.BagGoalReached => saved.BagId == alert.BagId,
             AlertKind.BankAuthorizationToRenew => saved.ConnectionId == alert.ConnectionId,
             _ => throw new InvalidOperationException("Ce type d'alerte n'est jamais gardé.")
         };
@@ -476,13 +456,6 @@ public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepositor
         if (alert.Kind == AlertKind.NewSuggestion && alert.Month is DateOnly suggestionMonth)
         {
             return new AlertEmailContent.NewSuggestions { Month = suggestionMonth };
-        }
-
-        if (alert.Kind == AlertKind.BagGoalReached)
-        {
-            var bag = Bags?.SavedBags.SingleOrDefault(saved => saved.Id == alert.BagId);
-
-            return bag == null ? null : new AlertEmailContent.BagGoalReached { BagName = bag.Name };
         }
 
         if (alert.Kind == AlertKind.BankAuthorizationToRenew)

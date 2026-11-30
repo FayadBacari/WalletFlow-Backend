@@ -17,7 +17,7 @@ public class AlertRepository : IAlertRepository
         this.databaseContext = databaseContext;
     }
 
-    // Donne les 10 types d'alerte, que le script SQL a remplis.
+    // Donne les 9 types d'alerte, que le script SQL a remplis.
     public async Task<List<AlertType>> FindTypesAsync(CancellationToken cancellationToken = default)
     {
         return await databaseContext.AlertTypes.AsNoTracking().ToListAsync(cancellationToken);
@@ -63,15 +63,6 @@ public class AlertRepository : IAlertRepository
             .ToListAsync(cancellationToken);
     }
 
-    // Cherche l'alerte d'objectif du sac, par l'index ix_alerte_sac.
-    public async Task<Alert?> FindBagAlertAsync(Guid bagId, CancellationToken cancellationToken = default)
-    {
-        return await databaseContext.Alerts.SingleOrDefaultAsync(alert =>
-            alert.BagId == bagId
-            && alert.Kind == AlertKind.BagGoalReached,
-            cancellationToken);
-    }
-
     // Cherche l'alerte d'autorisation de la connexion, par l'index ix_alerte_connexion.
     public async Task<Alert?> FindConnectionAlertAsync(Guid connectionId, CancellationToken cancellationToken = default)
     {
@@ -101,7 +92,7 @@ public class AlertRepository : IAlertRepository
             .ToListAsync(cancellationToken);
     }
 
-    // Lit l'alerte, puis le nom de ce qu'elle vise. Si la catégorie, le sac ou la connexion vient de disparaître,
+    // Lit l'alerte, puis le nom de ce qu'elle vise. Si la catégorie ou la connexion vient de disparaître,
     // l'alerte est partie avec (ON DELETE CASCADE) : il n'y a plus rien à envoyer.
     public async Task<AlertEmailContent?> ReadEmailContentAsync(Guid alertId, CancellationToken cancellationToken = default)
     {
@@ -131,17 +122,6 @@ public class AlertRepository : IAlertRepository
         if (alert.Kind == AlertKind.NewSuggestion && alert.Month is DateOnly suggestionMonth)
         {
             return new AlertEmailContent.NewSuggestions { Month = suggestionMonth };
-        }
-
-        if (alert.Kind == AlertKind.BagGoalReached && alert.BagId is Guid bagId)
-        {
-            var bagName = await databaseContext.Bags
-                .AsNoTracking()
-                .Where(bag => bag.Id == bagId)
-                .Select(bag => bag.Name)
-                .SingleOrDefaultAsync(cancellationToken);
-
-            return bagName == null ? null : new AlertEmailContent.BagGoalReached { BagName = bagName };
         }
 
         if (alert.Kind == AlertKind.BankAuthorizationToRenew && alert.ConnectionId is Guid connectionId)
@@ -182,8 +162,8 @@ public class AlertRepository : IAlertRepository
         databaseContext.Alerts.Remove(alert);
     }
 
-    // Une seule instruction. Seules les alertes de budget et de suggestion ont un mois : la base le garantit
-    // (ck_alerte_contenu), et une alerte de sac ou de connexion n'est jamais touchée. Cette écriture est immédiate :
+    // Une seule instruction. Seules les alertes de budget et de stratégie ont un mois : la base le garantit
+    // (ck_alerte_contenu), et une alerte de connexion ou de sécurité n'est jamais touchée. Cette écriture est immédiate :
     // elle refuse de partir si des changements attendent l'unité de travail.
     public async Task<int> DeleteMonthAlertsBeforeAsync(DateOnly firstKeptMonth, CancellationToken cancellationToken = default)
     {

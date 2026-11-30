@@ -1,10 +1,10 @@
 using WalletFlow.Application.Categories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 
 namespace WalletFlow.Application.Suggestions;
 
-// Cas d'utilisation : l'utilisateur connecté voit ses suggestions d'épargne et ce qu'il a économisé (GR Sacs).
-// Les suggestions portent sur le dernier mois complet, à Paris. La tâche horaire les calcule, à partir du 5 du mois suivant
+// Cas d'utilisation : l'utilisateur connecté voit ses stratégies d'économies et ce qu'il a économisé (GR Stratégies).
+// Les stratégies portent sur le dernier mois complet, à Paris. La tâche horaire les calcule, à partir du 5 du mois suivant
 // (voir SuggestionCalculationService) : la lecture ne fait que lire, comme toute requête GET (SS §6). Avant le passage de la
 // tâche, la liste du nouveau mois est vide.
 public class SuggestionListService
@@ -13,7 +13,7 @@ public class SuggestionListService
     private readonly ISuggestionRepository suggestionRepository;
     private readonly ICategoryRepository categoryRepository;
 
-    // Reçoit le calcul des suggestions, pour le mois évalué, et l'accès aux suggestions et aux catégories.
+    // Reçoit le calcul des stratégies, pour le mois évalué, et l'accès aux stratégies et aux catégories.
     public SuggestionListService(
         SuggestionCalculationService calculationService,
         ISuggestionRepository suggestionRepository,
@@ -24,7 +24,8 @@ public class SuggestionListService
         this.categoryRepository = categoryRepository;
     }
 
-    // Donne les suggestions du mois évalué encore sans réponse, les plus grosses économies d'abord. Rien n'est écrit.
+    // Donne les stratégies du mois évalué encore sans réponse, les plus grosses économies d'abord, et le total des économies
+    // réalisées. Rien n'est écrit.
     public async Task<SuggestionList> ListAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         var month = calculationService.FindEvaluatedMonth();
@@ -46,7 +47,8 @@ public class SuggestionListService
                 suggestion.Month,
                 suggestion.CategoryId,
                 categoryName,
-                suggestion.MonthlySavingsInCents));
+                suggestion.MonthlySavingsInCents,
+                suggestion.FindProposedBudget()));
         }
 
         views = views

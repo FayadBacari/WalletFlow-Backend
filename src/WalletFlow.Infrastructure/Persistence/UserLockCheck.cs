@@ -6,7 +6,7 @@ namespace WalletFlow.Infrastructure.Persistence;
 // Le contrôle du verrou d'un domaine d'un utilisateur (table verrou_utilisateur), pour un dépôt : le verrou est lu avant les
 // contrôles, puis écrit avec les changements, en vérifiant sa version (xmin). Si une autre écriture du même domaine est passée
 // entre-temps, l'enregistrement échoue et le passage suivant refait les contrôles. Seules les écritures de ce domaine se gênent :
-// une connexion ou un changement de réglage, qui écrivent la ligne de l'utilisateur, ne font plus échouer un déplacement d'argent.
+// une connexion ou un changement de réglage, qui écrivent la ligne de l'utilisateur, ne font plus échouer une réponse à une stratégie.
 //
 // Le premier usage crée le verrou : deux premiers usages simultanés butent sur sa clé primaire, et un compte effacé entre-temps
 // sur sa clé étrangère. Ces deux refus sont des conflits (voir PostgresErrors.IsConflict) : le passage suivant relit tout.

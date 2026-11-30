@@ -13,7 +13,6 @@ public static class AlertKindDatabaseCodes
             {
                 { AlertKind.BudgetReached, "budget_atteint" },
                 { AlertKind.NewSuggestion, "nouvelle_suggestion" },
-                { AlertKind.BagGoalReached, "objectif_sac_atteint" },
                 { AlertKind.BankAuthorizationToRenew, "autorisation_bancaire" },
                 { AlertKind.NewDevice, "nouvel_appareil" },
                 { AlertKind.AccountLocked, "compte_bloque" },

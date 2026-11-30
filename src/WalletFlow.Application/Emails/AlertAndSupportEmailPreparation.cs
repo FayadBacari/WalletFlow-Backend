@@ -37,7 +37,7 @@ public class AlertAndSupportEmailPreparation
     }
 
     // Prépare l'e-mail d'une alerte à l'adresse actuelle du compte. Ce qu'il dit est lu au moment de l'envoi : une catégorie
-    // ou un sac renommé entre-temps porte son nouveau nom. Un compte effacé, ou une alerte effacée, ne reçoit rien.
+    // renommée entre-temps porte son nouveau nom. Un compte effacé, ou une alerte effacée, ne reçoit rien.
     public async Task<EmailToSend> PrepareAlertAsync(EmailRequest request, CancellationToken cancellationToken = default)
     {
         var account = await accountRepository.FindByIdAsync(ReadUserId(request), cancellationToken);

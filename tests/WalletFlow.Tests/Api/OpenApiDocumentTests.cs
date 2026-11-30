@@ -81,7 +81,7 @@ public class OpenApiDocumentTests
             Assert.NotEmpty(ReadSchemaName(schema.TryGetProperty("items", out var items) ? items : schema));
         }
 
-        Assert.Equal(64, operations.Count);
+        Assert.Equal(57, operations.Count);
     }
 
     // Une erreur est toujours un « problem details », avec les messages de chaque champ pour une requête refusée.
@@ -144,6 +144,7 @@ public class OpenApiDocumentTests
     [InlineData("post", "/api/account/login", "200 400 401 403 413 415 429 500 503")]
     [InlineData("post", "/api/account/register", "200 400 413 415 429 500 503")]
     [InlineData("post", "/api/account/logout", "200 400 401 413 429 500")]
+    [InlineData("post", "/api/suggestions/{suggestionId}/accept", "200 400 401 404 409 413 415 429 500")]
     [InlineData("post", "/api/suggestions/{suggestionId}/ignore", "204 400 401 404 409 413 429 500")]
     [InlineData("post", "/api/admin/accounts/{accountId}/unlock", "200 400 401 403 404 409 413 429 500")]
     [InlineData("get", "/api/banks", "200 401 429 500 503")]
@@ -157,8 +158,8 @@ public class OpenApiDocumentTests
     // La réussite nomme le vrai type de la réponse, y compris une liste.
     [Theory]
     [InlineData("get", "/api/categories", "200", "CategoryResponse")]
-    [InlineData("post", "/api/bags/movements", "201", "BagMovementResponse")]
-    [InlineData("post", "/api/suggestions/{suggestionId}/accept", "201", "BagMovementResponse")]
+    [InlineData("post", "/api/suggestions/{suggestionId}/accept", "200", "SuggestionAcceptanceResponse")]
+    [InlineData("get", "/api/suggestions", "200", "SuggestionListResponse")]
     [InlineData("post", "/api/account/export", "200", "DataExportFile")]
     [InlineData("post", "/api/account/login/two-factor", "200", "LoginResponse")]
     public async Task SuccessNamesItsRealType(string method, string path, string statusCode, string schemaName)
@@ -229,7 +230,7 @@ public class OpenApiDocumentTests
 
         foreach (var operation in operations.Where(operation => operation.Method == "get"))
         {
-            var address = operation.Path.Replace("{bagId}", Guid.NewGuid().ToString(), StringComparison.Ordinal);
+            var address = operation.Path.Replace("{requestId}", Guid.NewGuid().ToString(), StringComparison.Ordinal);
 
             foreach (var value in ReadQueryValues(operation).Where(value => value.GetProperty("schema").TryGetProperty("format", out _)))
             {
@@ -243,7 +244,7 @@ public class OpenApiDocumentTests
             }
         }
 
-        Assert.True(checkedCount >= 14, "Seules " + checkedCount + " valeurs ont été essayées : le test ne regarde plus les bonnes.");
+        Assert.True(checkedCount >= 13, "Seules " + checkedCount + " valeurs ont été essayées : le test ne regarde plus les bonnes.");
     }
 
     // SS §5 : un montant s'écrit comme un nombre JSON. Le document ne doit annoncer nulle part qu'un texte est accepté à sa place.
@@ -268,7 +269,8 @@ public class OpenApiDocumentTests
         }
 
         Assert.Empty(numbersAsText);
-        var amount = schemas.GetProperty("BagMovementRequest").GetProperty("properties").GetProperty("amountInCents");
-        Assert.Equal("integer", amount.GetProperty("type").GetString());
+        var amount = schemas.GetProperty("CategoryBudgetRequest").GetProperty("properties").GetProperty("monthlyBudgetInCents").GetRawText();
+        Assert.Contains("\"integer\"", amount);
+        Assert.DoesNotContain("\"string\"", amount);
     }
 }

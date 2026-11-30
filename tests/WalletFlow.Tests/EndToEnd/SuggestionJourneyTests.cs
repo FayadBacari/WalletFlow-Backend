@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Application.Suggestions;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Infrastructure;
 using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
@@ -16,8 +16,8 @@ using static WalletFlow.Tests.EndToEnd.TestAccountCleanup;
 
 namespace WalletFlow.Tests.EndToEnd;
 
-// Parcourt les suggestions comme deux utilisateurs, sur la vraie API et la vraie base de test (GR Sacs, SS §4, §5 et §11) :
-// le calcul en SQL, le contrôle de la ligne de l'utilisateur, les index uniques et le journal sont les vrais.
+// Parcourt les stratégies d'économies comme deux utilisateurs, sur la vraie API et la vraie base de test (GR Stratégies,
+// SS §4, §5 et §11) : le calcul en SQL, le verrou des stratégies, les index uniques et le journal sont les vrais.
 // L'horloge est celle de la machine : le mois évalué est le dernier mois complet du jour où le test tourne.
 [Collection(RealDatabaseCollection.Name)]
 public class SuggestionJourneyTests
@@ -39,7 +39,7 @@ public class SuggestionJourneyTests
         return await client.SendAsync(request);
     }
 
-    // Lit la liste des suggestions avec ce client.
+    // Lit la liste des stratégies avec ce client.
     private static async Task<JsonElement> ListAsync(HttpClient client)
     {
         var response = await client.GetAsync(SuggestionsEndpoint);
@@ -57,7 +57,7 @@ public class SuggestionJourneyTests
         await calculation.CalculateAsync(userId, calculation.FindEvaluatedMonth());
     }
 
-    // Donne l'identifiant de la suggestion de cette règle dans une liste lue.
+    // Donne l'identifiant de la stratégie de cette règle dans une liste lue.
     private static Guid IdOf(JsonElement list, string rule)
     {
         return list.GetProperty("suggestions").EnumerateArray()
@@ -65,37 +65,8 @@ public class SuggestionJourneyTests
             .GetProperty("id").GetGuid();
     }
 
-    // Enregistre pour de vrai un compte bancaire de 1 000 € pour cet utilisateur, et dans le mois évalué 2 000 € de revenus
-    // dès son premier jour et 1 700 € de loyer : 1 000 € hors des sacs, et 100 € qui manquent pour épargner 20 %.
-    private static async Task SaveBankDataAsync(Guid userId, DateOnly month)
-    {
-        await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
-        var connection = new BankConnection
-        {
-            ExternalConnectionId = "connexion-" + Guid.NewGuid(),
-            BankName = "Banque de test",
-            AuthorizationExpiresAt = DateTime.UtcNow.AddDays(180),
-            UserId = userId
-        };
-        var bankAccount = new BankAccount
-        {
-            ExternalAccountId = "compte-" + Guid.NewGuid(),
-            Name = "Compte courant",
-            BalanceInCents = 100_000,
-            BalanceUpdatedAt = DateTime.UtcNow,
-            BankConnectionId = connection.Id
-        };
-        var income = await databaseContext.Categories.AsNoTracking().SingleAsync(row => row.UserId == userId && row.Name == "Revenus");
-        var housing = await databaseContext.Categories.AsNoTracking().SingleAsync(row => row.UserId == userId && row.Name == "Logement");
-        databaseContext.AddRange(connection, bankAccount);
-        databaseContext.BankTransactions.AddRange(
-            BankTestRows.CreateTransaction(bankAccount.Id, income.Id, "salaire-" + Guid.NewGuid(), "SALAIRE", 200_000, month),
-            BankTestRows.CreateTransaction(bankAccount.Id, housing.Id, "loyer-" + Guid.NewGuid(), "LOYER", -170_000, month.AddDays(4)));
-        await databaseContext.SaveChangesAsync();
-    }
-
-    // A voit ses deux suggestions, en accepte une dans son sac, ignore l'autre, et voit ses économies. B ne voit rien de A,
-    // ne peut répondre à aucune de ses suggestions, ni placer de l'argent dans son sac : 404, noté au journal au nom de B.
+    // A voit ses deux stratégies, accepte le dépassement avec son budget proposé, ignore l'autre, et voit le budget de sa
+    // catégorie changé. B ne voit rien de A et ne peut répondre à aucune de ses stratégies : 404, noté au journal au nom de B.
     [Fact]
     public async Task SuggestionsLiveTheirWholeLifeThroughTheRealApi()
     {
@@ -115,9 +86,7 @@ public class SuggestionJourneyTests
             await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
             var accountA = await databaseContext.Users.AsNoTracking().SingleAsync(row => row.Email == emailA);
             var accountB = await databaseContext.Users.AsNoTracking().SingleAsync(row => row.Email == emailB);
-            await SaveBankDataAsync(accountA.Id, month);
-            var bagOfA = JsonDocument.Parse(await (await SendAsync(browserA, HttpMethod.Post, "/api/bags", new { name = "Épargne" }, csrfTokenA))
-                .Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetGuid();
+            await StrategyTestRows.SaveMonthWithStrategiesAsync(accountA.Id, month);
 
             var beforeCalculation = await ListAsync(browserA);
             await CalculateMonthAsync(api, accountA.Id);
@@ -130,30 +99,36 @@ public class SuggestionJourneyTests
             Assert.Equal(month.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), listOfA.GetProperty("month").GetString());
             Assert.Equal(2, listOfA.GetProperty("suggestions").GetArrayLength());
             Assert.Equal(0, listOfB.GetProperty("suggestions").GetArrayLength());
-            var unallocated = IdOf(listOfA, "unallocatedMoney");
+            var overrun = IdOf(listOfA, "categoryOverrun");
             var insufficient = IdOf(listOfA, "insufficientSavings");
+            var overrunView = listOfA.GetProperty("suggestions").EnumerateArray().Single(view => view.GetProperty("id").GetGuid() == overrun);
+            Assert.Equal(StrategyTestRows.OverrunSavings, overrunView.GetProperty("monthlySavingsInCents").GetInt32());
+            Assert.Equal(StrategyTestRows.ProposedBudget, overrunView.GetProperty("proposedBudgetInCents").GetInt32());
 
-            var acceptByB = await SendAsync(browserB, HttpMethod.Post, SuggestionsEndpoint + "/" + unallocated + "/accept", new { bagId = bagOfA, amountInCents = 1_000 }, csrfTokenB);
+            var acceptByB = await SendAsync(browserB, HttpMethod.Post, SuggestionsEndpoint + "/" + overrun + "/accept", new { setBudget = true }, csrfTokenB);
             var ignoreByB = await SendAsync(browserB, HttpMethod.Post, SuggestionsEndpoint + "/" + insufficient + "/ignore", null, csrfTokenB);
             Assert.Equal(HttpStatusCode.NotFound, acceptByB.StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, ignoreByB.StatusCode);
 
-            var acceptByA = await SendAsync(browserA, HttpMethod.Post, SuggestionsEndpoint + "/" + unallocated + "/accept", new { bagId = bagOfA, amountInCents = 40_000 }, csrfTokenA);
+            var acceptByA = await SendAsync(browserA, HttpMethod.Post, SuggestionsEndpoint + "/" + overrun + "/accept", new { setBudget = true }, csrfTokenA);
             var ignoreByA = await SendAsync(browserA, HttpMethod.Post, SuggestionsEndpoint + "/" + insufficient + "/ignore", null, csrfTokenA);
-            Assert.Equal(HttpStatusCode.Created, acceptByA.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, acceptByA.StatusCode);
             Assert.Equal(HttpStatusCode.NoContent, ignoreByA.StatusCode);
+            var acceptance = JsonDocument.Parse(await acceptByA.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal(StrategyTestRows.ProposedBudget, acceptance.GetProperty("newBudgetInCents").GetInt32());
 
             var after = await ListAsync(browserA);
             Assert.Equal(0, after.GetProperty("suggestions").GetArrayLength());
-            Assert.Equal(40_000, after.GetProperty("savedInCents").GetInt64());
+            Assert.Equal(0, after.GetProperty("savedInCents").GetInt64());
             var saved = await databaseContext.SavingsSuggestions.AsNoTracking().Where(row => row.UserId == accountA.Id).ToListAsync();
             Assert.Equal(2, saved.Count);
-            Assert.Equal(SuggestionStatus.Accepted, saved.Single(row => row.Id == unallocated).Status);
+            Assert.Equal(SuggestionStatus.Accepted, saved.Single(row => row.Id == overrun).Status);
             Assert.Equal(SuggestionStatus.Ignored, saved.Single(row => row.Id == insufficient).Status);
             Assert.Equal(month, (await databaseContext.Users.AsNoTracking().SingleAsync(row => row.Id == accountA.Id)).LastSuggestionMonth);
+            var foodOfA = await databaseContext.Categories.AsNoTracking().SingleAsync(row => row.UserId == accountA.Id && row.Name == "Alimentation");
+            Assert.Equal(StrategyTestRows.ProposedBudget, foodOfA.MonthlyBudgetInCents);
 
-            // SS §11 : deux essais de B sur les suggestions de A, notés au nom de B. Le sac de A n'est pas noté une seconde fois :
-            // la suggestion, introuvable, arrête la requête avant le sac.
+            // SS §11 : deux essais de B sur les stratégies de A, notés au nom de B.
             var deniedAccesses = await databaseContext.SecurityEvents.AsNoTracking()
                 .Where(row => row.Type == SecurityEventType.AccessDenied)
                 .Where(row => row.UserId == accountA.Id || row.UserId == accountB.Id)

@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Persistence;
@@ -17,16 +17,15 @@ public sealed record FullAccountRows(
     List<BankTransaction> Transactions,
     List<Category> Categories,
     Category Leisure,
-    List<Bag> Bags,
-    List<BagMovement> Movements,
     SavingsSuggestion Suggestion,
+    RealizedSaving Saving,
     Alert Alert,
     SupportRequest Request,
     SupportResponse Response)
 {
     // Enregistre un compte avec une ligne de chaque sorte : son nom, son canal, une banque et deux opérations, ses catégories et
-    // un budget, une règle, deux sacs et deux déplacements, une suggestion acceptée, une alerte coupée et une envoyée, une demande
-    // de support et sa réponse.
+    // un budget, une règle, une stratégie acceptée et son économie réalisée, une alerte coupée et une envoyée, une demande de
+    // support et sa réponse.
     public static async Task<FullAccountRows> SaveAsync(WalletFlowDatabaseContext databaseContext, string email, string stableId)
     {
         var savedAccount = await SaveAccountAsync(databaseContext, email);
@@ -40,32 +39,27 @@ public sealed record FullAccountRows(
         var transfer = CreateTransaction(bankAccount.Id, leisure.Id, stableId + "-virement", "VIR VERS LIVRET", -5000, new DateOnly(2026, 11, 3));
         transfer.MarkAsInternalTransfer(true);
         var transactions = new List<BankTransaction> { transfer, CreateTransaction(bankAccount.Id, leisure.Id, stableId + "-carte") };
-        var holidays = new Bag { Name = "Vacances", TargetAmountInCents = 100_000, TargetDate = new DateOnly(2027, 7, 1), UserId = account.Id };
-        var car = new Bag { Name = "Voiture", UserId = account.Id };
         var suggestion = new SavingsSuggestion
         {
-            Rule = SuggestionRule.UnallocatedMoney,
+            Rule = SuggestionRule.CategoryOverrun,
             Month = new DateOnly(2026, 10, 1),
             MonthlySavingsInCents = 2500,
+            ReferenceInCents = 12_500,
             Status = SuggestionStatus.Accepted,
             StatusChangedAt = Now.AddDays(-2),
-            UserId = account.Id
+            UserId = account.Id,
+            CategoryId = leisure.Id
         };
-        var movements = new List<BagMovement>
-        {
-            new BagMovement { AmountInCents = 3000, MovedAt = Now.AddDays(-2), DestinationBagId = holidays.Id, SavingsSuggestionId = suggestion.Id },
-            new BagMovement { AmountInCents = 1000, MovedAt = Now.AddDays(-1), SourceBagId = holidays.Id, DestinationBagId = car.Id }
-        };
+        var saving = new RealizedSaving { SuggestionId = suggestion.Id, Month = new DateOnly(2026, 11, 1), AmountInCents = 1_500 };
         var budgetType = await databaseContext.AlertTypes.AsNoTracking().SingleAsync(type => type.Kind == AlertKind.BudgetReached);
-        var alert = Alert.ForBagGoal(account.Id, holidays.Id, Now);
-        var request = SupportRequest.FromUser(account.Id, "Où est mon sac ?", Now.AddDays(-3));
-        var response = SupportResponse.Create(request.Id, "Dans la liste des sacs.", Now.AddDays(-2));
+        var alert = Alert.ForSuggestions(account.Id, new DateOnly(2026, 10, 1), Now);
+        var request = SupportRequest.FromUser(account.Id, "Où sont mes stratégies ?", Now.AddDays(-3));
+        var response = SupportResponse.Create(request.Id, "Dans l'onglet des stratégies.", Now.AddDays(-2));
 
         databaseContext.BankTransactions.AddRange(transactions);
         databaseContext.CategorizationRules.Add(new CategorizationRule { Label = "CB CARREFOUR", CategoryId = leisure.Id, UserId = leisure.UserId });
-        databaseContext.Bags.AddRange(holidays, car);
         databaseContext.SavingsSuggestions.Add(suggestion);
-        databaseContext.BagMovements.AddRange(movements);
+        databaseContext.RealizedSavings.Add(saving);
         databaseContext.AlertPreferences.Add(AlertPreference.Create(account.Id, budgetType, false));
         databaseContext.Alerts.Add(alert);
         databaseContext.SupportRequests.Add(request);
@@ -73,6 +67,6 @@ public sealed record FullAccountRows(
         await databaseContext.SaveChangesAsync();
         databaseContext.ChangeTracker.Clear();
 
-        return new FullAccountRows(account, connection, bankAccount, transactions, categories, leisure, new List<Bag> { holidays, car }, movements, suggestion, alert, request, response);
+        return new FullAccountRows(account, connection, bankAccount, transactions, categories, leisure, suggestion, saving, alert, request, response);
     }
 }

@@ -2,10 +2,11 @@ using WalletFlow.Application.Suggestions;
 
 namespace WalletFlow.Api.BackgroundTasks;
 
-// Tâche de fond : toutes les heures, calcule les suggestions du mois évalué de chaque utilisateur qui les attend (GR Sacs),
-// à partir du 5 du mois suivant, avec l'alerte « nouvelle suggestion ». Chaque calcul a son propre accès à la base :
-// celui qui échoue va au journal technique, sans arrêter les autres, et sera refait au passage suivant. Chaque passage efface
-// aussi les suggestions ignorées dont la pause de 30 jours est finie (DD §8).
+// Tâche de fond : toutes les heures, calcule les stratégies d'économies du mois évalué de chaque utilisateur qui les attend
+// (GR Stratégies), à partir du 5 du mois suivant, avec l'alerte « nouvelle stratégie d'économies », et mesure ce mois pour ses
+// stratégies acceptées (DD §7). Chaque calcul a son propre accès à la base : celui qui échoue va au journal technique, sans
+// arrêter les autres, et sera refait au passage suivant. Chaque passage efface aussi les stratégies ignorées dont la pause de
+// 30 jours est finie (DD §8).
 public class SuggestionsBackgroundService : RecurringBackgroundService
 {
     public static readonly TimeSpan PassInterval = TimeSpan.FromHours(1);

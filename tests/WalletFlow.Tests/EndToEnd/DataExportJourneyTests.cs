@@ -41,7 +41,7 @@ public class DataExportJourneyTests
             var categoryNames = file.GetProperty("categories").EnumerateArray().Select(category => category.GetProperty("name").GetString()).ToList();
             Assert.Equal(9, categoryNames.Count);
             Assert.Contains("Jardinage", categoryNames);
-            Assert.Equal(10, file.GetProperty("alertSettings").GetArrayLength());
+            Assert.Equal(9, file.GetProperty("alertSettings").GetArrayLength());
             Assert.Equal(0, file.GetProperty("transactions").GetArrayLength());
 
             await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();

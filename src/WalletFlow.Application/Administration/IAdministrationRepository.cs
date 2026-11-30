@@ -4,7 +4,7 @@ namespace WalletFlow.Application.Administration;
 
 // Accès de l'administrateur aux demandes de support et aux statistiques (GR Admin). Implémenté dans la couche Infrastructure.
 // Ces lectures ne filtrent sur aucun utilisateur : seul un administrateur y arrive (voir AdministratorAccessService).
-// Elles ne lisent ni compte bancaire, ni opération, ni solde, ni sac (SS §8). Les méthodes « Prepare… » n'écrivent rien :
+// Elles ne lisent ni compte bancaire, ni opération, ni solde (SS §8). Les méthodes « Prepare… » n'écrivent rien :
 // voir IDatabaseUnitOfWork.
 public interface IAdministrationRepository
 {

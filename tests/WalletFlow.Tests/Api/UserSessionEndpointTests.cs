@@ -580,6 +580,6 @@ public class UserSessionEndpointTests
         }
 
         Assert.Empty(routesRefusedOtherwise);
-        Assert.True(testedRouteCount >= 35, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
+        Assert.True(testedRouteCount >= 30, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
     }
 }

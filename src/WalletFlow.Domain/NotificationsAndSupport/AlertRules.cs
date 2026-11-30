@@ -2,7 +2,7 @@ using WalletFlow.Domain.AccountsAndCategories;
 
 namespace WalletFlow.Domain.NotificationsAndSupport;
 
-// Règles des quatre alertes qu'on peut désactiver (GR Dépenses, GR Sacs, GR Comptes, GR Notif, DD §9.3, §11 et §12) :
+// Règles des trois alertes qu'on peut désactiver (GR Dépenses, GR Stratégies, GR Comptes, GR Notif, DD §9.3, §11 et §12) :
 // quand chacune part, et combien de temps elle est gardée. Les montants se comparent en centimes entiers, en multipliant,
 // jamais en divisant : aucun arrondi caché ne fait partir une alerte trop tôt.
 public static class AlertRules
@@ -11,7 +11,7 @@ public static class AlertRules
     public const short FirstBudgetThreshold = 80;
     public const short FullBudgetThreshold = 100;
 
-    // Une alerte de budget ou de suggestion est gardée pendant les 2 mois qui suivent son mois (DD §12).
+    // Une alerte de budget ou de stratégie est gardée pendant les 2 mois qui suivent son mois (DD §12).
     public const int KeptMonthCount = 2;
 
     // Le mois en cours à Paris, noté par son premier jour : seules ses dépenses déclenchent une alerte de budget.
@@ -41,12 +41,6 @@ public static class AlertRules
         return null;
     }
 
-    // Renvoie vrai si le solde du sac atteint son objectif. Un sac sans objectif n'atteint rien.
-    public static bool IsBagGoalReached(long balanceInCents, int? targetAmountInCents)
-    {
-        return targetAmountInCents is int targetInCents && balanceInCents >= targetInCents;
-    }
-
     // Renvoie vrai si l'utilisateur doit être prévenu : l'autorisation donnée à la banque finit dans 7 jours ou moins,
     // ou elle est déjà finie sans qu'il l'ait été (GR Comptes).
     public static bool IsAuthorizationToRenew(DateTime authorizationExpiresAt, DateTime now)
@@ -54,7 +48,7 @@ public static class AlertRules
         return authorizationExpiresAt - now <= BankConnectionRules.RenewalWarningDelay;
     }
 
-    // Le premier mois dont les alertes de budget et de suggestion sont gardées : celles des mois d'avant sont effacées.
+    // Le premier mois dont les alertes de budget et de stratégie sont gardées : celles des mois d'avant sont effacées.
     // L'alerte d'octobre est gardée en novembre et en décembre, puis effacée le 1er janvier, heure de Paris.
     public static DateOnly FindFirstKeptMonth(DateOnly today)
     {

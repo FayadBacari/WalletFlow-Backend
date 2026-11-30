@@ -1,21 +1,26 @@
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Tests.Domain;
 
-// Vérifie qu'une suggestion ne reçoit qu'une seule réponse, et le repère du dernier mois calculé (GR Sacs, DD §3 et §8).
+// Vérifie qu'une stratégie d'économies ne reçoit qu'une seule réponse, son budget proposé, ce qui la rend mesurable, et le
+// repère du dernier mois calculé (GR Stratégies, DD §3, §7 et §8).
 public class SavingsSuggestionTests
 {
     private static readonly DateTime Now = new DateTime(2026, 11, 4, 12, 0, 0, DateTimeKind.Utc);
 
-    // Crée une suggestion proposée.
-    private static SavingsSuggestion CreateProposed(SuggestionRule rule = SuggestionRule.UnallocatedMoney, Guid? categoryId = null)
+    // Crée une stratégie proposée, avec ou sans référence.
+    private static SavingsSuggestion CreateProposed(
+        SuggestionRule rule = SuggestionRule.InsufficientSavings,
+        Guid? categoryId = null,
+        long? referenceInCents = 20_000)
     {
         return new SavingsSuggestion
         {
             Rule = rule,
             Month = new DateOnly(2026, 10, 1),
             MonthlySavingsInCents = 5_000,
+            ReferenceInCents = referenceInCents,
             UserId = Guid.NewGuid(),
             CategoryId = categoryId
         };
@@ -36,7 +41,7 @@ public class SavingsSuggestionTests
         Assert.Equal(Now.AddMinutes(1), ignored.StatusChangedAt);
     }
 
-    // Une suggestion acceptée ou ignorée ne change plus : une seconde réponse est refusée, et la première reste.
+    // Une stratégie acceptée ou ignorée ne change plus : une seconde réponse est refusée, et la première reste.
     [Fact]
     public void SecondAnswerIsRefused()
     {
@@ -53,7 +58,7 @@ public class SavingsSuggestionTests
         Assert.Equal(SuggestionStatus.Ignored, ignored.Status);
     }
 
-    // Seule une suggestion de dépassement encore proposée et sans catégorie est retirée : sa catégorie a été supprimée.
+    // Seule une stratégie de dépassement encore proposée et sans catégorie est retirée : sa catégorie a été supprimée.
     [Fact]
     public void OnlyAnUnansweredOverrunWithoutCategoryIsWithdrawn()
     {
@@ -65,8 +70,44 @@ public class SavingsSuggestionTests
         Assert.True(withdrawn.IsWithdrawn());
         Assert.False(withCategory.IsWithdrawn());
         Assert.False(accepted.IsWithdrawn());
-        Assert.False(CreateProposed(SuggestionRule.UnallocatedMoney).IsWithdrawn());
         Assert.False(CreateProposed(SuggestionRule.InsufficientSavings).IsWithdrawn());
+    }
+
+    // Seul un dépassement avec sa référence propose un budget : 200 € dépensés et 50 € à économiser donnent 150 €.
+    [Fact]
+    public void OnlyAnOverrunWithItsReferenceProposesABudget()
+    {
+        Assert.Equal(15_000, CreateProposed(SuggestionRule.CategoryOverrun, Guid.NewGuid()).FindProposedBudget());
+        Assert.Null(CreateProposed(SuggestionRule.CategoryOverrun, Guid.NewGuid(), null).FindProposedBudget());
+        Assert.Null(CreateProposed(SuggestionRule.InsufficientSavings).FindProposedBudget());
+    }
+
+    // DD §7 : seule une stratégie acceptée, avec sa référence, et pour un dépassement avec sa catégorie, se mesure.
+    [Fact]
+    public void OnlyAnAcceptedStrategyWithItsReferenceIsMeasurable()
+    {
+        var measurable = new List<SavingsSuggestion>
+        {
+            CreateProposed(SuggestionRule.CategoryOverrun, Guid.NewGuid()),
+            CreateProposed(SuggestionRule.InsufficientSavings),
+        };
+        var notMeasurable = new List<SavingsSuggestion>
+        {
+            CreateProposed(SuggestionRule.CategoryOverrun, null),
+            CreateProposed(SuggestionRule.InsufficientSavings, null, null),
+        };
+        foreach (var suggestion in measurable.Concat(notMeasurable))
+        {
+            suggestion.Accept(Now);
+        }
+
+        var ignored = CreateProposed();
+        ignored.Ignore(Now);
+
+        Assert.All(measurable, suggestion => Assert.True(suggestion.IsMeasurable()));
+        Assert.All(notMeasurable, suggestion => Assert.False(suggestion.IsMeasurable()));
+        Assert.False(ignored.IsMeasurable());
+        Assert.False(CreateProposed().IsMeasurable());
     }
 
     // Le repère n'avance que vers un mois plus récent, toujours un premier jour de mois.

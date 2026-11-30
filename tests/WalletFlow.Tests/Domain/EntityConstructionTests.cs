@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
 
@@ -95,41 +95,52 @@ public class EntityConstructionTests
         Assert.Equal((action.Id, (Guid?)null, (IPAddress?)null), (withoutAccount.Id, withoutAccount.UserId, withoutAccount.IpAddress));
     }
 
-    [Fact]
-    public void MovementLinksTwoDifferentSidesAndASuggestionComesFromAvailableMoney()
-    {
-        var bagId = Guid.NewGuid();
-
-        Assert.Throws<ArgumentException>(() => new BagMovement(100, Now, null, null));
-        Assert.Throws<ArgumentException>(() => new BagMovement(100, Now, bagId, bagId));
-        Assert.Throws<ArgumentException>(() => new BagMovement(0, Now, null, bagId));
-        Assert.Throws<ArgumentException>(() => new BagMovement(100, Now, Guid.NewGuid(), bagId, Guid.NewGuid()));
-
-        var movement = new BagMovement(100, Now, null, bagId, Guid.NewGuid());
-        Assert.Equal(bagId, movement.DestinationBagId);
-    }
-
+    // Une stratégie vise une catégorie seulement pour un dépassement, porte sur un premier jour de mois, et la dépense de
+    // référence d'un dépassement vaut au moins son économie (ck_suggestion_reference). Celle de l'épargne peut être négative.
     [Fact]
     public void SuggestionTargetsACategoryOnlyForAnOverrunOnTheFirstDayOfAMonth()
     {
         var month = new DateOnly(2026, 10, 1);
 
-        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.CategoryOverrun, month, 100, UserId, null));
-        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.UnallocatedMoney, month, 100, UserId, Guid.NewGuid()));
-        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.UnallocatedMoney, new DateOnly(2026, 10, 2), 100, UserId, null));
-        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.UnallocatedMoney, month, 0, UserId, null));
+        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.CategoryOverrun, month, 100, 100, UserId, null));
+        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.InsufficientSavings, month, 100, 100, UserId, Guid.NewGuid()));
+        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.InsufficientSavings, new DateOnly(2026, 10, 2), 100, 100, UserId, null));
+        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.InsufficientSavings, month, 0, 100, UserId, null));
+        Assert.Throws<ArgumentException>(() => new SavingsSuggestion(SuggestionRule.CategoryOverrun, month, 100, 99, UserId, Guid.NewGuid()));
 
-        var suggestion = new SavingsSuggestion(SuggestionRule.UnallocatedMoney, month, 100, UserId, null);
-        Assert.Equal((SuggestionStatus.Proposed, (DateTime?)null), (suggestion.Status, suggestion.StatusChangedAt));
+        var suggestion = new SavingsSuggestion(SuggestionRule.InsufficientSavings, month, 100, -5_000, UserId, null);
+        Assert.Equal((SuggestionStatus.Proposed, (DateTime?)null, (long?)-5_000), (suggestion.Status, suggestion.StatusChangedAt, suggestion.ReferenceInCents));
+        var overrun = new SavingsSuggestion(SuggestionRule.CategoryOverrun, month, 100, 100, UserId, Guid.NewGuid());
+        Assert.Equal((long?)100, overrun.ReferenceInCents);
+    }
+
+    // Une économie réalisée ne vient que d'une stratégie mesurable, pour un des 3 mois qui suivent son mois évalué, et va de
+    // 0 à son économie mensuelle (ck_economie_montant, ck_economie_mois).
+    [Fact]
+    public void RealizedSavingComesFromAMeasurableStrategyInAMeasuredMonth()
+    {
+        var month = new DateOnly(2026, 10, 1);
+        var proposed = new SavingsSuggestion(SuggestionRule.CategoryOverrun, month, 5_000, 20_000, UserId, Guid.NewGuid());
+        var accepted = new SavingsSuggestion(SuggestionRule.CategoryOverrun, month, 5_000, 20_000, UserId, Guid.NewGuid());
+        accepted.Accept(Now);
+
+        Assert.Throws<InvalidOperationException>(() => new RealizedSaving(proposed, month.AddMonths(1), 1_000));
+        Assert.Throws<ArgumentException>(() => new RealizedSaving(accepted, month, 1_000));
+        Assert.Throws<ArgumentException>(() => new RealizedSaving(accepted, month.AddMonths(4), 1_000));
+        Assert.Throws<ArgumentException>(() => new RealizedSaving(accepted, month.AddMonths(1).AddDays(1), 1_000));
+        Assert.Throws<ArgumentException>(() => new RealizedSaving(accepted, month.AddMonths(1), -1));
+        Assert.Throws<ArgumentException>(() => new RealizedSaving(accepted, month.AddMonths(1), 5_001));
+
+        var saving = new RealizedSaving(accepted, month.AddMonths(3), 0);
+        Assert.Equal((accepted.Id, month.AddMonths(3), 0), (saving.SuggestionId, saving.Month, saving.AmountInCents));
     }
 
     [Fact]
-    public void RuleCategoryBagAndOperationRefuseWhatTheDatabaseRefuses()
+    public void RuleCategoryAndOperationRefuseWhatTheDatabaseRefuses()
     {
         Assert.Throws<ArgumentException>(() => new CategorizationRule("cb carrefour", Guid.NewGuid(), UserId));
         Assert.Throws<ArgumentException>(() => new CategorizationRule("CB CARREFOUR", Guid.NewGuid(), Guid.Empty));
         Assert.Throws<ArgumentException>(() => new Category("", UserId));
-        Assert.Throws<ArgumentException>(() => new Bag(new string('a', 51), UserId));
         Assert.Throws<ArgumentException>(() => new BankTransaction("operation", new DateOnly(1999, 12, 31), "CB", -100, Guid.NewGuid(), Guid.NewGuid()));
         Assert.Throws<ArgumentException>(() => new BankTransaction("operation", new DateOnly(2026, 11, 2), "CB", 0, Guid.NewGuid(), Guid.NewGuid()));
         Assert.Throws<ArgumentException>(() => new BankConnection("", "Banque", Now, UserId));

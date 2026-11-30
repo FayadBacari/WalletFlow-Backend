@@ -4,7 +4,7 @@ using WalletFlow.Infrastructure.Emails;
 
 namespace WalletFlow.Tests.Infrastructure;
 
-// Vérifie le texte des quatre alertes qu'on peut désactiver (GR Notif, SS §9) : aucun montant, aucun lien, le nom de ce
+// Vérifie le texte des trois alertes qu'on peut désactiver (GR Notif, SS §9) : aucun montant, aucun lien, le nom de ce
 // qu'elles visent dans le texte et jamais dans l'objet, et les dates en toutes lettres, à l'heure de Paris.
 public class FrenchAlertEmailsTests
 {
@@ -12,14 +12,13 @@ public class FrenchAlertEmailsTests
 
     private readonly FrenchAlertEmails emails = new FrenchAlertEmails();
 
-    // Les quatre e-mails, un de chaque type, pour vérifier ce qu'ils ont tous en commun.
+    // Les trois e-mails, un de chaque type, pour vérifier ce qu'ils ont tous en commun.
     private List<EmailMessage> CreateOneOfEach()
     {
         return new List<EmailMessage>
         {
             emails.CreateEmail(Recipient, new AlertEmailContent.BudgetReached { CategoryName = "Loisirs", Month = new DateOnly(2026, 11, 1), Threshold = 80 }),
             emails.CreateEmail(Recipient, new AlertEmailContent.NewSuggestions { Month = new DateOnly(2026, 10, 1) }),
-            emails.CreateEmail(Recipient, new AlertEmailContent.BagGoalReached { BagName = "Vacances" }),
             emails.CreateEmail(Recipient, new AlertEmailContent.BankAuthorizationToRenew
             {
                 BankName = "Banque du Nord",
@@ -51,8 +50,7 @@ public class FrenchAlertEmailsTests
         var all = CreateOneOfEach();
 
         Assert.Contains("« Loisirs »", all[0].Body);
-        Assert.Contains("« Vacances »", all[2].Body);
-        Assert.Contains("« Banque du Nord »", all[3].Body);
+        Assert.Contains("« Banque du Nord »", all[2].Body);
         Assert.All(all, email => Assert.DoesNotContain("«", email.Subject));
     }
 
@@ -82,7 +80,8 @@ public class FrenchAlertEmailsTests
         var email = emails.CreateEmail(Recipient, new AlertEmailContent.NewSuggestions { Month = new DateOnly(2026, month, 1) });
 
         Assert.Contains(expectedWords, email.Body);
-        Assert.Equal("De nouvelles suggestions d'épargne t'attendent", email.Subject);
+        Assert.Contains("te propose de nouvelles stratégies d'économies.", email.Body);
+        Assert.Equal("De nouvelles stratégies d'économies t'attendent", email.Subject);
     }
 
     // La date de fin est celle de Paris : 23 h 30 en temps universel le 31 décembre, c'est déjà le 1er janvier.
@@ -106,7 +105,7 @@ public class FrenchAlertEmailsTests
     [Fact]
     public void AuthorizationEmailWarnsAgainstLinks()
     {
-        var email = CreateOneOfEach()[3];
+        var email = CreateOneOfEach()[2];
 
         Assert.Contains("ouvre WalletFlow et renouvelle-la", email.Body);
         Assert.Contains("ne renouvelle jamais ton autorisation depuis un lien reçu par e-mail", email.Body);

@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using WalletFlow.Application.Security;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Infrastructure.Persistence.Repositories;
 using static WalletFlow.Tests.Infrastructure.BankTestRows;
@@ -23,11 +23,8 @@ public class ResourceOwnershipRepositoryTests
         var category = await databaseContext.Categories.SingleAsync(row => row.UserId == user.Id && row.Name == "Alimentation");
         var operation = CreateTransaction(account.Id, category.Id, "operation-proprietaire");
         await SaveTransactionsAsync(databaseContext, operation);
-        var bag = new Bag { Name = "Vacances", UserId = user.Id };
-        var otherBag = new Bag { Name = "Sac d'un autre", UserId = otherUser.Id };
-        var suggestion = new SavingsSuggestion { Rule = SuggestionRule.UnallocatedMoney, Month = new DateOnly(2026, 10, 1), MonthlySavingsInCents = 500, UserId = user.Id };
-        var otherSuggestion = new SavingsSuggestion { Rule = SuggestionRule.UnallocatedMoney, Month = new DateOnly(2026, 10, 1), MonthlySavingsInCents = 500, UserId = otherUser.Id };
-        databaseContext.Bags.AddRange(bag, otherBag);
+        var suggestion = new SavingsSuggestion { Rule = SuggestionRule.InsufficientSavings, Month = new DateOnly(2026, 10, 1), MonthlySavingsInCents = 500, UserId = user.Id };
+        var otherSuggestion = new SavingsSuggestion { Rule = SuggestionRule.InsufficientSavings, Month = new DateOnly(2026, 10, 1), MonthlySavingsInCents = 500, UserId = otherUser.Id };
         databaseContext.SavingsSuggestions.AddRange(suggestion, otherSuggestion);
         var supportRequest = SupportRequest.FromUser(user.Id, "Bonjour", Now);
         var otherSupportRequest = SupportRequest.FromUser(otherUser.Id, "Bonjour", Now);
@@ -40,8 +37,6 @@ public class ResourceOwnershipRepositoryTests
         Assert.Equal(user.Id, await repository.FindOwnerAsync(OwnedResource.BankConnection, connection.Id));
         Assert.Equal(user.Id, await repository.FindOwnerAsync(OwnedResource.BankAccount, account.Id));
         Assert.Equal(user.Id, await repository.FindOwnerAsync(OwnedResource.Transaction, operation.Id));
-        Assert.Equal(user.Id, await repository.FindOwnerAsync(OwnedResource.Bag, bag.Id));
-        Assert.Equal(otherUser.Id, await repository.FindOwnerAsync(OwnedResource.Bag, otherBag.Id));
         Assert.Equal(user.Id, await repository.FindOwnerAsync(OwnedResource.Suggestion, suggestion.Id));
         Assert.Equal(otherUser.Id, await repository.FindOwnerAsync(OwnedResource.Suggestion, otherSuggestion.Id));
         Assert.Equal(user.Id, await repository.FindOwnerAsync(OwnedResource.SupportRequest, supportRequest.Id));
@@ -66,7 +61,6 @@ public class ResourceOwnershipRepositoryTests
             Assert.Null(await repository.FindOwnerAsync(resource, Guid.NewGuid()));
         }
 
-        Assert.Null(await repository.FindOwnerAsync(OwnedResource.Bag, account.Id));
         Assert.Null(await repository.FindOwnerAsync(OwnedResource.Suggestion, account.Id));
         Assert.Null(await repository.FindOwnerAsync(OwnedResource.Transaction, connection.Id));
         Assert.Null(await repository.FindOwnerAsync(OwnedResource.SupportRequest, account.Id));

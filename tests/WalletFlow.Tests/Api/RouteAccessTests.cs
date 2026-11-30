@@ -106,6 +106,6 @@ public class RouteAccessTests
         }
 
         Assert.Empty(routesAnsweredOtherwise);
-        Assert.True(testedRouteCount >= 54, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
+        Assert.True(testedRouteCount >= 47, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
     }
 }

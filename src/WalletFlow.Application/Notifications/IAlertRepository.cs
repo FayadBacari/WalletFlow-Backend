@@ -6,7 +6,7 @@ namespace WalletFlow.Application.Notifications;
 // Les objets lus sont suivis, sauf mention contraire, et les méthodes « Prepare… » n'écrivent rien (voir IDatabaseUnitOfWork).
 public interface IAlertRepository
 {
-    // Donne les 10 types d'alerte. Rien n'est suivi.
+    // Donne les 9 types d'alerte. Rien n'est suivi.
     Task<List<AlertType>> FindTypesAsync(CancellationToken cancellationToken = default);
 
     // Donne les choix enregistrés de l'utilisateur. Un type sans choix enregistré est activé. Rien n'est suivi.
@@ -20,9 +20,6 @@ public interface IAlertRepository
 
     // Donne les alertes de budget de l'utilisateur pour ce mois. Rien n'est suivi.
     Task<List<Alert>> FindBudgetAlertsAsync(Guid userId, DateOnly month, CancellationToken cancellationToken = default);
-
-    // Cherche l'alerte d'objectif de ce sac. Renvoie null s'il n'en a pas.
-    Task<Alert?> FindBagAlertAsync(Guid bagId, CancellationToken cancellationToken = default);
 
     // Cherche l'alerte d'autorisation de cette connexion bancaire. Renvoie null si elle n'en a pas.
     Task<Alert?> FindConnectionAlertAsync(Guid connectionId, CancellationToken cancellationToken = default);
@@ -41,11 +38,11 @@ public interface IAlertRepository
     // Garde de côté une nouvelle alerte : elle ne sera enregistrée qu'avec les autres changements.
     void PrepareAlert(Alert alert);
 
-    // Prépare l'effacement de cette alerte, lue par FindBagAlertAsync ou FindConnectionAlertAsync. Son e-mail, s'il attend
+    // Prépare l'effacement de cette alerte, lue par FindConnectionAlertAsync. Son e-mail, s'il attend
     // encore dans la file, part avec elle (ON DELETE CASCADE).
     void PrepareDeletion(Alert alert);
 
-    // Efface les alertes de budget et de suggestion des mois d'avant celui-ci, et renvoie leur nombre (SS §7).
+    // Efface les alertes de budget et de stratégie des mois d'avant celui-ci, et renvoie leur nombre (SS §7).
     // Cette écriture est immédiate.
     Task<int> DeleteMonthAlertsBeforeAsync(DateOnly firstKeptMonth, CancellationToken cancellationToken = default);
 }

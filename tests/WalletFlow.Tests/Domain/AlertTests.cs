@@ -22,7 +22,6 @@ public class AlertTests
         Assert.Equal(November, alert.Month);
         Assert.Equal((short)80, alert.Threshold);
         Assert.Equal(Now, alert.CreatedAt);
-        Assert.Null(alert.BagId);
         Assert.Null(alert.ConnectionId);
     }
 
@@ -56,34 +55,28 @@ public class AlertTests
         Assert.Equal(November, alert.Month);
         Assert.Null(alert.Threshold);
         Assert.Null(alert.CategoryId);
-        Assert.Null(alert.BagId);
         Assert.Null(alert.ConnectionId);
     }
 
     [Fact]
-    public void BagAndConnectionAlertsNameTheirTargetOnly()
+    public void ConnectionAlertNamesItsConnectionOnly()
     {
-        var bagId = Guid.NewGuid();
         var connectionId = Guid.NewGuid();
 
-        var bagAlert = Alert.ForBagGoal(Guid.NewGuid(), bagId, Now);
         var connectionAlert = Alert.ForBankAuthorization(Guid.NewGuid(), connectionId, Now);
 
-        Assert.Equal(AlertKind.BagGoalReached, bagAlert.Kind);
-        Assert.Equal(bagId, bagAlert.BagId);
-        Assert.Null(bagAlert.Month);
-        Assert.Null(bagAlert.ConnectionId);
         Assert.Equal(AlertKind.BankAuthorizationToRenew, connectionAlert.Kind);
         Assert.Equal(connectionId, connectionAlert.ConnectionId);
         Assert.Null(connectionAlert.Month);
-        Assert.Null(connectionAlert.BagId);
+        Assert.Null(connectionAlert.CategoryId);
+        Assert.Null(connectionAlert.Threshold);
     }
 
     // L'e-mail d'une alerte vise le compte de l'alerte, sans adresse ni adresse IP, et part tout de suite (ck_demande_email_*).
     [Fact]
     public void AlertEmailIsLinkedToItsAlertAndLeavesAtOnce()
     {
-        var alert = Alert.ForBagGoal(Guid.NewGuid(), Guid.NewGuid(), Now);
+        var alert = Alert.ForBankAuthorization(Guid.NewGuid(), Guid.NewGuid(), Now);
 
         var request = EmailRequest.ForAlert(alert);
 

@@ -10,7 +10,7 @@ namespace WalletFlow.Api.Controllers;
 
 // Administration (GR Admin, SS §8). Chaque route demande une session, que [Authorize] redit, et le jeton anti-CSRF, comme
 // toute route (voir Program.cs), puis le filtre AdministratorOnlyFilter la réserve à l'administrateur qui a activé la double
-// authentification. L'administrateur ne voit ni compte bancaire, ni opération, ni solde, ni sac : seulement l'adresse et l'état
+// authentification. L'administrateur ne voit ni compte bancaire, ni opération, ni solde : seulement l'adresse et l'état
 // d'un compte, les demandes de support et des statistiques sans argent. Il agit sur tous les comptes : un identifiant reçu ici
 // n'est jamais celui « d'un autre ».
 [ApiController]

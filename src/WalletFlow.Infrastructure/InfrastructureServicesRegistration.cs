@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging;
 using WalletFlow.Application.AccountRecovery;
 using WalletFlow.Application.AccountSettings;
 using WalletFlow.Application.Administration;
-using WalletFlow.Application.Bags;
 using WalletFlow.Application.Suggestions;
 using WalletFlow.Application.Support;
 using WalletFlow.Application.BankConnections;
@@ -49,7 +48,6 @@ public static class InfrastructureServicesRegistration
         services.AddScoped<ICategoryRepository, CategoryRepository>();
         services.AddScoped<IBankConnectionRepository, BankConnectionRepository>();
         services.AddScoped<ITransactionRepository, TransactionRepository>();
-        services.AddScoped<IBagRepository, BagRepository>();
         services.AddScoped<ISuggestionRepository, SuggestionRepository>();
         services.AddScoped<IResourceOwnershipRepository, ResourceOwnershipRepository>();
         services.AddScoped<IEmailRequestRepository, EmailRequestRepository>();

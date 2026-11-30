@@ -9,7 +9,7 @@ namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
 // Lit et écrit, pour l'administrateur, les demandes de support et les statistiques dans la base PostgreSQL (GR Admin). Ces
 // lectures ne filtrent sur aucun utilisateur : seul un administrateur y arrive. Elles ne touchent jamais aux comptes bancaires,
-// aux opérations, aux soldes ni aux sacs (SS §8).
+// aux opérations ni aux soldes (SS §8).
 public class AdministrationRepository : IAdministrationRepository
 {
     private readonly WalletFlowDatabaseContext databaseContext;

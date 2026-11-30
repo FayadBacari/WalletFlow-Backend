@@ -6,8 +6,8 @@ using WalletFlow.Domain.NotificationsAndSupport;
 
 namespace WalletFlow.Infrastructure.Emails;
 
-// Texte en français des quatre alertes qu'on peut désactiver (GR Notif). Aucune ne cite de montant ni ne contient de lien :
-// l'utilisateur ouvre lui-même WalletFlow (SS §9). Les noms de catégorie, de sac et de banque sont écrits dans le texte,
+// Texte en français des trois alertes qu'on peut désactiver (GR Notif). Aucune ne cite de montant ni ne contient de lien :
+// l'utilisateur ouvre lui-même WalletFlow (SS §9). Les noms de catégorie et de banque sont écrits dans le texte,
 // jamais dans l'objet. Les dates sont celles de Paris, en toutes lettres.
 public class FrenchAlertEmails : IAlertEmails
 {
@@ -22,7 +22,6 @@ public class FrenchAlertEmails : IAlertEmails
         {
             AlertEmailContent.BudgetReached budget => CreateBudgetEmail(recipient, budget),
             AlertEmailContent.NewSuggestions suggestions => CreateSuggestionsEmail(recipient, suggestions),
-            AlertEmailContent.BagGoalReached bag => CreateBagEmail(recipient, bag),
             AlertEmailContent.BankAuthorizationToRenew authorization => CreateAuthorizationEmail(recipient, authorization),
             _ => throw new InvalidOperationException("Cette alerte n'a pas de texte.")
         };
@@ -47,36 +46,20 @@ public class FrenchAlertEmails : IAlertEmails
         return new EmailMessage(recipient, subject, body);
     }
 
-    // Le calcul du mois propose de nouvelles suggestions d'épargne.
+    // Le calcul du mois propose de nouvelles stratégies d'économies.
     private static EmailMessage CreateSuggestionsEmail(string recipient, AlertEmailContent.NewSuggestions suggestions)
     {
         var body = $"""
             Bonjour,
 
-            WalletFlow a étudié tes opérations {WriteMonthAfterOf(suggestions.Month)} et te propose de nouvelles suggestions d'épargne.
+            WalletFlow a étudié tes opérations {WriteMonthAfterOf(suggestions.Month)} et te propose de nouvelles stratégies d'économies.
 
             Ouvre WalletFlow pour les voir, les accepter ou les ignorer.
 
             {SettingsReminder}
             """;
 
-        return new EmailMessage(recipient, "De nouvelles suggestions d'épargne t'attendent", body);
-    }
-
-    // Un sac atteint son objectif.
-    private static EmailMessage CreateBagEmail(string recipient, AlertEmailContent.BagGoalReached bag)
-    {
-        var body = $"""
-            Bonjour,
-
-            Ton sac « {bag.BagName} » a atteint son objectif. Bravo !
-
-            Tu peux lui donner un nouvel objectif dans WalletFlow.
-
-            {SettingsReminder}
-            """;
-
-        return new EmailMessage(recipient, "Un de tes sacs a atteint son objectif", body);
+        return new EmailMessage(recipient, "De nouvelles stratégies d'économies t'attendent", body);
     }
 
     // L'autorisation donnée à une banque est à renouveler. Aucun lien : un e-mail qui propose de reconnecter sa banque

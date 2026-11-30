@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Domain.AccountsAndCategories;
-using WalletFlow.Domain.BagsAndSuggestions;
+using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
@@ -35,7 +35,7 @@ public class ForeignIdRequestTests
 
     // Les ressources d'un utilisateur, une de chaque sorte qu'une requête peut viser.
     private sealed record OwnedIds(
-        Guid Category, Guid Transaction, Guid Connection, Guid BankAccount, Guid Bag, Guid Suggestion, Guid SupportRequest);
+        Guid Category, Guid Transaction, Guid Connection, Guid BankAccount, Guid Suggestion, Guid SupportRequest);
 
     // Un utilisateur connecté : son navigateur, son jeton anti-CSRF, son compte et ses ressources.
     private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account, OwnedIds Ids);
@@ -77,22 +77,8 @@ public class ForeignIdRequestTests
             (own, id) => Get("/api/charts/months?" + ChartPeriod + "&accountId=" + id)),
         EmptyResult("GET api/charts/comparison", "accountId", ids => ids.BankAccount,
             (own, id) => Get("/api/charts/comparison?accountId=" + id)),
-        NotFound("PUT api/bags/{bagId:guid}/name", "bagId", ids => ids.Bag,
-            (own, id) => Put("/api/bags/" + id + "/name", new { name = "Piraté" })),
-        NotFound("PUT api/bags/{bagId:guid}/goal", "bagId", ids => ids.Bag,
-            (own, id) => Put("/api/bags/" + id + "/goal", new { targetAmountInCents = 1, targetDate = (DateOnly?)null })),
-        NotFound("DELETE api/bags/{bagId:guid}", "bagId", ids => ids.Bag,
-            (own, id) => Delete("/api/bags/" + id)),
-        NotFound("GET api/bags/{bagId:guid}/movements", "bagId", ids => ids.Bag,
-            (own, id) => Get("/api/bags/" + id + "/movements")),
-        NotFound("POST api/bags/movements", "sourceBagId", ids => ids.Bag,
-            (own, id) => Post("/api/bags/movements", new { sourceBagId = id, destinationBagId = own.Bag, amountInCents = 1 })),
-        NotFound("POST api/bags/movements", "destinationBagId", ids => ids.Bag,
-            (own, id) => Post("/api/bags/movements", new { sourceBagId = own.Bag, destinationBagId = id, amountInCents = 1 })),
         NotFound("POST api/suggestions/{suggestionId:guid}/accept", "suggestionId", ids => ids.Suggestion,
-            (own, id) => Post("/api/suggestions/" + id + "/accept", new { bagId = own.Bag, amountInCents = 1_000 })),
-        NotFound("POST api/suggestions/{suggestionId:guid}/accept", "bagId", ids => ids.Bag,
-            (own, id) => Post("/api/suggestions/" + own.Suggestion + "/accept", new { bagId = id, amountInCents = 1_000 })),
+            (own, id) => Post("/api/suggestions/" + id + "/accept", new { setBudget = true })),
         NotFound("POST api/suggestions/{suggestionId:guid}/ignore", "suggestionId", ids => ids.Suggestion,
             (own, id) => Post("/api/suggestions/" + id + "/ignore", null)),
         NotFound("POST api/bank-connections/{connectionId:guid}/renew", "connectionId", ids => ids.Connection,
@@ -294,8 +280,8 @@ public class ForeignIdRequestTests
     }
 
     // Ajoute un compte avec ses catégories par défaut et le connecte. Lui connecte par l'API une banque avec une opération,
-    // puis lui garde un sac de 10 000 centimes, une suggestion de septembre et une demande de support. Septembre est noté comme calculé : le 4 novembre
-    // de la fausse horloge, la liste des suggestions le montre sans rien recalculer.
+    // puis lui garde un dépassement de septembre dans « Loisirs », avec un budget proposé, et une demande de support. Septembre est
+    // noté comme calculé : le 4 novembre de la fausse horloge, la liste des stratégies le montre sans rien recalculer.
     private static async Task<LoggedInUser> LogInWithResourcesAsync(ApiFactoryWithFakes api, string email, string stableId)
     {
         var account = await AddAccountAsync(api, email);
@@ -315,32 +301,25 @@ public class ForeignIdRequestTests
         var connectionId = (await ReadJsonAsync(finish)).GetProperty("connectionId").GetGuid();
         var transaction = (await ReadJsonAsync(await client.GetAsync("/api/transactions"))).GetProperty("items").EnumerateArray().Single();
 
-        var bag = new Bag { Name = "Vacances", UserId = account.Id };
-        api.BagRepository.SavedBags.Add(bag);
-        api.BagRepository.SavedMovements.Add(new BagMovement
-        {
-            AmountInCents = 10_000,
-            MovedAt = api.Clock.GetUtcNow().UtcDateTime.AddDays(-1),
-            DestinationBagId = bag.Id
-        });
+        var leisure = api.CategoryRepository.SavedCategories.Single(category => category.UserId == account.Id && category.Name == "Loisirs");
         var suggestion = new SavingsSuggestion
         {
-            Rule = SuggestionRule.UnallocatedMoney,
+            Rule = SuggestionRule.CategoryOverrun,
             Month = September,
             MonthlySavingsInCents = 3_000,
-            UserId = account.Id
+            ReferenceInCents = 13_000,
+            UserId = account.Id,
+            CategoryId = leisure.Id
         };
         api.SuggestionRepository.SavedSuggestions.Add(suggestion);
-        var supportRequest = SupportRequest.FromUser(account.Id, "Où est mon sac ?", api.Clock.GetUtcNow().UtcDateTime);
+        var supportRequest = SupportRequest.FromUser(account.Id, "Où sont mes stratégies ?", api.Clock.GetUtcNow().UtcDateTime);
         api.SupportRepository.SavedRequests.Add(supportRequest);
 
-        var leisure = api.CategoryRepository.SavedCategories.Single(category => category.UserId == account.Id && category.Name == "Loisirs");
         var ids = new OwnedIds(
             leisure.Id,
             transaction.GetProperty("id").GetGuid(),
             connectionId,
             transaction.GetProperty("accountId").GetGuid(),
-            bag.Id,
             suggestion.Id,
             supportRequest.Id);
 
@@ -379,8 +358,7 @@ public class ForeignIdRequestTests
     {
         var addresses = new List<string>
         {
-            "/api/categories", "/api/transactions", "/api/bank-connections", "/api/balance", "/api/bags",
-            "/api/bags/" + user.Ids.Bag + "/movements", "/api/suggestions", "/api/support-requests",
+            "/api/categories", "/api/transactions", "/api/bank-connections", "/api/balance", "/api/suggestions", "/api/support-requests",
             "/api/support-requests/" + user.Ids.SupportRequest
         };
         var view = new StringBuilder();

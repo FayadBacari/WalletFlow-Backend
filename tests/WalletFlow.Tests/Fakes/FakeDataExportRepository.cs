@@ -20,8 +20,6 @@ public class FakeDataExportRepository : IDataExportRepository
             new List<ExportedTransaction>(),
             new List<ExportedCategory> { new ExportedCategory(Guid.NewGuid(), "Catégorie de " + email, null, false) },
             new List<ExportedCategorizationRule>(),
-            new List<ExportedBag>(),
-            new List<ExportedBagMovement>(),
             new List<ExportedSuggestion>(),
             new List<ExportedAlertSetting>(),
             new List<ExportedAlert>(),

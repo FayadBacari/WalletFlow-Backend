@@ -4,7 +4,6 @@ using WalletFlow.Application.AccountDeletion;
 using WalletFlow.Application.AccountRecovery;
 using WalletFlow.Application.AccountSettings;
 using WalletFlow.Application.Administration;
-using WalletFlow.Application.Bags;
 using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Categories;
 using WalletFlow.Application.Charts;
@@ -41,7 +40,7 @@ public static class ApplicationServicesRegistration
     // Tâches de fond : effacent chaque jour les comptes non confirmés dont le lien a expiré (GR Auth), les sessions expirées,
     // les événements du journal de sécurité de plus d'un an (SS §11) et les demandes de support de plus d'un an (GR Admin),
     // envoient les e-mails de la file (SS §9), mettent à jour les soldes jusqu'à 4 fois par jour (GR Comptes),
-    // toutes les heures, calculent les suggestions du mois (GR Sacs), préviennent 7 jours avant la fin d'une autorisation
+    // toutes les heures, calculent les suggestions du mois (GR Stratégies), préviennent 7 jours avant la fin d'une autorisation
     // bancaire (GR Comptes) et effacent les vieilles alertes (SS §7), rechiffrent chaque jour avec la clé actuelle les
     // secrets de double authentification (SS §7), et effacent toutes les heures les attentes expirées et les vieux essais des
     // limites de débit (SS §6).
@@ -117,7 +116,7 @@ public static class ApplicationServicesRegistration
         services.AddScoped<EmailChangeConfirmationService>();
     }
 
-    // Argent : catégories, banques, opérations, graphiques, sacs et suggestions (GR Comptes, GR Dépenses, GR Sacs).
+    // Argent : catégories, banques, opérations, graphiques et stratégies d'économies (GR Comptes, GR Dépenses, GR Stratégies).
     private static void AddMoneyUseCases(IServiceCollection services)
     {
         services.AddScoped<CategoryListService>();
@@ -142,14 +141,6 @@ public static class ApplicationServicesRegistration
         services.AddScoped<CategoryExpenseChartService>();
         services.AddScoped<MonthlyTotalsChartService>();
         services.AddScoped<MonthComparisonService>();
-        services.AddScoped<BagListService>();
-        services.AddScoped<BagCreationService>();
-        services.AddScoped<BagRenameService>();
-        services.AddScoped<BagGoalService>();
-        services.AddScoped<BagDeletionService>();
-        services.AddScoped<BagMovementChecks>();
-        services.AddScoped<BagMovementService>();
-        services.AddScoped<BagHistoryService>();
         services.AddScoped<SuggestionCalculationService>();
         services.AddScoped<SuggestionListService>();
         services.AddScoped<SuggestionAcceptanceService>();
@@ -161,7 +152,6 @@ public static class ApplicationServicesRegistration
     {
         services.AddScoped<AlertPreparation>();
         services.AddScoped<BudgetAlertService>();
-        services.AddScoped<BagGoalAlerts>();
         services.AddScoped<BankAuthorizationAlertService>();
         services.AddScoped<AlertCleanupService>();
         services.AddScoped<AlertSettingsService>();
