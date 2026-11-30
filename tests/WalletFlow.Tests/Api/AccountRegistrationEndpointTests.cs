@@ -68,6 +68,11 @@ public class AccountRegistrationEndpointTests
             var allowedClient = CreateClientFromIp(api, "203.0.113." + registrationNumber);
             var allowedResponse = await allowedClient.PostAsJsonAsync(RegistrationEndpoint, request);
             Assert.Equal(HttpStatusCode.OK, allowedResponse.StatusCode);
+
+            // Chaque lien part par la file avant l'inscription suivante : sinon, le nouveau lien remplacerait celui qui attend.
+            var sentCount = registrationNumber;
+            await RecoveryRequestTestValues.WaitUntilAsync(() =>
+                api.EmailSender.SentEmails.Count == sentCount && api.EmailRequests.ReadSavedRequests().Count == 0);
         }
 
         var fourthClient = CreateClientFromIp(api, "203.0.113.4");
@@ -75,6 +80,9 @@ public class AccountRegistrationEndpointTests
 
         Assert.Equal(HttpStatusCode.TooManyRequests, fourthResponse.StatusCode);
         await TooManyRequestsAssertions.AssertTooManyRequestsAsync(fourthResponse, 3600);
+
+        // La quatrième n'a rien mis dans la file : aucun e-mail ne partira plus tard.
+        Assert.Empty(api.EmailRequests.ReadSavedRequests());
         Assert.Equal(3, api.EmailSender.SentEmails.Count);
         SecurityHeadersAssertions.AssertExactSecurityHeaders(fourthResponse);
 

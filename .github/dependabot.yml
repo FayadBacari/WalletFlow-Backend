@@ -1,5 +1,6 @@
 # Dependabot propose chaque semaine la mise à jour des paquets NuGet, des actions de l'intégration continue et des images de
-# base du Dockerfile, désignées par leur empreinte (SS §10).
+# base du Dockerfile, désignées par leur empreinte (SS §10). Les actions de CodeQL arrivent dans une seule PR : ses étapes
+# « init » et « analyze » doivent avoir la même version, et chacune échoue si elle monte seule.
 version: 2
 updates:
   - package-ecosystem: nuget
@@ -11,6 +12,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      codeql:
+        patterns:
+          - "github/codeql-action*"
 
   - package-ecosystem: docker
     directory: /src/WalletFlow.Api
