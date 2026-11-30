@@ -3,7 +3,7 @@
 # (réglage « HealthPort », SS §11) : il reste dans le réseau de l'hébergeur, et le proxy ne le publie jamais.
 # Les images de base sont désignées par leur empreinte, et non par leur seule étiquette : une étiquette peut changer d'image sans
 # prévenir. Dependabot propose chaque semaine la nouvelle empreinte de l'étiquette 10.0 (voir .github/dependabot.yml).
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:12b1135f5f8b3c0a214f2a680ff2033dff4f684f445d6c697d9524ceeb303586 AS base
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ca396ece3f2a2e62c7a03f1d7d710b8bc7e8c9dea5597d091178d9f5bfca13f0 AS base
 USER $APP_UID
 WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS="8080;8081" HealthPort=8081
