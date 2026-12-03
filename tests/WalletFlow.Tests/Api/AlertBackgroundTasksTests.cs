@@ -79,7 +79,7 @@ public sealed class AlertBackgroundTasksTests : IDisposable
     // une stratégie d'épargne.
     private User AddUserWithLowSavings()
     {
-        var user = new User { Email = Guid.NewGuid().ToString("N") + "@exemple.test", PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+        var user = new User { Email = Guid.NewGuid().ToString("N") + "@exemple.test", KeycloakSubject = Guid.NewGuid() };
         services.Suggestions.SavedUsers.Add(user);
         var categories = DefaultCategories.CreateForUser(user.Id);
         services.Bank.Categories.SavedCategories.AddRange(categories);

@@ -9,8 +9,8 @@ using WalletFlow.Api.Controllers;
 using WalletFlow.Application.Categories;
 using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Domain.UsersAndSecurity;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -20,18 +20,16 @@ public class CategoryEndpointTests
     private const string CategoriesEndpoint = "/api/categories";
     private const string OtherUserEmail = "autre-utilisateur@exemple.test";
 
-    // Un utilisateur connecté : son navigateur, son jeton anti-CSRF et son compte.
-    private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account);
+    // Un utilisateur connecté par un jeton de Keycloak, comme l'application : son client et son compte.
+    private sealed record LoggedInUser(HttpClient Client, User Account);
 
-    // Ajoute un compte avec ses 8 catégories par défaut, puis le connecte dans un nouveau navigateur.
-    private static async Task<LoggedInUser> LogInWithCategoriesAsync(ApiFactoryWithFakes api, string email = Email)
+    // Ajoute un compte avec ses 8 catégories par défaut, puis le connecte par un jeton de Keycloak.
+    private static LoggedInUser LogInWithCategories(ApiFactoryWithFakes api, string email = Email)
     {
-        var account = await AddAccountAsync(api, email);
-        api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(account.Id));
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client, email);
+        var user = LogInWithToken(api, email);
+        api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(user.Account.Id));
 
-        return new LoggedInUser(client, csrfToken, account);
+        return new LoggedInUser(user.Client, user.Account);
     }
 
     // Donne la catégorie de ce compte qui porte ce nom.
@@ -40,19 +38,14 @@ public class CategoryEndpointTests
         return api.CategoryRepository.SavedCategories.Single(category => category.UserId == account.Id && category.Name == name);
     }
 
-    // Envoie cette requête, avec ce corps et ce jeton anti-CSRF si le test en donne.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body, string? csrfToken)
+    // Envoie cette requête, avec ce corps s'il y en a un.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body)
     {
         var request = new HttpRequestMessage(method, address);
 
         if (body != null)
         {
             request.Content = JsonContent.Create(body);
-        }
-
-        if (csrfToken != null)
-        {
-            request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
         }
 
         return await client.SendAsync(request);
@@ -65,7 +58,6 @@ public class CategoryEndpointTests
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, user.CsrfToken);
 
         return await user.Client.SendAsync(request);
     }
@@ -111,7 +103,7 @@ public class CategoryEndpointTests
             && securityEvent.UserId == account.Id);
     }
 
-    // --- Session et jeton anti-CSRF
+    // --- Connexion
 
     [Fact]
     public async Task EveryCategoryRouteNeedsASession()
@@ -121,32 +113,10 @@ public class CategoryEndpointTests
         var anyId = Guid.NewGuid();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(CategoriesEndpoint)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, CategoriesEndpoint, new { name = "Abonnements" }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Put, NameAddress(anyId), new { name = "Sorties" }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Put, BudgetAddress(anyId), new { monthlyBudgetInCents = 3000 }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Delete, CategoryAddress(anyId), null, null)).StatusCode);
-    }
-
-    // SS §6 : toute requête qui modifie des données demande le jeton anti-CSRF. Sans lui, rien ne change.
-    [Fact]
-    public async Task WriteRoutesWithoutCsrfTokenChangeNothing()
-    {
-        using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
-        var leisure = FindCategory(api, user.Account, "Loisirs");
-
-        var creation = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "Abonnements" }, null);
-        var rename = await SendAsync(user.Client, HttpMethod.Put, NameAddress(leisure.Id), new { name = "Sorties" }, null);
-        var budget = await SendAsync(user.Client, HttpMethod.Put, BudgetAddress(leisure.Id), new { monthlyBudgetInCents = 3000 }, null);
-        var deletion = await SendAsync(user.Client, HttpMethod.Delete, CategoryAddress(leisure.Id), null, null);
-
-        Assert.Equal(HttpStatusCode.BadRequest, creation.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, rename.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, budget.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, deletion.StatusCode);
-        Assert.Equal(8, api.CategoryRepository.SavedCategories.Count);
-        Assert.Equal("Loisirs", leisure.Name);
-        Assert.Null(leisure.MonthlyBudgetInCents);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, CategoriesEndpoint, new { name = "Abonnements" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Put, NameAddress(anyId), new { name = "Sorties" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Put, BudgetAddress(anyId), new { monthlyBudgetInCents = 3000 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Delete, CategoryAddress(anyId), null)).StatusCode);
     }
 
     // --- Liste
@@ -156,7 +126,7 @@ public class CategoryEndpointTests
     public async Task ListGivesTheDefaultCategoriesInOrderAndIsNeverCached()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
 
         var response = await user.Client.GetAsync(CategoriesEndpoint);
         var categories = (await ReadJsonAsync(response)).EnumerateArray().ToList();
@@ -178,9 +148,9 @@ public class CategoryEndpointTests
     public async Task CreationAnswersCreatedWithTheNewCategory()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "  Abonnements " }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "  Abonnements " });
         var body = await ReadJsonAsync(response);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -194,9 +164,9 @@ public class CategoryEndpointTests
     public async Task InvalidNameIsRefusedOnTheNameField()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "   " }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "   " });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(ErrorMessages.CategoryNameBreaksRules, await ReadFieldErrorAsync(response, "name"));
@@ -207,9 +177,9 @@ public class CategoryEndpointTests
     public async Task NameAlreadyUsedIsRefusedOnTheNameField()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "LOISIRS" }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "LOISIRS" });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(ErrorMessages.CategoryNameAlreadyUsed, await ReadFieldErrorAsync(response, "name"));
@@ -220,13 +190,13 @@ public class CategoryEndpointTests
     public async Task HundredAndFirstCategoryIsRefusedWithAConflict()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         for (var number = 1; number <= 92; number++)
         {
             api.CategoryRepository.SavedCategories.Add(new Category { Name = "Catégorie " + number, UserId = user.Account.Id });
         }
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "Une de trop" }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, CategoriesEndpoint, new { name = "Une de trop" });
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Conflict, ErrorMessages.TooManyCategories);
         Assert.Equal(100, api.CategoryRepository.SavedCategories.Count);
@@ -238,15 +208,14 @@ public class CategoryEndpointTests
     public async Task FieldsAddedToTheCreationAreIgnored()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var otherUserId = Guid.NewGuid();
 
         var response = await SendAsync(
             user.Client,
             HttpMethod.Post,
             CategoriesEndpoint,
-            new { name = "Abonnements", isOtherCategory = true, userId = otherUserId, monthlyBudgetInCents = 5, id = Guid.Empty },
-            user.CsrfToken);
+            new { name = "Abonnements", isOtherCategory = true, userId = otherUserId, monthlyBudgetInCents = 5, id = Guid.Empty });
 
         var created = FindCategory(api, user.Account, "Abonnements");
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -262,10 +231,10 @@ public class CategoryEndpointTests
     public async Task RenameAnswersTheRenamedCategory()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var leisure = FindCategory(api, user.Account, "Loisirs");
 
-        var response = await SendAsync(user.Client, HttpMethod.Put, NameAddress(leisure.Id), new { name = "Sorties" }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Put, NameAddress(leisure.Id), new { name = "Sorties" });
         var body = await ReadJsonAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -279,11 +248,11 @@ public class CategoryEndpointTests
     public async Task OtherCategoryIsNeitherRenamedNorDeleted()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var otherCategory = FindCategory(api, user.Account, "Autres");
 
-        var rename = await SendAsync(user.Client, HttpMethod.Put, NameAddress(otherCategory.Id), new { name = "Divers" }, user.CsrfToken);
-        var deletion = await SendAsync(user.Client, HttpMethod.Delete, CategoryAddress(otherCategory.Id), null, user.CsrfToken);
+        var rename = await SendAsync(user.Client, HttpMethod.Put, NameAddress(otherCategory.Id), new { name = "Divers" });
+        var deletion = await SendAsync(user.Client, HttpMethod.Delete, CategoryAddress(otherCategory.Id), null);
 
         await AssertProblemTitleAsync(rename, HttpStatusCode.Conflict, ErrorMessages.OtherCategoryIsFixed);
         await AssertProblemTitleAsync(deletion, HttpStatusCode.Conflict, ErrorMessages.OtherCategoryIsFixed);
@@ -296,11 +265,11 @@ public class CategoryEndpointTests
     public async Task DeletionThatNeverPassesAsksToRetry()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var leisure = FindCategory(api, user.Account, "Loisirs");
         api.CategoryRepository.DeadlocksBeforeDeletion = CategoryDeletionService.MaximumTries;
 
-        var deletion = await SendAsync(user.Client, HttpMethod.Delete, CategoryAddress(leisure.Id), null, user.CsrfToken);
+        var deletion = await SendAsync(user.Client, HttpMethod.Delete, CategoryAddress(leisure.Id), null);
 
         await AssertProblemTitleAsync(deletion, HttpStatusCode.Conflict, ErrorMessages.CategoriesChangedMeanwhile);
         Assert.Contains(leisure, api.CategoryRepository.SavedCategories);
@@ -312,10 +281,10 @@ public class CategoryEndpointTests
     public async Task BudgetIsSetThenRemoved()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var leisure = FindCategory(api, user.Account, "Loisirs");
 
-        var set = await SendAsync(user.Client, HttpMethod.Put, BudgetAddress(leisure.Id), new { monthlyBudgetInCents = 3000 }, user.CsrfToken);
+        var set = await SendAsync(user.Client, HttpMethod.Put, BudgetAddress(leisure.Id), new { monthlyBudgetInCents = 3000 });
         Assert.Equal(3000, (await ReadJsonAsync(set)).GetProperty("monthlyBudgetInCents").GetInt32());
 
         var removed = await SendRawBudgetAsync(user, leisure.Id, """{ "monthlyBudgetInCents": null }""");
@@ -331,7 +300,7 @@ public class CategoryEndpointTests
     public async Task EmptyBudgetRequestKeepsTheBudget()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var leisure = FindCategory(api, user.Account, "Loisirs");
         await SendRawBudgetAsync(user, leisure.Id, """{ "monthlyBudgetInCents": 3000 }""");
 
@@ -351,7 +320,7 @@ public class CategoryEndpointTests
     public async Task BudgetThatIsNotAWholeNumberOfCentsIsRefused(string json)
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var leisure = FindCategory(api, user.Account, "Loisirs");
 
         var response = await SendRawBudgetAsync(user, leisure.Id, json);
@@ -364,7 +333,7 @@ public class CategoryEndpointTests
     public async Task BudgetOutsideTheLimitsIsRefusedOnTheBudgetField()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var leisure = FindCategory(api, user.Account, "Loisirs");
 
         var response = await SendRawBudgetAsync(user, leisure.Id, """{ "monthlyBudgetInCents": 0 }""");
@@ -380,10 +349,10 @@ public class CategoryEndpointTests
     public async Task DeletionAnswersAMessageAndTheCategoryLeavesTheList()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var leisure = FindCategory(api, user.Account, "Loisirs");
 
-        var response = await SendAsync(user.Client, HttpMethod.Delete, CategoryAddress(leisure.Id), null, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Delete, CategoryAddress(leisure.Id), null);
         var list = await ReadJsonAsync(await user.Client.GetAsync(CategoriesEndpoint));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -399,14 +368,14 @@ public class CategoryEndpointTests
     public async Task UserCannotReadNorChangeTheCategoriesOfAnotherUser()
     {
         using var api = new ApiFactoryWithFakes();
-        var userA = await LogInWithCategoriesAsync(api);
-        var userB = await LogInWithCategoriesAsync(api, OtherUserEmail);
+        var userA = LogInWithCategories(api);
+        var userB = LogInWithCategories(api, OtherUserEmail);
         var leisureOfA = FindCategory(api, userA.Account, "Loisirs");
 
         var listOfB = await ReadJsonAsync(await userB.Client.GetAsync(CategoriesEndpoint));
-        var rename = await SendAsync(userB.Client, HttpMethod.Put, NameAddress(leisureOfA.Id), new { name = "Piratée" }, userB.CsrfToken);
-        var budget = await SendAsync(userB.Client, HttpMethod.Put, BudgetAddress(leisureOfA.Id), new { monthlyBudgetInCents = 1 }, userB.CsrfToken);
-        var deletion = await SendAsync(userB.Client, HttpMethod.Delete, CategoryAddress(leisureOfA.Id), null, userB.CsrfToken);
+        var rename = await SendAsync(userB.Client, HttpMethod.Put, NameAddress(leisureOfA.Id), new { name = "Piratée" });
+        var budget = await SendAsync(userB.Client, HttpMethod.Put, BudgetAddress(leisureOfA.Id), new { monthlyBudgetInCents = 1 });
+        var deletion = await SendAsync(userB.Client, HttpMethod.Delete, CategoryAddress(leisureOfA.Id), null);
 
         Assert.DoesNotContain(listOfB.EnumerateArray(), category => category.GetProperty("id").GetGuid() == leisureOfA.Id);
         Assert.Equal(HttpStatusCode.NotFound, rename.StatusCode);
@@ -424,12 +393,12 @@ public class CategoryEndpointTests
     public async Task CategoryOfAnotherUserAnswersLikeAnUnknownAddress()
     {
         using var api = new ApiFactoryWithFakes();
-        var userA = await LogInWithCategoriesAsync(api);
-        var userB = await LogInWithCategoriesAsync(api, OtherUserEmail);
+        var userA = LogInWithCategories(api);
+        var userB = LogInWithCategories(api, OtherUserEmail);
         var leisureOfA = FindCategory(api, userA.Account, "Loisirs");
 
-        var foreignCategory = await SendAsync(userB.Client, HttpMethod.Delete, CategoryAddress(leisureOfA.Id), null, userB.CsrfToken);
-        var unknownCategory = await SendAsync(userB.Client, HttpMethod.Delete, CategoryAddress(Guid.NewGuid()), null, userB.CsrfToken);
+        var foreignCategory = await SendAsync(userB.Client, HttpMethod.Delete, CategoryAddress(leisureOfA.Id), null);
+        var unknownCategory = await SendAsync(userB.Client, HttpMethod.Delete, CategoryAddress(Guid.NewGuid()), null);
         var unknownAddress = await userB.Client.GetAsync("/api/adresse-inconnue");
 
         var unknownTitle = (await ReadJsonAsync(unknownAddress)).GetProperty("title").GetString();
@@ -441,9 +410,9 @@ public class CategoryEndpointTests
     public async Task IdThatIsNotAGuidAnswersNotFound()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
 
-        var response = await SendAsync(user.Client, HttpMethod.Put, CategoriesEndpoint + "/1/name", new { name = "Sorties" }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Put, CategoriesEndpoint + "/1/name", new { name = "Sorties" });
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -457,14 +426,13 @@ public class CategoryEndpointTests
     public async Task LongestValidNameFitsInTheSizeLimit()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var escapedEmoji = "\\" + "ud83d" + "\\" + "ude00";
         var json = "{\"name\":\"" + string.Concat(Enumerable.Repeat(escapedEmoji, CategoryRules.MaximumNameLength)) + "\"}";
         var request = new HttpRequestMessage(HttpMethod.Post, CategoriesEndpoint)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, user.CsrfToken);
 
         var response = await user.Client.SendAsync(request);
 
@@ -487,11 +455,11 @@ public class CategoryEndpointTests
     public async Task BudgetThatNeverSavesAsksToRetry()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithCategoriesAsync(api);
+        var user = LogInWithCategories(api);
         var leisure = FindCategory(api, user.Account, "Loisirs");
         api.CategoryRepository.Conflicts = DatabaseChangesSavingService.MaximumTries;
 
-        var response = await SendAsync(user.Client, HttpMethod.Put, BudgetAddress(leisure.Id), new { monthlyBudgetInCents = 3000 }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Put, BudgetAddress(leisure.Id), new { monthlyBudgetInCents = 3000 });
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Conflict, ErrorMessages.CategoriesChangedMeanwhile);
         Assert.Null(leisure.MonthlyBudgetInCents);

@@ -4,8 +4,8 @@ using WalletFlow.Application.Security;
 
 namespace WalletFlow.Api.Middlewares;
 
-// Applique la limite de débit de la route (SS §6). L'API le branche deux fois : avant la reconnaissance de la session pour les
-// limites par adresse IP, qui refusent donc sans jamais chercher la session en base, et après pour les limites par utilisateur,
+// Applique la limite de débit de la route (SS §6). L'API le branche deux fois : avant la vérification du jeton pour les limites
+// par adresse IP, qui refusent donc sans jamais vérifier le jeton ni lire son profil, et après pour les limites par utilisateur,
 // qui lisent son identifiant. Chaque essai est compté en base, dans une fenêtre glissante, par le compteur que partagent toutes les instances de
 // l'API (voir IAttemptCounter). Au-delà, la route répond 429, avec le moment exact où un essai se libère. L'essai compte même si
 // le client raccroche : il ne peut pas dépasser la limite en abandonnant ses requêtes.

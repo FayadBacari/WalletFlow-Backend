@@ -1,9 +1,9 @@
-using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WalletFlow.Api.BackgroundTasks;
 using WalletFlow.Application.Configuration;
 using WalletFlow.Application.Emails;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
@@ -13,7 +13,7 @@ using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.RecoveryRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
 
 namespace WalletFlow.Tests.Api;
 
@@ -21,8 +21,6 @@ namespace WalletFlow.Tests.Api;
 public sealed class EmailRequestsBackgroundServiceTests : IDisposable
 {
     private const string AccountEmail = "utilisateur@exemple.test";
-
-    private static readonly IPAddress IpAddress = IPAddress.Parse("203.0.113.7");
 
     private readonly FakeUserAccountRepository accountRepository = new FakeUserAccountRepository();
     private readonly FakeSecurityEventRepository securityEventRepository = new FakeSecurityEventRepository();
@@ -50,6 +48,7 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddSingleton<IUserAccountRepository>(accountRepository);
+        services.AddSingleton<IKeycloakAccounts>(new FakeKeycloakAccounts());
         services.AddSingleton<ISecurityEventRepository>(securityEventRepository);
         services.AddSingleton<IEmailRequestRepository>(emailRequests);
         services.AddSingleton<IAlertRepository>(alertRepository);
@@ -80,7 +79,7 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     // Ajoute à la fausse base un compte confirmé avec l'adresse de ces tests.
     private User AddAccount()
     {
-        var account = new User { Email = AccountEmail, IsEmailConfirmed = true };
+        var account = new User { Email = AccountEmail, KeycloakSubject = Guid.NewGuid() };
         accountRepository.SavedUsers.Add(account);
 
         return account;
@@ -96,9 +95,9 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     public async Task EveryDueRequestIsSentInOnePassWithoutWritingAnyError()
     {
         var account = AddAccount();
-        emailRequests.SavedRequests.Add(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
+        emailRequests.SavedRequests.Add(EmailRequest.ForBackupCodeUse(account.Id, Now));
         emailRequests.SavedRequests.Add(EmailRequest.ForNewDevice(account.Id, Now));
-        emailRequests.SavedRequests.Add(EmailRequest.ForPasswordChange(account.Id, Now));
+        emailRequests.SavedRequests.Add(EmailRequest.ForTwoFactorDeactivation(account.Id, Now));
 
         await CreateBackgroundTask().RunPassAsync();
 
@@ -112,7 +111,8 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     [Fact]
     public async Task ShutdownLeavesTheRequestDueWithoutAFailedTry()
     {
-        emailRequests.SavedRequests.Add(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
+        var account = AddAccount();
+        emailRequests.SavedRequests.Add(EmailRequest.ForNewDevice(account.Id, Now));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateBackgroundTask().RunPassAsync(new CancellationToken(true)));
 
@@ -139,13 +139,13 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     {
         var account = AddAccount();
         emailSender.AlwaysFails = true;
-        emailRequests.SavedRequests.Add(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
+        emailRequests.SavedRequests.Add(EmailRequest.ForNewDevice(account.Id, Now));
 
         await CreateBackgroundTask().RunPassAsync();
 
         var message = Assert.Single(ReadMessages(LogLevel.Warning));
         Assert.Contains("n'a pas pu partir", message);
-        Assert.Contains("PasswordRecovery", message);
+        Assert.Contains("NewDevice", message);
         Assert.Contains(account.Id.ToString(), message);
         Assert.Contains("essai 1 raté", message);
         Assert.DoesNotContain(AccountEmail, message);
@@ -161,7 +161,7 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
         emailSender.AlwaysFails = true;
         emailRequests.SavedRequests.Add(new EmailRequest
         {
-            Type = EmailRequestType.PasswordChange,
+            Type = EmailRequestType.TwoFactorDeactivation,
             UserId = account.Id,
             RequestedAt = Now,
             NextTryAt = Now,
@@ -172,28 +172,28 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
 
         var message = Assert.Single(ReadMessages(LogLevel.Error));
         Assert.Contains("abandonné", message);
-        Assert.Contains("PasswordChange", message);
+        Assert.Contains("TwoFactorDeactivation", message);
         Assert.Contains(account.Id.ToString(), message);
         Assert.DoesNotContain(AccountEmail, message);
         Assert.Empty(emailRequests.SavedRequests);
     }
 
     // Une panne imprévue ne doit pas arrêter la tâche, ni bloquer la file : la demande est réessayée plus tard,
-    // et les suivantes partent tout de suite.
+    // et les suivantes partent tout de suite. L'e-mail d'effacement ne lit aucun compte : la panne des comptes ne le touche pas.
     [Fact]
     public async Task UnexpectedFailureIsWrittenAndTheRequestIsTriedLater()
     {
         var account = AddAccount();
         accountRepository.IsDown = true;
-        var failingRequest = EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now - TimeSpan.FromSeconds(1));
+        var failingRequest = EmailRequest.ForNewDevice(account.Id, Now - TimeSpan.FromSeconds(1));
         emailRequests.SavedRequests.Add(failingRequest);
-        emailRequests.SavedRequests.Add(EmailRequest.ForEmailChangedNotice(account.Id, "ancienne@exemple.test", Now));
+        emailRequests.SavedRequests.Add(EmailRequest.ForAccountErasure("efface@exemple.test", Now));
         var backgroundTask = CreateBackgroundTask();
 
         await backgroundTask.RunPassAsync();
 
         Assert.Contains(ReadMessages(LogLevel.Error), message => message.Contains("a échoué"));
-        Assert.Equal("ancienne@exemple.test", Assert.Single(emailSender.SentEmails).RecipientAddress);
+        Assert.Equal("efface@exemple.test", Assert.Single(emailSender.SentEmails).RecipientAddress);
         Assert.Equal(1, failingRequest.FailedTryCount);
         Assert.Equal(Now + TimeSpan.FromMinutes(1), failingRequest.NextTryAt);
 
@@ -209,8 +209,8 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     [Fact]
     public async Task UnreadableQueueIsWrittenAndRetriedOnTheNextPass()
     {
-        AddAccount();
-        emailRequests.SavedRequests.Add(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
+        var account = AddAccount();
+        emailRequests.SavedRequests.Add(EmailRequest.ForNewDevice(account.Id, Now));
         emailRequests.IsDown = true;
         var backgroundTask = CreateBackgroundTask();
 
@@ -230,14 +230,14 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     [Fact]
     public async Task MailServerDownMakesTheTaskFailingDespiteIdlePasses()
     {
-        AddAccount();
+        var account = AddAccount();
         emailSender.AlwaysFails = true;
         var backgroundTask = CreateBackgroundTask();
         await backgroundTask.StartAsync(CancellationToken.None);
 
         try
         {
-            emailRequests.PrepareRequest(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
+            emailRequests.PrepareRequest(EmailRequest.ForNewDevice(account.Id, Now));
             Assert.True(await unitOfWork.TrySaveChangesAsync());
             await WaitUntilAsync(() => emailSender.FailedSendCount == 1);
 
@@ -264,14 +264,14 @@ public sealed class EmailRequestsBackgroundServiceTests : IDisposable
     [Fact]
     public async Task NewRequestWakesTheTaskUpRightAway()
     {
-        AddAccount();
+        var account = AddAccount();
         var backgroundTask = CreateBackgroundTask();
         await backgroundTask.StartAsync(CancellationToken.None);
 
         try
         {
             await Task.Delay(TimeSpan.FromMilliseconds(100));
-            emailRequests.PrepareRequest(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
+            emailRequests.PrepareRequest(EmailRequest.ForNewDevice(account.Id, Now));
             Assert.True(await unitOfWork.TrySaveChangesAsync());
 
             await WaitUntilAsync(() => emailSender.CountSentEmailsTo(AccountEmail) == 1);

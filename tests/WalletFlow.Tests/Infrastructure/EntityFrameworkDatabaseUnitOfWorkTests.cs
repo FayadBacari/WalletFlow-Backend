@@ -14,7 +14,7 @@ public class EntityFrameworkDatabaseUnitOfWorkTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await SaveConfirmedAccountAsync(databaseContext, "unite-de-travail-panne@exemple.test");
+        var account = await SaveProfileAsync(databaseContext, "unite-de-travail-panne@exemple.test");
         databaseContext.Categories.Add(new Category("Vacances", account.Id));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

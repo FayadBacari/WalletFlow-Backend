@@ -3,7 +3,7 @@ using WalletFlow.Application.Security;
 
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
-// Retrouve dans la base PostgreSQL le propriétaire d'une ressource, sans filtrer sur l'utilisateur de la session.
+// Retrouve dans la base PostgreSQL le propriétaire d'une ressource, sans filtrer sur l'utilisateur de la requête.
 // Seul le journal des accès refusés s'en sert (SS §11) : aucun cas d'utilisation ne donne un accès avec ce dépôt.
 // Rien n'est suivi par EF Core : ces lectures n'enregistrent jamais rien.
 public class ResourceOwnershipRepository : IResourceOwnershipRepository

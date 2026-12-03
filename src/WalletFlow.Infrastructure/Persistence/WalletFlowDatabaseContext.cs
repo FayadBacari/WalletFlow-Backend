@@ -24,10 +24,8 @@ public class WalletFlowDatabaseContext : DbContext
 
     // Utilisateur et sécurité du compte
     public DbSet<User> Users => Set<User>();
-    public DbSet<BackupCode> BackupCodes => Set<BackupCode>();
     public DbSet<EmailToken> EmailTokens => Set<EmailToken>();
     public DbSet<Device> Devices => Set<Device>();
-    public DbSet<UserSession> UserSessions => Set<UserSession>();
     public DbSet<SecurityEvent> SecurityEvents => Set<SecurityEvent>();
 
     // Comptes, transactions et catégories
@@ -49,10 +47,6 @@ public class WalletFlowDatabaseContext : DbContext
     public DbSet<SupportRequest> SupportRequests => Set<SupportRequest>();
     public DbSet<SupportResponse> SupportResponses => Set<SupportResponse>();
 
-    // Ce qui attend entre deux requêtes, ce que les limites comptent, et les verrous par domaine : toutes les instances de l'API
-    // les partagent (migration 002).
-    public DbSet<WaitingLoginRow> WaitingLogins => Set<WaitingLoginRow>();
-    public DbSet<WaitingSecretRow> WaitingSecrets => Set<WaitingSecretRow>();
     public DbSet<PendingBankAuthorizationRow> PendingBankAuthorizations => Set<PendingBankAuthorizationRow>();
     public DbSet<CountedAttemptRow> CountedAttempts => Set<CountedAttemptRow>();
     public DbSet<UserLockRow> UserLocks => Set<UserLockRow>();
@@ -72,10 +66,8 @@ public class WalletFlowDatabaseContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new UserTableConfiguration());
-        modelBuilder.ApplyConfiguration(new BackupCodeTableConfiguration());
         modelBuilder.ApplyConfiguration(new EmailTokenTableConfiguration());
         modelBuilder.ApplyConfiguration(new DeviceTableConfiguration());
-        modelBuilder.ApplyConfiguration(new UserSessionTableConfiguration());
         modelBuilder.ApplyConfiguration(new SecurityEventTableConfiguration());
 
         modelBuilder.ApplyConfiguration(new BankConnectionTableConfiguration());
@@ -94,8 +86,6 @@ public class WalletFlowDatabaseContext : DbContext
         modelBuilder.ApplyConfiguration(new SupportRequestTableConfiguration());
         modelBuilder.ApplyConfiguration(new SupportResponseTableConfiguration());
 
-        modelBuilder.ApplyConfiguration(new WaitingLoginTableConfiguration());
-        modelBuilder.ApplyConfiguration(new WaitingSecretTableConfiguration());
         modelBuilder.ApplyConfiguration(new PendingBankAuthorizationTableConfiguration());
         modelBuilder.ApplyConfiguration(new CountedAttemptTableConfiguration());
         modelBuilder.ApplyConfiguration(new UserLockTableConfiguration());

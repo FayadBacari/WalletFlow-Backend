@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using WalletFlow.Application.AccountRecovery;
 using WalletFlow.Application.AccountSettings;
 using WalletFlow.Application.Administration;
 using WalletFlow.Application.Suggestions;
@@ -10,15 +9,17 @@ using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Categories;
 using WalletFlow.Application.DataExport;
 using WalletFlow.Application.Emails;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.Transactions;
 using WalletFlow.Application.TwoFactorAuthentication;
 using WalletFlow.Application.UserAccounts;
-using WalletFlow.Application.UserSessions;
+using WalletFlow.Application.Devices;
 using WalletFlow.Infrastructure.BankData;
 using WalletFlow.Infrastructure.Emails;
+using WalletFlow.Infrastructure.Identity;
 using WalletFlow.Infrastructure.Persistence;
 using WalletFlow.Infrastructure.Persistence.Repositories;
 using WalletFlow.Infrastructure.Persistence.Waiting;
@@ -42,9 +43,8 @@ public static class InfrastructureServicesRegistration
         services.AddScoped<IDatabaseUnitOfWork, EntityFrameworkDatabaseUnitOfWork>();
         services.AddScoped<IDatabaseHealth, DatabaseHealth>();
         services.AddScoped<IUserAccountRepository, UserAccountRepository>();
-        services.AddScoped<IUserSessionRepository, UserSessionRepository>();
+        services.AddScoped<IDeviceRepository, DeviceRepository>();
         services.AddScoped<ISecurityEventRepository, SecurityEventRepository>();
-        services.AddScoped<ITwoFactorAuthenticationRepository, TwoFactorAuthenticationRepository>();
         services.AddScoped<ICategoryRepository, CategoryRepository>();
         services.AddScoped<IBankConnectionRepository, BankConnectionRepository>();
         services.AddScoped<ITransactionRepository, TransactionRepository>();
@@ -56,46 +56,18 @@ public static class InfrastructureServicesRegistration
         services.AddScoped<IAdministrationRepository, AdministrationRepository>();
         services.AddScoped<IDataExportRepository, DataExportRepository>();
 
-        // Ce qui attendait en mémoire vit en base, pour toutes les instances de l'API : connexions en attente de leur code, secrets
-        // d'activation, autorisations bancaires commencées, et essais comptés par les limites (SS §2, §6 et §7).
-        services.AddScoped<IWaitingLoginStore, DatabaseWaitingLoginStore>();
-        services.AddScoped<IWaitingSecretStore, DatabaseWaitingSecretStore>();
+        // Ce qui attendait en mémoire vit en base, pour toutes les instances de l'API : autorisations bancaires commencées, et essais
+        // comptés par les limites (SS §6 et §7).
         services.AddScoped<IBankAuthorizationStore, DatabaseBankAuthorizationStore>();
         services.AddScoped<IAttemptCounter, DatabaseAttemptCounter>();
 
         return services;
     }
 
-    // Ajoute le hachage des mots de passe et des codes de secours, la création des jetons, les outils de la double
-    // authentification et la recherche des mots de passe des fuites connues.
-    public static IServiceCollection AddWalletFlowSecurityTools(this IServiceCollection services, int argonConcurrentComputations)
+    // Ajoute la création des jetons des liens envoyés par e-mail (le lien du support).
+    public static IServiceCollection AddWalletFlowSecurityTools(this IServiceCollection services)
     {
-        // Un seul limiteur pour tous les calculs Argon2id, avec ce nombre de calculs à la fois, pas plus. Le conteneur le crée
-        // lui-même : il ne libère à l'arrêt que ce qu'il a créé.
-        services.AddSingleton(serviceProvider => new ArgonComputationsLimiter(argonConcurrentComputations));
-        services.AddSingleton<IPasswordHasher, LibsodiumPasswordHasher>();
-        services.AddSingleton<IBackupCodeHasher, LibsodiumBackupCodeHasher>();
         services.AddSingleton<ISecureTokenGenerator, RandomSecureTokenGenerator>();
-        services.AddSingleton<IAuthenticatorCodeTool, OtpNetAuthenticatorCodeTool>();
-
-        // Les mots de passe des fuites connues sont refusés (SS §2). Un seul client HTTP pour toute l'API, renouvelé toutes les
-        // 5 minutes pour suivre les changements d'adresse du service.
-        var pwnedPasswordsClient = PwnedPasswordsChecker.CreateHttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
-        services.AddSingleton<IBreachedPasswordChecker>(serviceProvider => new PwnedPasswordsChecker(
-            pwnedPasswordsClient,
-            serviceProvider.GetRequiredService<ILogger<PwnedPasswordsChecker>>()));
-
-        return services;
-    }
-
-    // Ajoute le chiffrement des secrets de double authentification : la clé actuelle et ses anciennes clés, écrites en Base64.
-    public static IServiceCollection AddTotpSecretEncryption(
-        this IServiceCollection services,
-        int currentKeyId,
-        string currentBase64Key,
-        IReadOnlyDictionary<int, string> previousBase64Keys)
-    {
-        services.AddSingleton<ITotpSecretProtector>(new AesGcmTotpSecretProtector(currentKeyId, currentBase64Key, previousBase64Keys));
 
         return services;
     }
@@ -111,8 +83,7 @@ public static class InfrastructureServicesRegistration
     // Ajoute le texte en français des e-mails envoyés aux utilisateurs, quel que soit le moyen de les envoyer.
     public static IServiceCollection AddEmailTexts(this IServiceCollection services)
     {
-        services.AddSingleton<IAccountRegistrationEmails, FrenchAccountRegistrationEmails>();
-        services.AddSingleton<IAccountRecoveryEmails, FrenchAccountRecoveryEmails>();
+        services.AddSingleton<ITwoFactorLinkEmails, FrenchTwoFactorLinkEmails>();
         services.AddSingleton<IAccountChangeEmails, FrenchAccountChangeEmails>();
         services.AddSingleton<ISecurityAlertEmails, FrenchSecurityAlertEmails>();
         services.AddSingleton<ISupportEmails, FrenchSupportEmails>();
@@ -184,6 +155,35 @@ public static class InfrastructureServicesRegistration
     public static IServiceCollection AddBankProviderNotConfigured(this IServiceCollection services)
     {
         services.AddSingleton<IBankDataProvider, BankProviderNotConfigured>();
+
+        return services;
+    }
+
+    // Les comptes de Keycloak, par son API d'administration et le compte de service de l'API (stratégie §5.6 et §5.7). Chaque
+    // appel attend 15 secondes au plus : une tâche de fond ou une requête ne reste pas bloquée par un Keycloak lent.
+    public static IServiceCollection AddKeycloakAccounts(this IServiceCollection services, string issuer, string clientId, string clientSecret)
+    {
+        var httpClient = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+            MaxResponseContentBufferSize = KeycloakAdministrationClient.MaximumResponseBytes
+        };
+
+        services.AddSingleton<IKeycloakAccounts>(serviceProvider => new KeycloakAdministrationClient(
+            httpClient,
+            issuer,
+            clientId,
+            clientSecret,
+            serviceProvider.GetRequiredService<TimeProvider>(),
+            serviceProvider.GetRequiredService<ILogger<KeycloakAdministrationClient>>()));
+
+        return services;
+    }
+
+    // Sans le secret du client de l'API : chaque appel à Keycloak est refusé (voir KeycloakAccountsNotConfigured).
+    public static IServiceCollection AddKeycloakAccountsNotConfigured(this IServiceCollection services)
+    {
+        services.AddSingleton<IKeycloakAccounts, KeycloakAccountsNotConfigured>();
 
         return services;
     }

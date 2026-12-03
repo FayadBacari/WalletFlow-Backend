@@ -4,33 +4,35 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Logging;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.RegistrationRequestTestValues;
 
 namespace WalletFlow.Tests.Api;
 
 // Vérifie ce qu'un vrai visiteur reçoit en production : erreurs génériques, HSTS et noms du site permis (SS §6 et §10).
 public class ApiInProductionModeTests
 {
+    // La route publique des demandes de support des visiteurs : elle répond sans jeton, et écrit en base.
+    private const string VisitorEndpoint = "/api/support-requests/visitor";
+
     // Une panne imprévue donne une erreur générique : le détail ne va que dans les journaux (SS §10), comme une erreur.
     [Fact]
     public async Task UnexpectedFailureIsAnsweredWithoutAnyTechnicalDetail()
     {
         using var productionApi = new ApiFactoryInProduction();
-        productionApi.AccountRepository.IsDown = true;
+        productionApi.SupportRepository.IsDown = true;
         var client = productionApi.CreateClient();
 
         var response = await client.PostAsJsonAsync(
-            RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
+            VisitorEndpoint,
+            new { contactEmail = "visiteur@exemple.test", message = "Bonjour, j'ai perdu mon téléphone." });
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         var responseText = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain(FakeUserAccountRepository.FailureDetail, responseText);
-        Assert.DoesNotContain(nameof(FakeUserAccountRepository), responseText);
+        Assert.DoesNotContain(FakeSupportRequestRepository.FailureDetail, responseText);
+        Assert.DoesNotContain(nameof(FakeSupportRequestRepository), responseText);
         SecurityHeadersAssertions.AssertExactSecurityHeaders(response);
         Assert.Contains(productionApi.LoggerProvider.Messages, message =>
             message.StartsWith(nameof(LogLevel.Error), StringComparison.Ordinal)
-            && message.Contains(FakeUserAccountRepository.FailureDetail, StringComparison.Ordinal));
+            && message.Contains(FakeSupportRequestRepository.FailureDetail, StringComparison.Ordinal));
     }
 
     // HSTS : le navigateur n'utilise plus que HTTPS pendant un an, sous-domaines compris (SS §6).
@@ -44,8 +46,8 @@ public class ApiInProductionModeTests
             new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://walletflow.test") });
 
         var response = await client.PostAsJsonAsync(
-            RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
+            VisitorEndpoint,
+            new { contactEmail = "visiteur@exemple.test", message = "Bonjour, j'ai perdu mon téléphone." });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         SecurityHeadersAssertions.AssertHeaderValue(
@@ -55,7 +57,7 @@ public class ApiInProductionModeTests
     }
 
     // Sur le vrai serveur Kestrel, le seul qui écrit l'en-tête Server, aucune réponse ne nomme le serveur web, et aucune ne peut
-    // être gardée par un navigateur ou un intermédiaire : ni une réponse réussie, ni un refus faute de session, ni une adresse
+    // être gardée par un navigateur ou un intermédiaire : ni une réponse réussie, ni un refus faute de jeton, ni une adresse
     // inconnue (SS §6).
     [Fact]
     public async Task AnswersOfTheRealServerNeverNameItAndAreNeverStored()
@@ -66,7 +68,7 @@ public class ApiInProductionModeTests
 
         var answers = new[]
         {
-            await client.PostAsJsonAsync(RegistrationEndpoint, new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true }),
+            await client.PostAsJsonAsync(VisitorEndpoint, new { contactEmail = "visiteur@exemple.test", message = "Bonjour, j'ai perdu mon téléphone." }),
             await client.GetAsync("/api/account/profile"),
             await client.GetAsync("/api/adresse-inconnue")
         };
@@ -90,11 +92,11 @@ public class ApiInProductionModeTests
             new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://site-piege.example") });
 
         var response = await client.PostAsJsonAsync(
-            RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
+            VisitorEndpoint,
+            new { contactEmail = "visiteur@exemple.test", message = "Bonjour, j'ai perdu mon téléphone." });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Empty(productionApi.AccountRepository.SavedUsers);
+        Assert.Empty(productionApi.SupportRepository.SavedRequests);
         await AssertEmptyAnswerAsync(response);
     }
 
@@ -149,12 +151,12 @@ public class ApiInProductionModeTests
             new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, BaseAddress = new Uri("http://walletflow.test") });
 
         var response = await client.PostAsJsonAsync(
-            RegistrationEndpoint,
-            new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
+            VisitorEndpoint,
+            new { contactEmail = "visiteur@exemple.test", message = "Bonjour, j'ai perdu mon téléphone." });
 
         Assert.Equal(HttpStatusCode.TemporaryRedirect, response.StatusCode);
-        Assert.Equal("https://walletflow.test" + RegistrationEndpoint, response.Headers.Location!.ToString());
-        Assert.Empty(productionApi.AccountRepository.SavedUsers);
+        Assert.Equal("https://walletflow.test" + VisitorEndpoint, response.Headers.Location!.ToString());
+        Assert.Empty(productionApi.SupportRepository.SavedRequests);
     }
 
     // La description de l'API n'est publiée qu'en développement.
@@ -175,7 +177,6 @@ public class ApiInProductionModeTests
     [InlineData("PublicWebsiteAddress", "PublicWebsiteAddress")]
     [InlineData("EnableBanking:ApplicationId", "EnableBanking:ApplicationId")]
     [InlineData("EnableBanking:PrivateKeyPath", "EnableBanking:PrivateKeyPath")]
-    [InlineData("TwoFactorSecretEncryptionKey", "TwoFactorSecretEncryptionKey")]
     public void ApiRefusesToStartWithoutItsRequiredSetting(string emptySettingName, string text)
     {
         using var api = new ApiFactoryWithEmptySetting(emptySettingName);
@@ -183,37 +184,5 @@ public class ApiInProductionModeTests
         var exception = Assert.Throws<InvalidOperationException>(() => api.CreateClient());
 
         Assert.Contains(text, exception.Message);
-    }
-
-    // Une clé absente ou vide reçoit le message qui dit quoi faire : elle ne doit pas arriver jusqu'au contrôle de sa forme.
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public void ApiRefusesToStartWithoutTheEncryptionKeyAndSaysThatItIsMissing(string? settingValue)
-    {
-        using var productionApi = new ApiFactoryInProduction();
-        using var apiWithoutKey = productionApi.WithWebHostBuilder(apiBuilder =>
-            apiBuilder.UseSetting("TwoFactorSecretEncryptionKey", settingValue));
-
-        var exception = Assert.Throws<InvalidOperationException>(() => apiWithoutKey.CreateClient());
-
-        Assert.Contains("« TwoFactorSecretEncryptionKey » est absent", exception.Message);
-    }
-
-    // Une clé trop courte ou mal écrite empêche aussi de démarrer, et le message ne la cite pas : il part dans les journaux (SS §7).
-    [Theory]
-    [InlineData("cle-trop-courte")]
-    [InlineData("AAAAAAAAAAAAAAAAAAAAAA==")]
-    public void ApiRefusesToStartWithABadEncryptionKeyWithoutQuotingIt(string badKey)
-    {
-        using var productionApi = new ApiFactoryInProduction();
-        using var apiWithBadKey = productionApi.WithWebHostBuilder(apiBuilder =>
-            apiBuilder.UseSetting("TwoFactorSecretEncryptionKey", badKey));
-
-        var exception = Assert.Throws<InvalidOperationException>(() => apiWithBadKey.CreateClient());
-
-        Assert.Contains("TwoFactorSecretEncryptionKey", exception.Message);
-        Assert.DoesNotContain(badKey, exception.Message);
     }
 }

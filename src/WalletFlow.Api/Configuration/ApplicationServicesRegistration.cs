@@ -1,7 +1,6 @@
 using WalletFlow.Api.BackgroundTasks;
 using WalletFlow.Api.Filters;
 using WalletFlow.Application.AccountDeletion;
-using WalletFlow.Application.AccountRecovery;
 using WalletFlow.Application.AccountSettings;
 using WalletFlow.Application.Administration;
 using WalletFlow.Application.BankConnections;
@@ -9,6 +8,7 @@ using WalletFlow.Application.Categories;
 using WalletFlow.Application.Charts;
 using WalletFlow.Application.DataExport;
 using WalletFlow.Application.Emails;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
@@ -17,7 +17,7 @@ using WalletFlow.Application.Support;
 using WalletFlow.Application.Transactions;
 using WalletFlow.Application.TwoFactorAuthentication;
 using WalletFlow.Application.UserAccounts;
-using WalletFlow.Application.UserSessions;
+using WalletFlow.Application.Devices;
 
 namespace WalletFlow.Api.Configuration;
 
@@ -37,20 +37,23 @@ public static class ApplicationServicesRegistration
         return services;
     }
 
-    // Tâches de fond : effacent chaque jour les comptes non confirmés dont le lien a expiré (GR Auth), les sessions expirées,
-    // les événements du journal de sécurité de plus d'un an (SS §11) et les demandes de support de plus d'un an (GR Admin),
-    // envoient les e-mails de la file (SS §9), mettent à jour les soldes jusqu'à 4 fois par jour (GR Comptes),
-    // toutes les heures, calculent les suggestions du mois (GR Stratégies), préviennent 7 jours avant la fin d'une autorisation
-    // bancaire (GR Comptes) et effacent les vieilles alertes (SS §7), rechiffrent chaque jour avec la clé actuelle les
-    // secrets de double authentification (SS §7), et effacent toutes les heures les attentes expirées et les vieux essais des
-    // limites de débit (SS §6).
+    // Tâches de fond : effacent chaque jour chez Keycloak les inscriptions non confirmées dont le lien a expiré (GR Auth), les
+    // appareils oubliés depuis un an, les événements du journal de sécurité de plus d'un an (SS §11) et les demandes de support
+    // de plus d'un an (GR Admin), envoient les e-mails de la file (SS §9), mettent à jour les soldes jusqu'à 4 fois par jour
+    // (GR Comptes), toutes les heures, calculent les suggestions du mois (GR Stratégies), préviennent 7 jours avant la fin d'une
+    // autorisation bancaire (GR Comptes) et effacent les vieilles alertes (SS §7), et effacent toutes les heures les attentes
+    // expirées et les vieux essais des limites de débit (SS §6). Chaque nuit, elles rapprochent les profils de Keycloak : adresse
+    // recopiée (D9), inscriptions abandonnées, profils orphelins. Toutes les 5 minutes, elles préviennent de chaque connexion par
+    // code de secours (GR Notifications).
     public static IServiceCollection AddWalletFlowBackgroundTasks(this IServiceCollection services)
     {
         // Le bilan des passages de chaque tâche, que lit le point de santé des tâches (voir HealthConfiguration).
         services.AddSingleton<BackgroundTaskHealth>();
 
         services.AddHostedService<UnconfirmedAccountsCleanupBackgroundService>();
-        services.AddHostedService<ExpiredUserSessionsCleanupBackgroundService>();
+        services.AddHostedService<KeycloakReconciliationBackgroundService>();
+        services.AddHostedService<BackupCodeAlertsBackgroundService>();
+        services.AddHostedService<ForgottenDevicesCleanupBackgroundService>();
         services.AddHostedService<SecurityJournalCleanupBackgroundService>();
         services.AddHostedService<SupportRequestsCleanupBackgroundService>();
         services.AddHostedService<EmailRequestsBackgroundService>();
@@ -58,7 +61,6 @@ public static class ApplicationServicesRegistration
         services.AddHostedService<SuggestionsBackgroundService>();
         services.AddHostedService<AlertsBackgroundService>();
         services.AddHostedService<AccountDeletionBackgroundService>();
-        services.AddHostedService<TotpSecretReEncryptionBackgroundService>();
         services.AddHostedService<WaitingStateCleanupBackgroundService>();
 
         return services;
@@ -72,48 +74,33 @@ public static class ApplicationServicesRegistration
         services.AddScoped<ForeignAccessJournalService>();
         services.AddScoped<SecurityJournalCleanupService>();
         services.AddScoped<WaitingStateCleanupService>();
-        services.AddScoped<SessionPasswordCheck>();
     }
 
-    // Comptes : inscription, connexion et sessions, récupération et déblocage, file d'e-mails, double authentification,
-    // réglages du compte, export des données et suppression (GR Auth, GR Compte, GR Suppression).
+    // Comptes : profils Keycloak, appareils, tâche de nuit, file d'e-mails, double authentification, réglages du compte, export
+    // des données et suppression (GR Auth, GR Compte, GR Suppression).
     private static void AddAccountUseCases(IServiceCollection services)
     {
-        services.AddScoped<NewPasswordPolicy>();
-        services.AddScoped<AccountRegistrationService>();
-        services.AddScoped<AccountConfirmationService>();
+        services.AddScoped<KeycloakEmailCopy>();
+        services.AddScoped<KeycloakTokenAccessService>();
+        services.AddScoped<KeycloakProfileCreationService>();
+        services.AddScoped<InstallationRegistrationService>();
+        services.AddScoped<ForgottenDevicesCleanupService>();
+        services.AddScoped<KeycloakReconciliationService>();
+        services.AddScoped<BackupCodeAlertService>();
+        services.AddScoped<KeycloakTwoFactorLinkService>();
+        services.AddScoped<KeycloakTwoFactorRemovalService>();
         services.AddScoped<UnconfirmedAccountsCleanupService>();
-        services.AddScoped<WaitingLogins>();
-        services.AddScoped<UserSessionOpeningService>();
-        services.AddScoped<AccountLoginService>();
-        services.AddScoped<UserSessionService>();
-        services.AddScoped<ExpiredUserSessionsCleanupService>();
-        services.AddScoped<PasswordRecoveryRequestService>();
         services.AddScoped<LinkEmailPreparation>();
         services.AddScoped<NoticeEmailPreparation>();
         services.AddScoped<AlertAndSupportEmailPreparation>();
         services.AddScoped<EmailRequestProcessingService>();
-        services.AddScoped<PasswordResetService>();
-        services.AddScoped<AccountUnlockService>();
-        services.AddScoped<TwoFactorCodeCheckingService>();
-        services.AddScoped<TwoFactorRecheck>();
-        services.AddScoped<TwoFactorRemoval>();
-        services.AddScoped<ActivationSecrets>();
-        services.AddScoped<BackupCodeIssuing>();
-        services.AddScoped<TotpSecretReEncryptionService>();
-        services.AddScoped<TwoFactorLoginService>();
-        services.AddScoped<TwoFactorActivationService>();
-        services.AddScoped<TwoFactorDeactivationService>();
-        services.AddScoped<AccountIdentityCheckingService>();
         services.AddScoped<ProfileService>();
         services.AddScoped<PersonalNameChangeService>();
-        services.AddScoped<PasswordChangeService>();
-        services.AddScoped<EmailChangeRequestService>();
         services.AddScoped<DataExportService>();
         services.AddScoped<DeletedAccountBankRevocation>();
+        services.AddScoped<AccountDeletionFollowUp>();
         services.AddScoped<AccountDeletionService>();
         services.AddScoped<AccountErasureService>();
-        services.AddScoped<EmailChangeConfirmationService>();
     }
 
     // Argent : catégories, banques, opérations, graphiques et stratégies d'économies (GR Comptes, GR Dépenses, GR Stratégies).
@@ -162,10 +149,10 @@ public static class ApplicationServicesRegistration
         services.AddScoped<AdministratorAccessService>();
         services.AddScoped<AdministratorOnlyFilter>();
         services.AddScoped<AdminAccountSearchService>();
+        services.AddScoped<AdminSignupDeletionService>();
         services.AddScoped<AdminAccountUnlockService>();
         services.AddScoped<AdminTwoFactorLinkService>();
         services.AddScoped<AdminSupportService>();
         services.AddScoped<AdminStatisticsService>();
-        services.AddScoped<TwoFactorSupportLinkService>();
     }
 }

@@ -13,8 +13,8 @@ using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
+using static WalletFlow.Tests.Api.ApiTestValues;
 
 namespace WalletFlow.Tests.Api;
 
@@ -38,7 +38,7 @@ public class ForeignIdRequestTests
         Guid Category, Guid Transaction, Guid Connection, Guid BankAccount, Guid Suggestion, Guid SupportRequest);
 
     // Un utilisateur connecté : son navigateur, son jeton anti-CSRF, son compte et ses ressources.
-    private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account, OwnedIds Ids);
+    private sealed record LoggedInUser(HttpClient Client, User Account, OwnedIds Ids);
 
     // Une requête à envoyer : sa méthode, son adresse et son corps JSON s'il en a un.
     private sealed record ApiRequest(HttpMethod Method, string Address, object? Body);
@@ -284,19 +284,19 @@ public class ForeignIdRequestTests
     // noté comme calculé : le 4 novembre de la fausse horloge, la liste des stratégies le montre sans rien recalculer.
     private static async Task<LoggedInUser> LogInWithResourcesAsync(ApiFactoryWithFakes api, string email, string stableId)
     {
-        var account = await AddAccountAsync(api, email);
+        var tokenUser = LogInWithToken(api, email);
+        var account = tokenUser.Account;
         account.NoteSuggestionMonth(September);
         api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(account.Id));
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client, email);
+        var client = tokenUser.Client;
 
         api.BankProvider.AddTransaction(stableId, new DateOnly(2026, 11, 2), -4_520, "CB CARREFOUR");
-        var start = await SendAsync(client, csrfToken, Post("/api/bank-connections", new { bankName = FakeBankDataProvider.BankName }));
+        var start = await SendAsync(client, Post("/api/bank-connections", new { bankName = FakeBankDataProvider.BankName }));
         Assert.Equal(HttpStatusCode.OK, start.StatusCode);
         var code = "code-" + stableId;
         api.BankProvider.AddSession(code, new TestBankAccount(stableId, "Compte courant", "EUR", 152_034));
         var finishRequest = Post("/api/bank-connections/finish", new { code = code, state = api.BankProvider.AuthorizationRequests.Last().State });
-        var finish = await SendAsync(client, csrfToken, finishRequest);
+        var finish = await SendAsync(client, finishRequest);
         Assert.Equal(HttpStatusCode.OK, finish.StatusCode);
         var connectionId = (await ReadJsonAsync(finish)).GetProperty("connectionId").GetGuid();
         var transaction = (await ReadJsonAsync(await client.GetAsync("/api/transactions"))).GetProperty("items").EnumerateArray().Single();
@@ -323,17 +323,17 @@ public class ForeignIdRequestTests
             suggestion.Id,
             supportRequest.Id);
 
-        return new LoggedInUser(client, csrfToken, account, ids);
+        return new LoggedInUser(client, account, ids);
     }
 
-    // Envoie cette requête depuis le navigateur de cet utilisateur, avec son jeton anti-CSRF.
+    // Envoie cette requête depuis le client de cet utilisateur.
     private static async Task<HttpResponseMessage> SendAsync(LoggedInUser user, ApiRequest request)
     {
-        return await SendAsync(user.Client, user.CsrfToken, request);
+        return await SendAsync(user.Client, request);
     }
 
-    // Envoie cette requête depuis ce navigateur, avec ce jeton anti-CSRF.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string csrfToken, ApiRequest request)
+    // Envoie cette requête depuis ce client.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, ApiRequest request)
     {
         var message = new HttpRequestMessage(request.Method, request.Address);
 
@@ -341,8 +341,6 @@ public class ForeignIdRequestTests
         {
             message.Content = JsonContent.Create(request.Body);
         }
-
-        message.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
 
         return await client.SendAsync(message);
     }

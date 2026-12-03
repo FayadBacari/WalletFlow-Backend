@@ -4,7 +4,7 @@ using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Tests.Domain;
 
-// Vérifie les règles de l'administration (GR Admin, GR Auth, SS §2, DD §4.2, §10 et §11) : l'état d'une demande, une réponse,
+// Vérifie les règles de l'administration (GR Admin, GR Auth, SS §2, DD §4.1, §10 et §11) : l'état d'une demande, une réponse,
 // les essais du lien qui désactive la double authentification, la règle des 7 jours, et l'état d'un compte.
 public class AdministrationRulesTests
 {
@@ -88,35 +88,6 @@ public class AdministrationRulesTests
         Assert.Equal(5, link.PasswordTryCount);
     }
 
-    // Les liens de confirmation et de changement d'adresse demandent aussi le mot de passe : ils comptent ses essais, 5 au plus.
-    [Theory]
-    [InlineData(EmailTokenType.SignupConfirmation)]
-    [InlineData(EmailTokenType.EmailChange)]
-    public void LinksThatAskForThePasswordCountFiveTries(EmailTokenType type)
-    {
-        var link = new EmailToken { Type = type, ExpiresAt = Now.AddHours(1), UserId = Guid.NewGuid() };
-
-        for (var tryNumber = 1; tryNumber <= EmailToken.MaximumPasswordTries; tryNumber++)
-        {
-            link.CountPasswordTry();
-        }
-
-        Assert.False(link.HasPasswordTriesLeft());
-        Assert.Throws<InvalidOperationException>(() => link.CountPasswordTry());
-    }
-
-    // Les liens qui ne demandent pas le mot de passe ne comptent aucun essai : la base le refuserait (DD §4.2).
-    [Theory]
-    [InlineData(EmailTokenType.PasswordRecovery)]
-    [InlineData(EmailTokenType.AccountUnlock)]
-    public void OtherLinksNeverCountTries(EmailTokenType type)
-    {
-        var link = new EmailToken { Type = type, ExpiresAt = Now.AddHours(1), UserId = Guid.NewGuid() };
-
-        Assert.Throws<InvalidOperationException>(() => link.CountPasswordTry());
-        Assert.Equal(0, link.PasswordTryCount);
-    }
-
     // Le mot de passe doit avoir au moins 7 jours, à la seconde près. Sans changement connu, c'est celui de l'inscription.
     [Theory]
     [InlineData(null, true)]
@@ -133,21 +104,15 @@ public class AdministrationRulesTests
 
     // --- État d'un compte (DD §11)
 
-    // La demande de suppression passe avant tout, puis l'adresse non confirmée, puis le blocage en cours.
+    // Un profil en suppression est « en suppression » ; sinon, il est actif. Le blocage se lit chez Keycloak.
     [Fact]
     public void AccountStateFollowsItsOrder()
     {
-        var beingDeleted = new User { Email = "a@exemple.test", IsEmailConfirmed = true, DeletionRequestedAt = Now, LockoutEndsAt = Now.AddHours(1) };
-        var notConfirmed = new User { Email = "b@exemple.test", IsEmailConfirmed = false, LockoutEndsAt = Now.AddHours(1) };
-        var locked = new User { Email = "c@exemple.test", IsEmailConfirmed = true, LockoutEndsAt = Now.AddMinutes(1) };
-        var lockoutJustOver = new User { Email = "d@exemple.test", IsEmailConfirmed = true, LockoutEndsAt = Now };
-        var active = new User { Email = "e@exemple.test", IsEmailConfirmed = true };
+        var beingDeleted = new User { Email = "a@exemple.test", KeycloakSubject = Guid.NewGuid(), DeletionRequestedAt = Now };
+        var active = new User { Email = "e@exemple.test", KeycloakSubject = Guid.NewGuid() };
 
-        Assert.Equal(AccountState.BeingDeleted, AccountStateRules.FindState(beingDeleted, Now));
-        Assert.Equal(AccountState.NotConfirmed, AccountStateRules.FindState(notConfirmed, Now));
-        Assert.Equal(AccountState.Locked, AccountStateRules.FindState(locked, Now));
-        Assert.Equal(AccountState.Active, AccountStateRules.FindState(lockoutJustOver, Now));
-        Assert.Equal(AccountState.Active, AccountStateRules.FindState(active, Now));
+        Assert.Equal(AccountState.BeingDeleted, AccountStateRules.FindState(beingDeleted));
+        Assert.Equal(AccountState.Active, AccountStateRules.FindState(active));
     }
 
     // --- File d'e-mails
@@ -161,8 +126,8 @@ public class AdministrationRulesTests
         var request = EmailRequest.ForSupportResponse(response);
 
         Assert.Equal(
-            (EmailRequestType.SupportResponse, (Guid?)response.Id, (Guid?)null, (string?)null, (Guid?)null, (IPAddress?)null, Now, Now),
-            (request.Type, request.SupportResponseId, request.UserId, request.EmailAddress, request.AlertId, request.IpAddress, request.RequestedAt, request.NextTryAt));
+            (EmailRequestType.SupportResponse, (Guid?)response.Id, (Guid?)null, (string?)null, (Guid?)null, Now, Now),
+            (request.Type, request.SupportResponseId, request.UserId, request.EmailAddress, request.AlertId, request.RequestedAt, request.NextTryAt));
     }
 
     // Le lien du support vise le compte, sans adresse : il part à l'adresse du compte au moment de l'envoi.

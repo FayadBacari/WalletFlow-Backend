@@ -10,9 +10,6 @@ public interface ISecurityAlertEmails
     // Crée l'alerte d'une connexion depuis un appareil que le compte ne connaissait pas, à cette heure de Paris.
     EmailMessage CreateNewDeviceEmail(string recipient, DateTime loginTimeInParis, string supportPageAddress);
 
-    // Crée l'alerte d'un changement de mot de passe, à cette heure de Paris.
-    EmailMessage CreatePasswordChangedEmail(string recipient, DateTime changeTimeInParis, string supportPageAddress);
-
     // Crée l'alerte de la désactivation de la double authentification, à cette heure de Paris.
     EmailMessage CreateTwoFactorDeactivatedEmail(string recipient, DateTime deactivationTimeInParis, string supportPageAddress);
 

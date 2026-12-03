@@ -1,8 +1,9 @@
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.UserAccounts;
 
 namespace WalletFlow.Api.BackgroundTasks;
 
-// Tâche de fond : efface chaque jour les comptes non confirmés dont le lien a expiré (GR Auth, MPD §3).
+// Tâche de fond : efface chaque jour chez Keycloak les inscriptions non confirmées dont le lien a expiré (GR Auth).
 public class UnconfirmedAccountsCleanupBackgroundService : RecurringBackgroundService
 {
     public static readonly TimeSpan CleanupInterval = TimeSpan.FromDays(1);
@@ -28,14 +29,18 @@ public class UnconfirmedAccountsCleanupBackgroundService : RecurringBackgroundSe
         try
         {
             var deletedCount = await RunInScopeAsync<UnconfirmedAccountsCleanupService, int>(
-                cleanupService => cleanupService.DeleteExpiredUnconfirmedAccountsAsync(cancellationToken),
+                cleanupService => cleanupService.DeleteExpiredKeycloakSignupsAsync(cancellationToken),
                 cancellationToken);
 
-            logger.LogInformation("{NombreDeComptes} compte(s) non confirmé(s) effacé(s).", deletedCount);
+            logger.LogInformation("{NombreDeComptes} inscription(s) Keycloak non confirmée(s) effacée(s).", deletedCount);
+        }
+        catch (KeycloakUnavailableException exception)
+        {
+            logger.LogWarning(exception, "Les inscriptions Keycloak non confirmées n'ont pas été effacées : Keycloak ne répond pas, ou n'est pas configuré.");
         }
         catch (Exception exception) when (!ShutdownCancellation.IsShutdown(exception, cancellationToken))
         {
-            logger.LogError(exception, "L'effacement des comptes non confirmés a échoué.");
+            logger.LogError(exception, "L'effacement des inscriptions Keycloak non confirmées a échoué.");
         }
     }
 }

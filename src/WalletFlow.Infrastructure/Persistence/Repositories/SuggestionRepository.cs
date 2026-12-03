@@ -7,7 +7,7 @@ using WalletFlow.Infrastructure.Persistence.Rows;
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
 // Lit et écrit les stratégies d'économies (table suggestion) et leurs économies réalisées dans la base PostgreSQL. Chaque requête
-// filtre sur l'utilisateur de la session (SS §4). Les objets lus ici sont suivis par EF Core, sauf mention contraire :
+// filtre sur l'utilisateur de la requête (SS §4). Les objets lus ici sont suivis par EF Core, sauf mention contraire :
 // l'unité de travail enregistre ce que leurs règles ont changé (voir IDatabaseUnitOfWork).
 public class SuggestionRepository : ISuggestionRepository
 {
@@ -64,8 +64,7 @@ public class SuggestionRepository : ISuggestionRepository
         var users = databaseContext.Users
             .AsNoTracking()
             .Where(user =>
-                user.IsEmailConfirmed
-                && user.DeletionRequestedAt == null
+                user.DeletionRequestedAt == null
                 && (user.LastSuggestionMonth == null || user.LastSuggestionMonth < month)
                 && databaseContext.BankConnections.Any(connection =>
                     connection.UserId == user.Id

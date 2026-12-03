@@ -4,24 +4,6 @@ namespace WalletFlow.Infrastructure.Persistence.Rows;
 // Ce ne sont pas des entités du Domain : seules les implémentations en base des stores et du compteur d'essais les lisent et les
 // écrivent, et leurs écritures sont immédiates. EF Core les connaît pour que son modèle décrive toute la base.
 
-// Une connexion qui attend son code (table connexion_attente).
-public sealed class WaitingLoginRow
-{
-    public string TokenHash { get; set; } = string.Empty;
-    public string PasswordFingerprint { get; set; } = string.Empty;
-    public short TriedCodeCount { get; set; }
-    public DateTime ExpiresAt { get; set; }
-    public Guid UserId { get; set; }
-}
-
-// Le secret d'une activation de la double authentification, chiffré, qui attend le premier code (table secret_attente).
-public sealed class WaitingSecretRow
-{
-    public Guid UserId { get; set; }
-    public string EncryptedSecret { get; set; } = string.Empty;
-    public DateTime ExpiresAt { get; set; }
-}
-
 // Une autorisation bancaire commencée, qui attend le retour de la banque (table autorisation_attente).
 public sealed class PendingBankAuthorizationRow
 {

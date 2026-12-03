@@ -16,8 +16,13 @@ public class AdminAnswerRequest
 // « beingDeleted ») et si sa double authentification est activée (SS §8). Rien d'autre.
 public record AdminAccountResponse(Guid Id, string Email, string State, bool IsTwoFactorEnabled);
 
-// Le résultat d'une recherche par adresse exacte : le compte, ou null si aucun compte n'utilise cette adresse.
-public record AdminAccountSearchResponse(AdminAccountResponse? Account);
+// Un compte Keycloak qui ne s'est jamais connecté à l'application, donc sans profil : son identifiant chez Keycloak, son
+// adresse, si elle est confirmée, et la date de l'inscription.
+public record AdminSignupResponse(Guid KeycloakId, string Email, bool IsEmailConfirmed, DateTime SignedUpAt);
+
+// Le résultat d'une recherche par adresse exacte : le compte ; ou, pour un compte Keycloak sans profil, l'inscription ; ou les
+// deux à null si aucun compte n'utilise cette adresse.
+public record AdminAccountSearchResponse(AdminAccountResponse? Account, AdminSignupResponse? Signup);
 
 // Une demande de support dans la liste de l'administrateur : l'adresse où répondre est celle du compte, ou celle du visiteur
 // quand le compte est null.
@@ -44,10 +49,15 @@ public record AdminSupportRequestDetailsResponse(
     List<SupportAnswerResponse> Responses);
 
 // Les comptes par état.
-public record AccountsByStateResponse(int NotConfirmed, int Active, int Locked, int BeingDeleted);
+public record AccountsByStateResponse(int NotConfirmed, int Active, int BeingDeleted);
 
 // Les demandes de support par état.
 public record SupportRequestsByStatusResponse(int Sent, int InProgress, int Resolved);
 
-// Les statistiques globales et anonymes (GR Admin) : aucun chiffre ne porte sur l'argent.
-public record AdminStatisticsResponse(AccountsByStateResponse Accounts, int ActiveBankConnections, SupportRequestsByStatusResponse SupportRequests);
+// Les statistiques globales et anonymes (GR Admin) : aucun chiffre ne porte sur l'argent. RecentLockouts compte les blocages des
+// 30 derniers jours, ceux des comptes du site et ceux de Keycloak.
+public record AdminStatisticsResponse(
+    AccountsByStateResponse Accounts,
+    int RecentLockouts,
+    int ActiveBankConnections,
+    SupportRequestsByStatusResponse SupportRequests);

@@ -27,7 +27,7 @@ public class SuggestionServices
     public SuggestionServices(int daysAfterNovember4 = 1)
     {
         Bank.Clock.Advance(TimeSpan.FromDays(daysAfterNovember4));
-        User = new User { Id = Bank.UserId, Email = "suggestions@exemple.test", PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+        User = new User { Id = Bank.UserId, Email = "suggestions@exemple.test", KeycloakSubject = Guid.NewGuid() };
         Suggestions = new FakeSuggestionRepository { Transactions = Bank.Transactions };
         Suggestions.SavedUsers.Add(User);
         UnitOfWork = new FakeDatabaseUnitOfWork(Suggestions, Bank.Categories, Bank.Alerts, Bank.EmailRequests);

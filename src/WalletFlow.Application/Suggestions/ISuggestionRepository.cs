@@ -4,7 +4,7 @@ using WalletFlow.Domain.UsersAndSecurity;
 namespace WalletFlow.Application.Suggestions;
 
 // Accès aux stratégies d'économies des utilisateurs (nom technique : suggestions) et à leurs économies réalisées. Implémenté
-// dans la couche Infrastructure. Chaque recherche reçoit l'utilisateur de la session : la stratégie d'un autre n'est jamais
+// dans la couche Infrastructure. Chaque recherche reçoit l'utilisateur de la requête : la stratégie d'un autre n'est jamais
 // trouvée (SS §4). Les objets lus sont suivis, et les méthodes « Prepare… » n'écrivent rien (voir IDatabaseUnitOfWork).
 public interface ISuggestionRepository
 {

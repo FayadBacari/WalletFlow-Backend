@@ -114,7 +114,7 @@ public class SavingsSuggestionTests
     [Fact]
     public void SuggestionMonthOnlyMovesForward()
     {
-        var user = new User { Email = "repere@exemple.test", PasswordHash = "empreinte-de-test" };
+        var user = new User { Email = "repere@exemple.test", KeycloakSubject = Guid.NewGuid() };
 
         Assert.Null(user.LastSuggestionMonth);
         user.NoteSuggestionMonth(new DateOnly(2026, 9, 1));

@@ -22,6 +22,7 @@ public static class SecurityEventTypeDatabaseCodes
                 { SecurityEventType.BankDisconnection, "deconnexion_banque" },
                 { SecurityEventType.DataExport, "export_donnees" },
                 { SecurityEventType.DeletionRequest, "demande_suppression" },
+                { SecurityEventType.DeletionCancellation, "annulation_suppression" },
                 { SecurityEventType.AdminAction, "action_admin" },
                 { SecurityEventType.RoleChange, "changement_role" },
                 { SecurityEventType.AccessDenied, "acces_refuse" },

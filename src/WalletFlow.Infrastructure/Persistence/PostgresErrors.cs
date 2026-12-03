@@ -6,8 +6,13 @@ namespace WalletFlow.Infrastructure.Persistence;
 // Reconnaît les erreurs de PostgreSQL qui ont un sens pour l'application. Toute autre erreur reste une panne.
 public static class PostgresErrors
 {
-    // Nom donné par PostgreSQL à la contrainte UNIQUE de la colonne email_utilisateur.
-    public const string EmailUniqueConstraint = "utilisateur_email_utilisateur_key";
+    // Nom donné par PostgreSQL à la contrainte UNIQUE de la colonne jeton_appareil : de deux premiers enregistrements simultanés
+    // de la même installation, le second bute sur elle, relit, et trouve l'installation du premier.
+    public const string DeviceTokenUniqueConstraint = "appareil_jeton_appareil_key";
+
+    // Nom donné par PostgreSQL à la contrainte UNIQUE de la colonne sujet_keycloak : de deux premières créations simultanées du
+    // même profil, la seconde bute sur elle, relit, et trouve le profil de la première.
+    public const string KeycloakSubjectUniqueConstraint = "utilisateur_sujet_keycloak_key";
 
     // Nom de l'index unique du script SQL : deux catégories d'un utilisateur ne portent pas le même nom, majuscules ignorées.
     public const string CategoryNameUniqueIndex = "ux_categorie_nom";
@@ -60,10 +65,9 @@ public static class PostgresErrors
     public const string ResponseRequestForeignKey = "reponse_support_id_demande_fkey";
 
     // Noms donnés par PostgreSQL aux clés étrangères vers un compte que la tâche d'effacement peut effacer au même instant
-    // (GR Suppression) : une connexion, un lien reçu par e-mail ou une action de l'administrateur lit le compte, puis écrit
-    // son nouvel appareil, sa session, son événement du journal ou sa demande d'e-mail. Le passage suivant ne trouve plus le compte.
+    // (GR Suppression) : une requête, un lien reçu par e-mail ou une action de l'administrateur lit le compte, puis écrit
+    // son nouvel appareil, son événement du journal ou sa demande d'e-mail. Le passage suivant ne trouve plus le compte.
     public const string DeviceAccountForeignKey = "appareil_id_utilisateur_fkey";
-    public const string SessionAccountForeignKey = "session_id_utilisateur_fkey";
     public const string SecurityEventAccountForeignKey = "evenement_securite_id_utilisateur_fkey";
     public const string EmailRequestAccountForeignKey = "demande_email_id_utilisateur_fkey";
 
@@ -78,12 +82,13 @@ public static class PostgresErrors
     // Nom donné par PostgreSQL à la clé étrangère du verrou vers son compte, que la tâche d'effacement peut effacer au même instant.
     public const string UserLockAccountForeignKey = "verrou_utilisateur_id_utilisateur_fkey";
 
-    // Les contraintes d'unicité qu'une autre requête peut prendre au même instant : l'adresse e-mail, le nom de catégorie,
+    // Les contraintes d'unicité qu'une autre requête peut prendre au même instant : le compte Keycloak d'un profil,
+    // l'installation d'un appareil, le nom de catégorie,
     // l'opération qu'une autre mise à jour vient d'ajouter, la stratégie ou l'économie qu'un autre calcul du même mois vient
     // d'enregistrer, l'alerte qu'une autre vérification vient d'envoyer, ou le choix d'alerte qu'une autre requête vient de créer.
     private static readonly List<string> ConflictUniqueConstraints = new List<string>
     {
-        EmailUniqueConstraint, CategoryNameUniqueIndex, TransactionExternalIdUniqueConstraint,
+        KeycloakSubjectUniqueConstraint, DeviceTokenUniqueConstraint, CategoryNameUniqueIndex, TransactionExternalIdUniqueConstraint,
         SuggestionCategoryMonthUniqueIndex, SuggestionRuleMonthUniqueIndex, RealizedSavingPrimaryKey,
         BudgetAlertUniqueIndex, SuggestionAlertUniqueIndex, AuthorizationAlertUniqueIndex,
         AlertPreferencePrimaryKey, RuleLabelUniqueIndex, UserLockPrimaryKey
@@ -95,19 +100,9 @@ public static class PostgresErrors
         SuggestionCategoryForeignKey, RealizedSavingSuggestionForeignKey,
         AlertCategoryForeignKey, AlertConnectionForeignKey,
         SecurityEventTargetForeignKey, ResponseRequestForeignKey,
-        DeviceAccountForeignKey, SessionAccountForeignKey, SecurityEventAccountForeignKey, EmailRequestAccountForeignKey,
+        DeviceAccountForeignKey, SecurityEventAccountForeignKey, EmailRequestAccountForeignKey,
         UserLockAccountForeignKey
     };
-
-    // Renvoie vrai si l'erreur vient de l'unicité de l'adresse e-mail : un autre compte utilise déjà cette adresse.
-    public static bool IsEmailAlreadyUsed(DbUpdateException exception)
-    {
-        var postgresException = FindPostgresException(exception);
-
-        return postgresException != null
-            && postgresException.SqlState == PostgresErrorCodes.UniqueViolation
-            && postgresException.ConstraintName == EmailUniqueConstraint;
-    }
 
     // Renvoie vrai si PostgreSQL a refusé l'écriture parce qu'une autre requête vient d'écrire au même instant :
     // une contrainte d'unicité prise, une ligne visée supprimée, ou un interblocage. C'est un conflit : rien n'est gardé, et le passage suivant relit tout. Toute autre erreur reste une panne.

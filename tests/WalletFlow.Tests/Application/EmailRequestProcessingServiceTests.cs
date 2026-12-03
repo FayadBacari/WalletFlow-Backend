@@ -9,7 +9,7 @@ using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Emails;
 using WalletFlow.Infrastructure.Security;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.RegistrationRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
 
 namespace WalletFlow.Tests.Application;
 
@@ -41,6 +41,8 @@ public class EmailRequestProcessingServiceTests
         unitOfWork = new FakeDatabaseUnitOfWork(accountRepository, securityEventRepository, emailRequests, alertRepository, supportRepository);
     }
 
+    private readonly FakeKeycloakAccounts keycloak = new FakeKeycloakAccounts();
+
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
     // Crée le service à tester, avec ses faux outils.
@@ -51,38 +53,20 @@ public class EmailRequestProcessingServiceTests
         return new EmailRequestProcessingService(
             emailRequests,
             unitOfWork,
-            new SecurityJournalService(securityEventRepository, clock),
             emailSender,
-            new LinkEmailPreparation(
-                accountRepository, tokenGenerator, new FrenchAccountRegistrationEmails(), new FrenchAccountRecoveryEmails(), changeEmails,
-                websiteSettings, clock),
+            new LinkEmailPreparation(accountRepository, keycloak, tokenGenerator, new FrenchTwoFactorLinkEmails(), websiteSettings, clock),
             new NoticeEmailPreparation(accountRepository, new FrenchSecurityAlertEmails(), changeEmails, websiteSettings),
             new AlertAndSupportEmailPreparation(
                 accountRepository, alertRepository, new FrenchAlertEmails(), supportRepository, new FrenchSupportEmails(), websiteSettings),
             clock);
     }
 
-    // Ajoute à la fausse base un compte avec cette adresse.
-    private User AddAccount(string emailAddress = AccountEmail, bool isEmailConfirmed = true)
+    // Ajoute à la fausse base un profil avec cette adresse, et son compte au faux Keycloak.
+    private User AddAccount(string emailAddress = AccountEmail)
     {
-        var account = new User { Email = emailAddress, PasswordHash = "empreinte-de-test", IsEmailConfirmed = isEmailConfirmed };
+        var account = new User { Email = emailAddress, KeycloakSubject = Guid.NewGuid() };
         accountRepository.SavedUsers.Add(account);
-
-        return account;
-    }
-
-    // Ajoute à la fausse base un compte qui vient d'être bloqué, avec ce nombre de blocages.
-    private User AddLockedAccount(short lockoutCount = 1)
-    {
-        var account = new User
-        {
-            Email = AccountEmail,
-            IsEmailConfirmed = true,
-            FailedLoginAttemptCount = 5,
-            LockoutCount = lockoutCount,
-            LockoutEndsAt = Now + AccountLockoutRules.CalculateLockoutDuration(lockoutCount)
-        };
-        accountRepository.SavedUsers.Add(account);
+        keycloak.Add(account.KeycloakSubject, emailAddress);
 
         return account;
     }
@@ -149,7 +133,7 @@ public class EmailRequestProcessingServiceTests
     {
         var account = AddAccount();
         emailSender.AlwaysFails = true;
-        var request = EmailRequest.ForPasswordChange(account.Id, Now);
+        var request = EmailRequest.ForNewDevice(account.Id, Now);
         emailRequests.SavedRequests.Add(request);
         var waits = new[] { TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(30), TimeSpan.FromHours(2) };
 
@@ -161,7 +145,7 @@ public class EmailRequestProcessingServiceTests
             Assert.Equal(failureNumber, retry.FailedTryCount);
             Assert.Equal(Now + waits[failureNumber - 1], retry.NextTryAt);
             Assert.Equal(account.Id, retry.UserId);
-            Assert.Equal(EmailRequestType.PasswordChange, retry.Type);
+            Assert.Equal(EmailRequestType.NewDevice, retry.Type);
             Assert.Equal(failureNumber, Assert.Single(emailRequests.SavedRequests).FailedTryCount);
             Assert.Equal(Now + waits[failureNumber - 1], request.NextTryAt);
             clock.Advance(waits[failureNumber - 1]);
@@ -171,7 +155,7 @@ public class EmailRequestProcessingServiceTests
 
         var givenUp = Assert.IsType<EmailRequestOutcome.GivenUp>(lastOutcome);
         Assert.Equal(account.Id, givenUp.UserId);
-        Assert.Equal(EmailRequestType.PasswordChange, givenUp.Type);
+        Assert.Equal(EmailRequestType.NewDevice, givenUp.Type);
         Assert.Empty(emailRequests.SavedRequests);
         Assert.Empty(emailSender.SentEmails);
     }
@@ -181,7 +165,7 @@ public class EmailRequestProcessingServiceTests
     public async Task EmailSentOnALaterTryLeavesTheQueue()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, Now);
+        var request = EmailRequest.ForNewDevice(account.Id, Now);
         emailSender.AlwaysFails = true;
         await QueueThenProcessAsync(request);
         emailSender.AlwaysFails = false;
@@ -199,7 +183,7 @@ public class EmailRequestProcessingServiceTests
     public async Task RequestRemovedDuringTheTryStaysRemoved()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, Now);
+        var request = EmailRequest.ForNewDevice(account.Id, Now);
         emailSender.AlwaysFails = true;
         emailRequests.RemovedBeforeSave = request.Id;
 
@@ -214,7 +198,7 @@ public class EmailRequestProcessingServiceTests
     public async Task UnexpectedFailureCountsAsAFailedTry()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, Now);
+        var request = EmailRequest.ForNewDevice(account.Id, Now);
         emailRequests.SavedRequests.Add(request);
 
         var outcome = await CreateProcessingService().RecordUnexpectedFailureAsync(request.Id);
@@ -229,394 +213,15 @@ public class EmailRequestProcessingServiceTests
     [Fact]
     public async Task DatabaseFailureIsNotHiddenAndSendsNoEmail()
     {
-        AddAccount();
         accountRepository.IsDown = true;
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueThenProcessAsync(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueThenProcessAsync(EmailRequest.ForNewDevice(Guid.NewGuid(), Now)));
 
         Assert.Empty(emailSender.SentEmails);
         Assert.Single(emailRequests.SavedRequests);
     }
 
-    // --- Inscription (GR Auth, SS §2)
-
-    // Le lien de l'inscription part à l'adresse du compte non confirmé : seule l'empreinte de son jeton va en base, et il
-    // remplace le lien précédent, qui ne marche plus.
-    [Fact]
-    public async Task UnconfirmedAccountReceivesSignupLinkThatReplacesThePreviousOne()
-    {
-        var account = AddAccount(isEmailConfirmed: false);
-        accountRepository.SavedEmailTokens.Add(new EmailToken
-        {
-            Type = EmailTokenType.SignupConfirmation,
-            TokenHash = "ancienne-empreinte-du-lien",
-            UserId = account.Id
-        });
-
-        await QueueThenProcessAsync(EmailRequest.ForSignupConfirmationLink(account.Id, Now));
-
-        var email = Assert.Single(emailSender.SentEmails);
-        Assert.Equal(AccountEmail, email.RecipientAddress);
-        Assert.Contains("https://walletflow.test/confirm-email#token=", email.Body);
-        var token = Assert.Single(accountRepository.SavedEmailTokens);
-        Assert.Equal(EmailTokenType.SignupConfirmation, token.Type);
-        Assert.Equal(tokenGenerator.HashToken(ReadConfirmationToken(email.Body)), token.TokenHash);
-        Assert.Equal(Now.AddHours(24), token.ExpiresAt);
-        Assert.Empty(emailRequests.SavedRequests);
-    }
-
-    // Un compte confirmé entre-temps, par un lien précédent, ne reçoit pas de nouveau lien : il n'a plus rien à confirmer.
-    [Fact]
-    public async Task AccountConfirmedMeanwhileReceivesNoSignupLink()
-    {
-        var account = AddAccount(isEmailConfirmed: true);
-
-        var outcome = await QueueThenProcessAsync(EmailRequest.ForSignupConfirmationLink(account.Id, Now));
-
-        Assert.IsType<EmailRequestOutcome.Finished>(outcome);
-        Assert.Empty(emailSender.SentEmails);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-        Assert.Empty(emailRequests.SavedRequests);
-    }
-
-    // L'avis part à l'adresse du compte, sans aucun lien : le compte ne change pas.
-    [Fact]
-    public async Task SignupAttemptNoticeWarnsTheOwnerWithoutAnyLink()
-    {
-        var account = AddAccount(isEmailConfirmed: true);
-
-        await QueueThenProcessAsync(EmailRequest.ForSignupAttemptNotice(account.Id, Now));
-
-        var email = Assert.Single(emailSender.SentEmails);
-        Assert.Equal(AccountEmail, email.RecipientAddress);
-        Assert.Contains("qui en a déjà un", email.Body);
-        Assert.DoesNotContain("#token=", email.Body);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-    }
-
-    // Un compte effacé depuis l'inscription ne reçoit ni lien, ni avis.
-    [Fact]
-    public async Task ErasedAccountReceivesNoSignupEmail()
-    {
-        var erasedAccountId = Guid.NewGuid();
-
-        await QueueThenProcessAsync(EmailRequest.ForSignupConfirmationLink(erasedAccountId, Now));
-        await QueueThenProcessAsync(EmailRequest.ForSignupAttemptNotice(erasedAccountId, Now));
-
-        Assert.Empty(emailSender.SentEmails);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-        Assert.Empty(emailRequests.SavedRequests);
-    }
-
-    // --- Récupération : compte confirmé
-
-    [Fact]
-    public async Task ConfirmedAccountReceivesLinkWhoseTokenIsOnlyStoredAsItsHash()
-    {
-        var account = AddAccount();
-
-        await QueueThenProcessAsync(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
-
-        var email = Assert.Single(emailSender.SentEmails);
-        Assert.Equal(AccountEmail, email.RecipientAddress);
-        Assert.Contains("https://walletflow.test/reset-password#token=", email.Body);
-
-        var linkToken = ReadConfirmationToken(email.Body);
-        var token = Assert.Single(accountRepository.SavedEmailTokens);
-        Assert.Equal(EmailTokenType.PasswordRecovery, token.Type);
-        Assert.Equal(account.Id, token.UserId);
-        Assert.Equal(tokenGenerator.HashToken(linkToken), token.TokenHash);
-        Assert.NotEqual(linkToken, token.TokenHash);
-        Assert.Equal(Now.AddMinutes(30), token.ExpiresAt);
-    }
-
-    // SS §9 : l'e-mail dit quoi faire si ce n'est pas l'utilisateur qui a agi, et ne contient jamais de mot de passe.
-    [Fact]
-    public async Task RecoveryEmailSaysWhatToDoAndNeverContainsThePasswordHash()
-    {
-        var account = AddAccount();
-        account.ReplacePasswordHash("empreinte-du-mot-de-passe-du-compte");
-
-        await QueueThenProcessAsync(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
-
-        var body = emailSender.SentEmails[0].Body;
-        Assert.Contains("ignore ce message", body);
-        Assert.Contains("30 minutes", body);
-        Assert.DoesNotContain("empreinte-du-mot-de-passe-du-compte", body);
-    }
-
-    [Fact]
-    public async Task RecoveryIsJournaledOnceAsSuccessWithItsUserAndIpAddress()
-    {
-        var account = AddAccount();
-
-        await QueueThenProcessAsync(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
-
-        var securityEvent = Assert.Single(securityEventRepository.SavedSecurityEvents);
-        Assert.Equal(SecurityEventType.PasswordRecovery, securityEvent.Type);
-        Assert.Equal(SecurityEventResult.Success, securityEvent.Result);
-        Assert.Equal(account.Id, securityEvent.UserId);
-        Assert.Equal(IpAddress, securityEvent.IpAddress);
-        Assert.Equal(Now, securityEvent.OccurredAt);
-    }
-
-    // SS §2 : le jeton est invalidé dès qu'un nouveau jeton du même type est demandé. Un lien d'un autre type reste valable.
-    [Fact]
-    public async Task NewRecoveryLinkReplacesTheOldOneAndKeepsTheLinkOfAnotherType()
-    {
-        var account = AddAccount();
-        accountRepository.SavedEmailTokens.Add(new EmailToken { Type = EmailTokenType.PasswordRecovery, TokenHash = "ancienne-empreinte", UserId = account.Id });
-        accountRepository.SavedEmailTokens.Add(new EmailToken { Type = EmailTokenType.AccountUnlock, TokenHash = "empreinte-de-deblocage", UserId = account.Id });
-
-        await QueueThenProcessAsync(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
-
-        Assert.Equal(2, accountRepository.SavedEmailTokens.Count);
-        Assert.DoesNotContain(accountRepository.SavedEmailTokens, token => token.TokenHash == "ancienne-empreinte");
-        Assert.Contains(accountRepository.SavedEmailTokens, token => token.TokenHash == "empreinte-de-deblocage");
-    }
-
-    // Chaque essai crée son lien : le lien de l'essai raté, qui n'est jamais arrivé, ne marche plus.
-    [Fact]
-    public async Task EachTryCreatesItsOwnLink()
-    {
-        AddAccount();
-        var request = EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now);
-        emailSender.AlwaysFails = true;
-        await QueueThenProcessAsync(request);
-        var failedTryLink = Assert.Single(accountRepository.SavedEmailTokens).TokenHash;
-        emailSender.AlwaysFails = false;
-        clock.Advance(TimeSpan.FromMinutes(1));
-
-        await ProcessAgainAsync(request);
-
-        var link = Assert.Single(accountRepository.SavedEmailTokens);
-        Assert.NotEqual(failedTryLink, link.TokenHash);
-        Assert.Equal(tokenGenerator.HashToken(ReadConfirmationToken(Assert.Single(emailSender.SentEmails).Body)), link.TokenHash);
-    }
-
-    // --- Récupération : adresse inconnue ou non confirmée
-
-    // Une adresse sans compte ne reçoit rien, et le journal garde une trace sans identifiant.
-    [Fact]
-    public async Task UnknownAddressReceivesNothingAndIsJournaledWithoutIdentifier()
-    {
-        var outcome = await QueueThenProcessAsync(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
-
-        Assert.IsType<EmailRequestOutcome.Finished>(outcome);
-        Assert.Empty(emailSender.SentEmails);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-        Assert.Empty(emailRequests.SavedRequests);
-
-        var securityEvent = Assert.Single(securityEventRepository.SavedSecurityEvents);
-        Assert.Equal(SecurityEventType.PasswordRecovery, securityEvent.Type);
-        Assert.Equal(SecurityEventResult.Failure, securityEvent.Result);
-        Assert.Null(securityEvent.UserId);
-        Assert.Equal(IpAddress, securityEvent.IpAddress);
-    }
-
-    // GR Auth : l'e-mail de récupération invite à s'inscrire à nouveau, sans aucun lien.
-    [Fact]
-    public async Task UnconfirmedAddressIsInvitedToRegisterAgainWithoutAnyLink()
-    {
-        var account = AddAccount(isEmailConfirmed: false);
-
-        await QueueThenProcessAsync(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
-
-        var email = Assert.Single(emailSender.SentEmails);
-        Assert.Equal(AccountEmail, email.RecipientAddress);
-        Assert.Contains("inscris-toi à nouveau", email.Body);
-        Assert.Contains("ignore ce message", email.Body);
-        Assert.DoesNotContain("#token=", email.Body);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-
-        var securityEvent = Assert.Single(securityEventRepository.SavedSecurityEvents);
-        Assert.Equal(SecurityEventResult.Failure, securityEvent.Result);
-        Assert.Equal(account.Id, securityEvent.UserId);
-    }
-
-    // --- Récupération : envois ratés
-
-    // Un essai raté n'écrit rien au journal : la demande n'est pas finie.
-    [Fact]
-    public async Task FailedRecoveryTryIsNotJournaledYet()
-    {
-        var account = AddAccount();
-        emailSender.AlwaysFails = true;
-
-        var outcome = await QueueThenProcessAsync(EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now));
-
-        Assert.Equal(account.Id, Assert.IsType<EmailRequestOutcome.WillRetry>(outcome).UserId);
-        Assert.Empty(securityEventRepository.SavedSecurityEvents);
-    }
-
-    // Le dernier essai raté sort la demande de la file, et la récupération est notée comme un échec, une seule fois.
-    [Fact]
-    public async Task RecoveryGivenUpIsJournaledOnceAsFailureWithItsUser()
-    {
-        var account = AddAccount();
-        emailSender.AlwaysFails = true;
-        var request = EmailRequest.ForPasswordRecovery(AccountEmail, IpAddress, Now);
-        emailRequests.SavedRequests.Add(request);
-
-        for (var tryNumber = 1; tryNumber <= EmailRequestRules.MaximumTries; tryNumber++)
-        {
-            await ProcessAgainAsync(request);
-            clock.Advance(TimeSpan.FromHours(2));
-        }
-
-        var securityEvent = Assert.Single(securityEventRepository.SavedSecurityEvents);
-        Assert.Equal(SecurityEventType.PasswordRecovery, securityEvent.Type);
-        Assert.Equal(SecurityEventResult.Failure, securityEvent.Result);
-        Assert.Equal(account.Id, securityEvent.UserId);
-        Assert.Equal(IpAddress, securityEvent.IpAddress);
-        Assert.Empty(emailRequests.SavedRequests);
-    }
-
-    // --- Déblocage
-
-    [Fact]
-    public async Task LockedAccountReceivesUnlockLinkWhoseTokenIsOnlyStoredAsItsHash()
-    {
-        var account = AddLockedAccount();
-
-        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, Now));
-
-        var email = Assert.Single(emailSender.SentEmails);
-        Assert.Equal(AccountEmail, email.RecipientAddress);
-        Assert.Contains("https://walletflow.test/unlock-account#token=", email.Body);
-
-        var linkToken = ReadConfirmationToken(email.Body);
-        var token = Assert.Single(accountRepository.SavedEmailTokens);
-        Assert.Equal(EmailTokenType.AccountUnlock, token.Type);
-        Assert.Equal(account.Id, token.UserId);
-        Assert.Equal(tokenGenerator.HashToken(linkToken), token.TokenHash);
-        Assert.Equal(Now.AddHours(1), token.ExpiresAt);
-    }
-
-    [Theory]
-    [InlineData(1, "pendant 15 minutes.")]
-    [InlineData(2, "pendant 30 minutes.")]
-    [InlineData(3, "pendant 1 heure.")]
-    [InlineData(4, "pendant 2 heures.")]
-    [InlineData(8, "pendant 24 heures.")]
-    public async Task UnlockEmailGivesTheDurationOfTheLockout(short lockoutCount, string text)
-    {
-        var account = AddLockedAccount(lockoutCount);
-
-        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, Now));
-
-        Assert.Contains(text, emailSender.SentEmails[0].Body);
-    }
-
-    // SS §9 : l'e-mail dit quoi faire si ce n'est pas l'utilisateur. GR Auth : le lien ne connecte pas.
-    [Fact]
-    public async Task UnlockEmailSaysWhatToDoIfItWasNotTheUser()
-    {
-        var account = AddLockedAccount();
-
-        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, Now));
-
-        var body = emailSender.SentEmails[0].Body;
-        Assert.Contains("Si ce n'est pas toi", body);
-        Assert.Contains("Il ne te connecte pas", body);
-        Assert.Contains("1 heure", body);
-    }
-
-    // Le blocage est déjà noté par la connexion : son e-mail n'ajoute rien au journal.
-    [Fact]
-    public async Task UnlockEmailAddsNothingToTheSecurityJournal()
-    {
-        var account = AddLockedAccount();
-
-        await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(account.Id, Now));
-
-        Assert.Empty(securityEventRepository.SavedSecurityEvents);
-    }
-
-    [Fact]
-    public async Task ErasedAccountReceivesNoUnlockEmailAndLeavesTheQueue()
-    {
-        var outcome = await QueueThenProcessAsync(EmailRequest.ForAccountUnlock(Guid.NewGuid(), Now));
-
-        Assert.IsType<EmailRequestOutcome.Finished>(outcome);
-        Assert.Empty(emailSender.SentEmails);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-        Assert.Empty(emailRequests.SavedRequests);
-    }
-
-    // Le blocage a pu finir entre la demande et son essai : l'e-mail dirait alors quelque chose de faux.
-    [Fact]
-    public async Task AccountNoLongerLockedReceivesNoUnlockEmail()
-    {
-        var account = AddLockedAccount();
-        var request = EmailRequest.ForAccountUnlock(account.Id, Now);
-        clock.Advance(TimeSpan.FromMinutes(15));
-
-        await QueueThenProcessAsync(request);
-
-        Assert.Empty(emailSender.SentEmails);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-        Assert.Empty(emailRequests.SavedRequests);
-    }
-
-    // --- Changement d'adresse
-
-    // Une adresse libre reçoit le lien qui la confirme, valable 24 heures. Seule l'empreinte du jeton est gardée (SS §2).
-    [Fact]
-    public async Task FreeAddressReceivesTheLinkThatConfirmsIt()
-    {
-        var account = AddAccount();
-
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, Now));
-
-        var email = Assert.Single(emailSender.SentEmails);
-        Assert.Equal(NewEmail, email.RecipientAddress);
-        Assert.Contains("https://walletflow.test/confirm-email-change#token=", email.Body);
-        var link = Assert.Single(accountRepository.SavedEmailTokens);
-        Assert.Equal(EmailTokenType.EmailChange, link.Type);
-        Assert.Equal(NewEmail, link.NewEmail);
-        Assert.Equal(tokenGenerator.HashToken(ReadConfirmationToken(email.Body)), link.TokenHash);
-        Assert.Equal(Now + EmailTokenValidityDurations.EmailChangeLink, link.ExpiresAt);
-        Assert.Equal(AccountEmail, account.Email);
-    }
-
-    // SS §2 : une adresse déjà utilisée ne reçoit aucun lien ; son propriétaire est prévenu.
-    [Fact]
-    public async Task TakenAddressReceivesAWarningAndNoLink()
-    {
-        var account = AddAccount();
-        AddAccount(NewEmail);
-
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, Now));
-
-        var email = Assert.Single(emailSender.SentEmails);
-        Assert.Equal(NewEmail, email.RecipientAddress);
-        Assert.Equal(changeEmails.CreateAddressAlreadyUsedEmail(NewEmail).Subject, email.Subject);
-        Assert.DoesNotContain("#token=", email.Body);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-    }
-
-    // GR Compte : un nouveau lien remplace l'ancien.
-    [Fact]
-    public async Task NewEmailChangeLinkReplacesThePreviousOne()
-    {
-        var account = AddAccount();
-
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, "premiere@exemple.test", Now));
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(account.Id, NewEmail, Now));
-
-        Assert.Equal(NewEmail, Assert.Single(accountRepository.SavedEmailTokens).NewEmail);
-    }
-
-    // Le compte a été effacé depuis sa demande : rien ne part, et aucun lien n'est créé.
-    [Fact]
-    public async Task ErasedAccountReceivesNoEmailChangeLink()
-    {
-        await QueueThenProcessAsync(EmailRequest.ForEmailChange(Guid.NewGuid(), NewEmail, Now));
-
-        Assert.Empty(emailSender.SentEmails);
-        Assert.Empty(accountRepository.SavedEmailTokens);
-    }
+    // --- Changement d'adresse chez Keycloak (GR Compte)
 
     // SS §9 : l'ancienne adresse est prévenue, sans que l'e-mail cite la nouvelle.
     [Fact]
@@ -653,19 +258,18 @@ public class EmailRequestProcessingServiceTests
 
     // L'heure est celle de la connexion, pas celle de l'essai qui finit par envoyer l'e-mail.
     [Fact]
-    public async Task PasswordChangeAlertGivesTheTimeOfTheChangeEvenOnALaterTry()
+    public async Task NewDeviceAlertGivesTheTimeOfTheLoginEvenOnALaterTry()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, Now);
+        var request = EmailRequest.ForNewDevice(account.Id, Now);
         clock.Advance(TimeSpan.FromHours(3));
 
         await QueueThenProcessAsync(request);
 
         var email = Assert.Single(emailSender.SentEmails);
         Assert.Equal(AccountEmail, email.RecipientAddress);
-        Assert.Equal("Le mot de passe de ton compte WalletFlow a changé", email.Subject);
+        Assert.Equal("Nouvelle connexion à ton compte WalletFlow", email.Subject);
         Assert.Contains("le 4 novembre 2026 à 13 h 00 (heure de Paris)", email.Body);
-        Assert.Contains("Mot de passe oublié", email.Body);
     }
 
     // Une alerte part à l'adresse du compte au moment de l'envoi : après un changement d'adresse, la nouvelle.
@@ -673,7 +277,7 @@ public class EmailRequestProcessingServiceTests
     public async Task SecurityAlertGoesToTheCurrentAddressOfTheAccount()
     {
         var account = AddAccount();
-        var request = EmailRequest.ForPasswordChange(account.Id, Now);
+        var request = EmailRequest.ForNewDevice(account.Id, Now);
         account.ReplaceEmail(NewEmail);
 
         await QueueThenProcessAsync(request);
@@ -685,7 +289,6 @@ public class EmailRequestProcessingServiceTests
     // de support du site : c'est son seul lien (SS §9).
     [Theory]
     [InlineData(EmailRequestType.NewDevice, "Nouvelle connexion à ton compte WalletFlow")]
-    [InlineData(EmailRequestType.PasswordChange, "Le mot de passe de ton compte WalletFlow a changé")]
     [InlineData(EmailRequestType.TwoFactorDeactivation, "La double authentification de ton compte WalletFlow est désactivée")]
     [InlineData(EmailRequestType.BackupCodeUse, "Un code de secours de ton compte WalletFlow a servi")]
     public async Task EachSecurityAlertEndsWithTheSupportPageOfTheWebsite(EmailRequestType type, string subject)
@@ -705,7 +308,6 @@ public class EmailRequestProcessingServiceTests
 
     [Theory]
     [InlineData(EmailRequestType.NewDevice)]
-    [InlineData(EmailRequestType.PasswordChange)]
     [InlineData(EmailRequestType.TwoFactorDeactivation)]
     [InlineData(EmailRequestType.BackupCodeUse)]
     public async Task ErasedAccountReceivesNoSecurityAlert(EmailRequestType type)
@@ -722,7 +324,6 @@ public class EmailRequestProcessingServiceTests
         return type switch
         {
             EmailRequestType.NewDevice => EmailRequest.ForNewDevice(accountId, Now),
-            EmailRequestType.PasswordChange => EmailRequest.ForPasswordChange(accountId, Now),
             EmailRequestType.TwoFactorDeactivation => EmailRequest.ForTwoFactorDeactivation(accountId, Now),
             EmailRequestType.BackupCodeUse => EmailRequest.ForBackupCodeUse(accountId, Now),
             _ => throw new ArgumentOutOfRangeException(nameof(type))
@@ -736,7 +337,7 @@ public class EmailRequestProcessingServiceTests
         var account = AddAccount();
 
         await QueueThenProcessAsync(EmailRequest.ForNewDevice(account.Id, Now));
-        await QueueThenProcessAsync(EmailRequest.ForPasswordChange(account.Id, Now));
+        await QueueThenProcessAsync(EmailRequest.ForNewDevice(account.Id, Now));
 
         Assert.Equal(2, emailSender.SentEmails.Count);
         Assert.Empty(securityEventRepository.SavedSecurityEvents);
@@ -877,7 +478,7 @@ public class EmailRequestProcessingServiceTests
     public async Task SupportLinkGoesToTheAccountWithItsHashKeptForTwentyFourHours()
     {
         var account = AddAccount();
-        account.ActivateTwoFactor("secret-chiffre", TwoFactorTestTools.OldStep);
+        keycloak.Get(account.KeycloakSubject)!.IsTwoFactorEnabled = true;
         accountRepository.SavedEmailTokens.Add(new EmailToken
         {
             Type = EmailTokenType.TwoFactorDeactivation,
@@ -894,7 +495,7 @@ public class EmailRequestProcessingServiceTests
         Assert.EndsWith(" :\n" + SupportPage, email.Body);
         var token = Assert.Single(accountRepository.SavedEmailTokens);
         Assert.Equal(
-            (EmailTokenType.TwoFactorDeactivation, account.Id, tokenGenerator.HashToken(ReadConfirmationToken(email.Body)), Now.AddHours(24), (short)0),
+            (EmailTokenType.TwoFactorDeactivation, account.Id, tokenGenerator.HashToken(ReadLinkToken(email.Body)), Now.AddHours(24), (short)0),
             (token.Type, token.UserId, token.TokenHash, token.ExpiresAt, token.PasswordTryCount));
     }
 

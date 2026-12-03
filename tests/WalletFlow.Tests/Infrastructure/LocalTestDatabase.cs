@@ -72,10 +72,10 @@ public static class LocalTestDatabase
             clock);
     }
 
-    // Enregistre un nouveau compte confirmé avec cette adresse, puis oublie les objets gardés en mémoire.
-    public static async Task<User> SaveConfirmedAccountAsync(WalletFlowDatabaseContext databaseContext, string emailAddress)
+    // Enregistre un nouveau profil Keycloak avec cette adresse, puis oublie les objets gardés en mémoire.
+    public static async Task<User> SaveProfileAsync(WalletFlowDatabaseContext databaseContext, string emailAddress)
     {
-        var newAccount = new User { Email = emailAddress, PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+        var newAccount = new User { Email = emailAddress, KeycloakSubject = Guid.NewGuid() };
         databaseContext.Users.Add(newAccount);
         await databaseContext.SaveChangesAsync();
         databaseContext.ChangeTracker.Clear();

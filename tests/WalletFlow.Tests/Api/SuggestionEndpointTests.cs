@@ -13,8 +13,8 @@ using WalletFlow.Api.Controllers;
 using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.UsersAndSecurity;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 using WalletFlow.Tests.Fakes;
 
 namespace WalletFlow.Tests.Api;
@@ -27,18 +27,18 @@ public class SuggestionEndpointTests
     private const string OtherUserEmail = "autre-utilisateur@exemple.test";
     private static readonly DateOnly October = new DateOnly(2026, 10, 1);
 
-    // Un utilisateur connecté : son navigateur, son jeton anti-CSRF et son compte.
-    private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account);
+    // Un utilisateur connecté par un jeton de Keycloak, comme l'application : son client et son compte.
+    private sealed record LoggedInUser(HttpClient Client, User Account);
 
-    // Ajoute un compte avec ses catégories par défaut, le connecte dans un nouveau navigateur, et lui donne un compte bancaire
+    // Ajoute un compte avec ses catégories par défaut, le connecte par un jeton de Keycloak, et lui donne un compte bancaire
     // avec ce solde.
-    private static async Task<LoggedInUser> LogInWithBalanceAsync(ApiFactoryWithFakes api, int balanceInCents, string email = Email)
+    private static LoggedInUser LogInWithBalance(ApiFactoryWithFakes api, int balanceInCents, string email = Email)
     {
         api.Clock.Advance(TimeSpan.FromDays(1));
-        var account = await AddAccountAsync(api, email);
+        var tokenUser = LogInWithToken(api, email);
+        var account = tokenUser.Account;
         api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(account.Id));
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client, email);
+        var client = tokenUser.Client;
         var connection = new BankConnection
         {
             ExternalConnectionId = "session-" + Guid.NewGuid(),
@@ -56,7 +56,7 @@ public class SuggestionEndpointTests
             BankConnectionId = connection.Id
         });
 
-        return new LoggedInUser(client, csrfToken, account);
+        return new LoggedInUser(client, account);
     }
 
     // Garde directement une stratégie proposée de ce compte pour octobre, avec la référence de son mois évalué.
@@ -94,8 +94,8 @@ public class SuggestionEndpointTests
         return SaveSuggestion(api, account, SuggestionRule.CategoryOverrun, 3_000, CategoryOf(api, account, "Alimentation").Id, 13_000);
     }
 
-    // Envoie cette requête, avec ce corps et ce jeton anti-CSRF si le test en donne.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body, string? csrfToken)
+    // Envoie cette requête, avec ce corps s'il y en a un.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body)
     {
         var request = new HttpRequestMessage(method, address);
 
@@ -104,24 +104,19 @@ public class SuggestionEndpointTests
             request.Content = JsonContent.Create(body);
         }
 
-        if (csrfToken != null)
-        {
-            request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
-        }
-
         return await client.SendAsync(request);
     }
 
     // Accepte cette stratégie, en demandant ou non le budget proposé.
     private static async Task<HttpResponseMessage> AcceptAsync(LoggedInUser user, Guid suggestionId, bool setBudget)
     {
-        return await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestionId), new { setBudget }, user.CsrfToken);
+        return await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestionId), new { setBudget });
     }
 
     // Ignore cette stratégie.
     private static async Task<HttpResponseMessage> IgnoreAsync(LoggedInUser user, Guid suggestionId)
     {
-        return await SendAsync(user.Client, HttpMethod.Post, IgnoreAddress(suggestionId), null, user.CsrfToken);
+        return await SendAsync(user.Client, HttpMethod.Post, IgnoreAddress(suggestionId), null);
     }
 
     // Adresse de l'acceptation de cette stratégie.
@@ -157,35 +152,18 @@ public class SuggestionEndpointTests
             && securityEvent.UserId == account.Id);
     }
 
-    // --- Session et jeton anti-CSRF
+    // --- Connexion
 
     [Fact]
-    public async Task EverySuggestionRouteNeedsASession()
+    public async Task EverySuggestionRouteNeedsAToken()
     {
         using var api = new ApiFactoryWithFakes();
-        var client = CreateBrowserClient(api);
+        var client = api.CreateClient();
         var anyId = Guid.NewGuid();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(SuggestionsEndpoint)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, AcceptAddress(anyId), new { setBudget = true }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, IgnoreAddress(anyId), null, null)).StatusCode);
-    }
-
-    // SS §6 : sans jeton anti-CSRF, une réponse à une stratégie est refusée, et rien ne change, ni le budget.
-    [Fact]
-    public async Task AnswersWithoutCsrfTokenChangeNothing()
-    {
-        using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithBalanceAsync(api, 100_000);
-        var suggestion = SaveFoodOverrun(api, user.Account);
-
-        var acceptance = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { setBudget = true }, null);
-        var dismissal = await SendAsync(user.Client, HttpMethod.Post, IgnoreAddress(suggestion.Id), null, null);
-
-        Assert.Equal(HttpStatusCode.BadRequest, acceptance.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, dismissal.StatusCode);
-        Assert.Equal(SuggestionStatus.Proposed, suggestion.Status);
-        Assert.Null(CategoryOf(api, user.Account, "Alimentation").MonthlyBudgetInCents);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, AcceptAddress(anyId), new { setBudget = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, IgnoreAddress(anyId), null)).StatusCode);
     }
 
     // --- Liste
@@ -197,7 +175,7 @@ public class SuggestionEndpointTests
     public async Task ReadingNeverCalculatesAndTheHourlyTaskDoes()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithBalanceAsync(api, 100_000);
+        var user = LogInWithBalance(api, 100_000);
         var housing = api.CategoryRepository.SavedCategories.Single(category => category.UserId == user.Account.Id && category.Name == "Logement");
         var income = api.CategoryRepository.SavedCategories.Single(category => category.UserId == user.Account.Id && category.Name == "Revenus");
         var bankAccount = api.BankRepository.SavedAccounts.Single();
@@ -252,8 +230,8 @@ public class SuggestionEndpointTests
     public async Task ListGivesTheCategoryOfAnOverrunAndOnlyOwnSuggestions()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithBalanceAsync(api, 0);
-        var other = await AddAccountAsync(api, OtherUserEmail);
+        var user = LogInWithBalance(api, 0);
+        var other = AddTokenAccount(api, OtherUserEmail).Account;
         user.Account.NoteSuggestionMonth(October);
         var overrun = SaveFoodOverrun(api, user.Account);
         var ofOther = SaveSuggestion(api, other, SuggestionRule.InsufficientSavings, 9_000, referenceInCents: 1_000);
@@ -280,7 +258,7 @@ public class SuggestionEndpointTests
     public async Task AcceptingWithoutBudgetOnlyAnswers()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithBalanceAsync(api, 100_000);
+        var user = LogInWithBalance(api, 100_000);
         user.Account.NoteSuggestionMonth(October);
         var suggestion = SaveFoodOverrun(api, user.Account);
 
@@ -299,7 +277,7 @@ public class SuggestionEndpointTests
     public async Task AcceptingWithBudgetSetsTheProposedBudget()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithBalanceAsync(api, 100_000);
+        var user = LogInWithBalance(api, 100_000);
         var suggestion = SaveFoodOverrun(api, user.Account);
 
         var response = await AcceptAsync(user, suggestion.Id, true);
@@ -316,13 +294,13 @@ public class SuggestionEndpointTests
     public async Task AcceptanceRefusalsExplainWhy()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithBalanceAsync(api, 20_000);
+        var user = LogInWithBalance(api, 20_000);
         var suggestion = SaveSuggestion(api, user.Account, SuggestionRule.InsufficientSavings, 30_000, referenceInCents: 1_000);
 
         var withoutBudget = await AcceptAsync(user, suggestion.Id, true);
-        var missingField = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { }, user.CsrfToken);
-        var wrongType = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { setBudget = "oui" }, user.CsrfToken);
-        var noBody = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), null, user.CsrfToken);
+        var missingField = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { });
+        var wrongType = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), new { setBudget = "oui" });
+        var noBody = await SendAsync(user.Client, HttpMethod.Post, AcceptAddress(suggestion.Id), null);
 
         Assert.Equal(HttpStatusCode.BadRequest, withoutBudget.StatusCode);
         Assert.Equal(ErrorMessages.StrategyWithoutBudget, await ReadFieldErrorAsync(withoutBudget, "setBudget"));
@@ -343,7 +321,7 @@ public class SuggestionEndpointTests
     public async Task IgnoringAnswersWithoutContent()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithBalanceAsync(api, 0);
+        var user = LogInWithBalance(api, 0);
         var suggestion = SaveSuggestion(api, user.Account, SuggestionRule.InsufficientSavings, 5_000);
 
         var response = await IgnoreAsync(user, suggestion.Id);
@@ -361,8 +339,8 @@ public class SuggestionEndpointTests
     public async Task ResourcesOfAnotherAreNotFoundAndJournaled()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithBalanceAsync(api, 100_000);
-        var other = await AddAccountAsync(api, OtherUserEmail);
+        var user = LogInWithBalance(api, 100_000);
+        var other = AddTokenAccount(api, OtherUserEmail).Account;
         api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(other.Id));
         var suggestionOfOther = SaveFoodOverrun(api, other);
 

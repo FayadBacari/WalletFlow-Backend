@@ -1,5 +1,4 @@
-using WalletFlow.Application.AccountSettings;
-using WalletFlow.Application.Persistence;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.UserAccounts;
 using WalletFlow.Domain.UsersAndSecurity;
@@ -7,38 +6,37 @@ using WalletFlow.Domain.UsersAndSecurity;
 namespace WalletFlow.Application.DataExport;
 
 // Cas d'utilisation : l'utilisateur connecté télécharge toutes ses données dans un fichier (GR Compte, droit à la portabilité
-// du RGPD ; SS §2 et §6). C'est une action sensible : elle redemande le mot de passe, et un code si la double authentification
-// est activée, sinon un voleur de session repartirait avec tout en un clic. Chaque essai compte dans la limite de 3 par heure,
-// bon ou mauvais : une session volée ne peut donc pas essayer plus de 3 mots de passe par heure. Chaque téléchargement est noté
-// au journal, et chaque refus aussi (SS §11).
+// du RGPD ; SS §2 et §6). C'est une action sensible : la personne vient de se reconnecter chez Keycloak, il y a moins de 5
+// minutes, sinon un voleur de jeton repartirait avec tout. Chaque essai compte dans la limite de 3 par heure, et chaque
+// téléchargement est noté au journal (SS §11).
 public class DataExportService
 {
     private readonly IDataExportRepository exportRepository;
     private readonly IAttemptCounter attemptCounter;
-    private readonly DatabaseChangesSavingService savingService;
+    private readonly IUserAccountRepository accountRepository;
     private readonly SecurityJournalService securityJournal;
-    private readonly AccountIdentityCheckingService identityChecking;
+    private readonly IKeycloakAccounts keycloakAccounts;
     private readonly TimeProvider clock;
 
     // Reçoit les outils dont le téléchargement a besoin.
     public DataExportService(
         IDataExportRepository exportRepository,
         IAttemptCounter attemptCounter,
-        DatabaseChangesSavingService savingService,
+        IUserAccountRepository accountRepository,
         SecurityJournalService securityJournal,
-        AccountIdentityCheckingService identityChecking,
+        IKeycloakAccounts keycloakAccounts,
         TimeProvider clock)
     {
         this.exportRepository = exportRepository;
         this.attemptCounter = attemptCounter;
-        this.savingService = savingService;
+        this.accountRepository = accountRepository;
         this.securityJournal = securityJournal;
-        this.identityChecking = identityChecking;
+        this.keycloakAccounts = keycloakAccounts;
         this.clock = clock;
     }
 
-    // Compte l'essai, vérifie l'identité, note le téléchargement au journal, puis lit les données. Elles ne sont lues qu'une fois
-    // le téléchargement noté, et le code de secours dépensé s'il en a servi un.
+    // Compte l'essai, vérifie que la connexion est récente, lit chez Keycloak la double authentification, note le téléchargement
+    // au journal, puis lit les données. Elles ne sont lues qu'une fois le téléchargement noté.
     public async Task<DataExportResult> ExportAsync(DataExportAttempt attempt, CancellationToken cancellationToken = default)
     {
         if (!(await attemptCounter.TryCountAsync(AttemptLimits.DataExportPerUser, attempt.UserId.ToString(), cancellationToken)).IsAccepted)
@@ -46,28 +44,26 @@ public class DataExportService
             return new DataExportResult.TooManyExports();
         }
 
-        var account = await identityChecking.FindAccountAsync(attempt.UserId, cancellationToken);
+        var account = await accountRepository.FindByIdAsync(attempt.UserId, cancellationToken);
         if (account == null)
         {
             return new DataExportResult.AccountGone();
         }
 
-        var check = await identityChecking.CheckAsync(account, attempt.Password, attempt.Code, SecurityEventType.DataExport, attempt.IpAddress, cancellationToken);
-        if (check.IsLimitReached)
+        if (!RecentLoginRules.IsRecent(attempt.KeycloakLoginAt, clock.GetUtcNow().UtcDateTime))
         {
-            return new DataExportResult.TooManyPasswordChecks();
+            return new DataExportResult.ReauthenticationRequired();
         }
 
-        if (check.Identity is not CheckedIdentity identity)
+        // La double authentification se lit chez Keycloak avant de noter le téléchargement : s'il ne répond pas, la requête finit
+        // en 503 sans rien noter, et le fichier ne dit jamais faux.
+        var keycloakState = await keycloakAccounts.FindAsync(account.KeycloakSubject, cancellationToken);
+        if (keycloakState == null)
         {
-            return AnswerRefusal(check.IsTwoFactorEnabled);
+            return new DataExportResult.AccountGone();
         }
 
-        if (!await savingService.SaveWithRetriesAsync(() => PrepareRecordAsync(identity, cancellationToken), false, cancellationToken))
-        {
-            await identityChecking.RecordRefusalAsync(identity, SecurityEventType.DataExport);
-            return AnswerRefusal(identity.IsTwoFactorEnabled);
-        }
+        await securityJournal.SaveEventNowAsync(SecurityEventType.DataExport, SecurityEventResult.Success, account.Id, attempt.IpAddress);
 
         var data = await exportRepository.ReadAsync(account.Id, cancellationToken);
         if (data == null)
@@ -75,26 +71,8 @@ public class DataExportService
             return new DataExportResult.AccountGone();
         }
 
+        data = data with { Profile = data.Profile with { IsTwoFactorEnabled = keycloakState.IsTwoFactorEnabled } };
+
         return new DataExportResult.Exported { Data = data, ExportedAt = clock.GetUtcNow().UtcDateTime };
-    }
-
-    // Un passage : prépare l'usage du code s'il en a servi un, sur le compte relu et inchangé, puis le téléchargement au journal :
-    // le code n'est dépensé que si le téléchargement a lieu.
-    private async Task<PreparedChanges<bool>> PrepareRecordAsync(CheckedIdentity identity, CancellationToken cancellationToken = default)
-    {
-        if (!await identityChecking.TryPrepareCodeUseAloneAsync(identity, cancellationToken))
-        {
-            return PreparedChanges<bool>.NothingToSave(false);
-        }
-
-        securityJournal.PrepareEvent(SecurityEventType.DataExport, SecurityEventResult.Success, identity.UserId, identity.IpAddress);
-
-        return PreparedChanges<bool>.SaveThenReturn(true);
-    }
-
-    // Avec la double authentification, un mauvais mot de passe et un mauvais code reçoivent le même refus.
-    private static DataExportResult AnswerRefusal(bool isTwoFactorEnabled)
-    {
-        return isTwoFactorEnabled ? new DataExportResult.WrongPasswordOrCode() : new DataExportResult.WrongPassword();
     }
 }

@@ -31,7 +31,7 @@ public class ApiFactoryWithRealDatabase : WebApplicationFactory<Program>
     // Branche l'API sur la base de test avant son démarrage (nom imposé par le framework).
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        TestApiSettings.Apply(builder, TwoFactorTestTools.CreateEncryptionKey());
+        TestApiSettings.Apply(builder);
         builder.UseSetting("ConnectionStrings:WalletFlowDatabase", LocalTestDatabase.ReadConnectionString());
 
         builder.ConfigureTestServices(services =>

@@ -1,4 +1,5 @@
 using System.Net;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.UserAccounts;
 using WalletFlow.Domain.UsersAndSecurity;
@@ -11,15 +12,18 @@ namespace WalletFlow.Application.Administration;
 public class AdminAccountSearchService
 {
     private readonly IUserAccountRepository accountRepository;
+    private readonly IKeycloakAccounts keycloakAccounts;
     private readonly SecurityJournalService securityJournal;
-    private readonly TimeProvider clock;
 
-    // Reçoit l'accès aux comptes, le journal de sécurité et l'horloge qui dit si le compte est bloqué.
-    public AdminAccountSearchService(IUserAccountRepository accountRepository, SecurityJournalService securityJournal, TimeProvider clock)
+    // Reçoit l'accès aux comptes, les comptes de Keycloak et le journal de sécurité.
+    public AdminAccountSearchService(
+        IUserAccountRepository accountRepository,
+        IKeycloakAccounts keycloakAccounts,
+        SecurityJournalService securityJournal)
     {
         this.accountRepository = accountRepository;
+        this.keycloakAccounts = keycloakAccounts;
         this.securityJournal = securityJournal;
-        this.clock = clock;
     }
 
     // Cherche le compte qui utilise exactement cette adresse, une fois mise en minuscules et sans espaces autour.
@@ -33,15 +37,20 @@ public class AdminAccountSearchService
             return new AdminAccountSearchResult.EmailBreaksRules();
         }
 
-        var account = await accountRepository.FindByEmailAsync(email, cancellationToken);
+        // Le compte qui porte cette adresse chez Keycloak, puis son profil. La copie de l'adresse en base peut avoir un temps de
+        // retard sur Keycloak (D9) : elle ne sert pas à trouver un compte.
+        var keycloakAccount = await keycloakAccounts.FindByEmailAsync(email, cancellationToken);
+        var account = keycloakAccount == null ? null : await accountRepository.FindByKeycloakSubjectAsync(keycloakAccount.Subject, cancellationToken);
 
         await securityJournal.SaveAdminActionNowAsync(administratorId, account?.Id, ipAddress);
 
-        if (account == null)
+        if (account == null || keycloakAccount == null)
         {
-            return new AdminAccountSearchResult.NotFound();
+            return keycloakAccount == null
+                ? new AdminAccountSearchResult.NotFound()
+                : new AdminAccountSearchResult.SignupFound { Signup = AdminSignupView.Create(keycloakAccount, email) };
         }
 
-        return new AdminAccountSearchResult.Found { Account = AdminAccountView.Create(account, clock.GetUtcNow().UtcDateTime) };
+        return new AdminAccountSearchResult.Found { Account = AdminAccountView.Create(account, keycloakAccount) };
     }
 }

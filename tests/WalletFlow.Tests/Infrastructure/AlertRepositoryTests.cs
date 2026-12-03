@@ -186,7 +186,7 @@ public class AlertRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await SaveConfirmedAccountAsync(databaseContext, "test-alertes-choix@exemple.test");
+        var account = await SaveProfileAsync(databaseContext, "test-alertes-choix@exemple.test");
         var repository = new AlertRepository(databaseContext);
         var budgetType = (await repository.FindTypesAsync()).Single(type => type.Kind == AlertKind.BudgetReached);
         repository.PreparePreference(AlertPreference.Create(account.Id, budgetType, false));
@@ -205,7 +205,7 @@ public class AlertRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await SaveConfirmedAccountAsync(databaseContext, "test-alertes-changer@exemple.test");
+        var account = await SaveProfileAsync(databaseContext, "test-alertes-changer@exemple.test");
         var repository = new AlertRepository(databaseContext);
         var strategyType = (await repository.FindTypesAsync()).Single(type => type.Kind == AlertKind.NewSuggestion);
         repository.PreparePreference(AlertPreference.Create(account.Id, strategyType, false));
@@ -232,7 +232,7 @@ public class AlertRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await SaveConfirmedAccountAsync(databaseContext, "test-alertes-securite@exemple.test");
+        var account = await SaveProfileAsync(databaseContext, "test-alertes-securite@exemple.test");
         new AlertRepository(databaseContext).PreparePreference(new AlertPreference { UserId = account.Id, Kind = AlertKind.NewDevice, IsEnabled = false });
 
         await Assert.ThrowsAnyAsync<DbUpdateException>(() => TrySaveChangesAsync(databaseContext));
@@ -245,8 +245,8 @@ public class AlertRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await SaveConfirmedAccountAsync(databaseContext, "test-alertes-fin-1@exemple.test");
-        var otherAccount = await SaveConfirmedAccountAsync(databaseContext, "test-alertes-fin-2@exemple.test");
+        var account = await SaveProfileAsync(databaseContext, "test-alertes-fin-1@exemple.test");
+        var otherAccount = await SaveProfileAsync(databaseContext, "test-alertes-fin-2@exemple.test");
         var limit = Now.AddDays(7);
         var dueNow = CreateConnection(account.Id, limit);
         var later = CreateConnection(account.Id, limit.AddTicks(10));

@@ -5,7 +5,7 @@ using WalletFlow.Domain.Suggestions;
 
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
-// Lit et écrit les catégories dans la base PostgreSQL. Chaque requête filtre sur l'utilisateur de la session (SS §4).
+// Lit et écrit les catégories dans la base PostgreSQL. Chaque requête filtre sur l'utilisateur de la requête (SS §4).
 // Les objets lus ici sont suivis par EF Core : l'unité de travail enregistre ce que leurs règles ont changé (voir IDatabaseUnitOfWork).
 public class CategoryRepository : ICategoryRepository
 {

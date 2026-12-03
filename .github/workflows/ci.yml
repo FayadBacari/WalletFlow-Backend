@@ -2,14 +2,15 @@
 # - la base est créée dans un PostgreSQL 18 neuf avec le script du MPD, puis vérifiée par ses tests SQL ;
 # - un paquet qui a une faille connue arrête la vérification ;
 # - le projet est compilé avec les versions verrouillées des paquets, sans aucun avertissement des règles d'analyse
-#   recommandées, puis sa mise en forme est vérifiée et tous les tests sont lancés ;
+#   recommandées, puis sa mise en forme est vérifiée et tous les tests sont lancés, dont les parcours avec un vrai Keycloak ;
+# - test-realm.py attaque le realm de Keycloak comme un navigateur, avec Mailpit pour lire ses e-mails ;
 # - gitleaks cherche un secret écrit par erreur : dans les nouveaux commits à chaque envoi ou pull request,
 #   dans tout l'historique à la demande.
 # - CodeQL cherche les failles du code C# (injections, données non vérifiées, cryptographie fragile…), et range ses alertes
 #   dans l'onglet Security de GitHub.
 # - l'image Docker est construite comme en production, vérifiée (fuseau de Paris, utilisateur sans droits), scannée par Trivy,
-#   démarrée avec des secrets jetables, sondée sur ses points de santé, puis attaquée en marche par OWASP ZAP, avec la session
-#   d'un administrateur jetable.
+#   démarrée avec des secrets jetables et un Keycloak de test en HTTPS, sondée sur ses points de santé, puis attaquée en marche
+#   par OWASP ZAP, avec le jeton d'un administrateur jetable.
 # - la sauvegarde chiffrée de la base fait l'aller-retour complet : sauvegarde, restauration dans une base neuve, comparaison
 #   avec la source et tests SQL, puis chaque refus de la restauration (SS §7).
 # - l'outil de migration du schéma prouve qu'une base migrée a exactement le schéma d'une base neuve créée par le MPD, et passe
@@ -34,7 +35,7 @@ jobs:
   tests:
     name: Base, paquets, compilation et tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     services:
       postgres:
@@ -58,10 +59,26 @@ jobs:
       DOTNET_CLI_UI_LANGUAGE: en
       # Les tests C# utilisent cette base, avec le rôle de l'API (voir LocalTestDatabase).
       WALLETFLOW_TEST_DATABASE: Host=localhost;Port=5432;Database=walletflow_tests;Username=walletflow_app
+      # Les parcours avec un vrai Keycloak (RealKeycloakJourneyTests) tournent, et échouent si Keycloak ne répond pas.
+      KEYCLOAK_TESTS: 1
 
     steps:
       - name: Récupérer le code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Keycloak démarre pendant la compilation, qui lui laisse le temps de s'ouvrir. C'est celui de compose.yaml, avec sa base,
+      # Mailpit et le realm du dépôt, sur http://localhost:8180. Ses secrets sont jetables, créés pour ce passage et cachés du
+      # journal : le mot de passe de son administrateur sert ensuite aux tests (KEYCLOAK_ADMIN_PASSWORD). Les autres services de
+      # compose.yaml ne démarrent pas.
+      - name: Démarrer Keycloak et Mailpit
+        run: |
+          for name in POSTGRES_PASSWORD WALLETFLOW_APP_PASSWORD KEYCLOAK_DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD; do
+            value="$(openssl rand -hex 24)"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+            export "$name=$value"
+          done
+          docker compose up --detach keycloak
 
       - name: Installer .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -95,8 +112,22 @@ jobs:
       - name: Vérifier la mise en forme du code
         run: dotnet format --verify-no-changes --no-restore
 
+      # compose attend que Keycloak se dise prêt, par sa sonde de santé, au plus 3 minutes.
+      - name: Attendre que Keycloak soit prêt
+        run: docker compose up --detach --wait --wait-timeout 180 keycloak
+
       - name: Lancer tous les tests
         run: dotnet test --no-build
+
+      # test-realm.py attaque le realm comme un navigateur, dans une copie jetable : inscription et liens des e-mails (lus dans
+      # Mailpit), mots de passe interdits, oubli du mot de passe, blocage, double authentification, sessions et textes tutoyés.
+      # Il relit aussi les réglages du vrai realm walletflow.
+      - name: Attaquer le realm de Keycloak
+        run: python3 keycloak/tests/test-realm.py
+
+      - name: Afficher le journal de Keycloak en cas d'échec
+        if: failure()
+        run: docker compose logs keycloak || true
 
   secrets:
     name: Recherche de secrets
@@ -159,7 +190,8 @@ jobs:
   docker:
     name: Image Docker
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    # Au pire : 20 minutes pour le scan de Keycloak, 20 pour l'attaque de ZAP, et le reste.
+    timeout-minutes: 60
 
     services:
       postgres:
@@ -183,6 +215,48 @@ jobs:
       - name: Créer la base avec le script du MPD
         run: psql -h localhost -U postgres -d walletflow -v ON_ERROR_STOP=1 -f database/001_create_walletflow_schema.sql
 
+      # Le Keycloak de test est celui de compose.yaml, avec sa base, Mailpit et le realm du dépôt, en HTTPS
+      # (.github/keycloak-https.yaml) : l'API en production refuse un émetteur de jetons en HTTP (SS §3). Son certificat, pour
+      # localhost, est signé par une autorité jetable créée pour ce passage, dont la clé est effacée aussitôt. Les secrets de
+      # compose.yaml sont jetables aussi, et cachés du journal.
+      - name: Démarrer Keycloak en HTTPS
+        run: |
+          tls="$RUNNER_TEMP/keycloak-tls"
+          mkdir -p "$tls" "$RUNNER_TEMP/secrets"
+          printf 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n' > "$tls/autorite.ext"
+          printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > "$tls/keycloak.ext"
+          openssl req -new -newkey rsa:2048 -nodes -subj "/CN=Autorite jetable de la CI WalletFlow" \
+            -keyout "$tls/autorite.key" -out "$tls/autorite.csr" 2> /dev/null
+          openssl x509 -req -in "$tls/autorite.csr" -signkey "$tls/autorite.key" -days 1 -extfile "$tls/autorite.ext" \
+            -out "$tls/autorite.pem" 2> /dev/null
+          openssl req -new -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "$tls/keycloak.key" -out "$tls/keycloak.csr" 2> /dev/null
+          openssl x509 -req -in "$tls/keycloak.csr" -CA "$tls/autorite.pem" -CAkey "$tls/autorite.key" -set_serial "0x$(openssl rand -hex 16)" \
+            -days 1 -extfile "$tls/keycloak.ext" -out "$tls/keycloak.pem" 2> /dev/null
+          rm "$tls/autorite.key" "$tls"/*.csr "$tls"/*.ext
+          chmod 755 "$tls"
+          chmod 644 "$tls/keycloak.key"
+          echo "KEYCLOAK_TLS_FOLDER=$tls" >> "$GITHUB_ENV"
+          export KEYCLOAK_TLS_FOLDER="$tls"
+          for name in POSTGRES_PASSWORD WALLETFLOW_APP_PASSWORD KEYCLOAK_DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD; do
+            value="$(openssl rand -hex 24)"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+            export "$name=$value"
+          done
+          docker compose --file compose.yaml --file .github/keycloak-https.yaml up --detach --wait --wait-timeout 180 keycloak
+          curl --silent --show-error --fail --cacert "$tls/autorite.pem" \
+            https://localhost:8443/realms/walletflow/.well-known/openid-configuration \
+            | jq --exit-status '.issuer == "https://localhost:8443/realms/walletflow"'
+
+      # Le compte d'administrateur de l'attaque naît tôt : sa connexion doit avoir plus de 5 minutes quand l'attaque commence
+      # (voir l'étape « Attendre que la connexion de l'attaque ne soit plus récente »), et la construction de l'image passe ce
+      # temps. Il se connecte comme l'application, en activant sa double authentification, que l'administration exige
+      # (.zap/compte-admin.py). Le secret du client walletflow-serveur, que l'API reçoit, est lu dans Keycloak.
+      - name: Créer chez Keycloak le compte d'administrateur de l'attaque
+        run: |
+          python3 .zap/compte-admin.py creer --keycloak https://localhost:8443 --ca "$KEYCLOAK_TLS_FOLDER/autorite.pem" \
+            --account "$RUNNER_TEMP/secrets/compte-zap.json" --server-secret "$RUNNER_TEMP/secrets/walletflow-serveur"
+
       # L'image se construit comme en production, avec les versions verrouillées des paquets.
       - name: Construire l'image
         run: docker build --file src/WalletFlow.Api/Dockerfile --tag walletflow-backend:ci .
@@ -194,11 +268,13 @@ jobs:
       # Trivy cherche dans l'image les failles connues des paquets du système et des bibliothèques .NET, et les secrets oubliés.
       # Une faille haute ou critique qui a déjà un correctif arrête la vérification. Trivy lit une copie de l'image, sans aucun
       # accès au démon Docker. Son image est désignée par son empreinte, la même sur Docker Hub et sur GHCR : les versions 0.69.4
-      # à 0.69.6, piégées en mars 2026, volaient les secrets des machines de vérification.
+      # à 0.69.6, piégées en mars 2026, volaient les secrets des machines de vérification. Ses bases de failles, téléchargées une
+      # fois, servent à tous ses passages de ce job.
       - name: Chercher les failles connues de l'image (Trivy 0.76.2)
         run: |
+          mkdir -p "$RUNNER_TEMP/trivy"
           docker save walletflow-backend:ci --output "$RUNNER_TEMP/image.tar"
-          docker run --rm --volume "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" \
+          docker run --rm --volume "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" --volume "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
             ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
             image --input /scan/image.tar --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
             --exit-code 1 --no-progress
@@ -207,30 +283,51 @@ jobs:
       # corriger. Elles sont quand même listées dans le journal de la vérification, pour être suivies jusqu'à leur correctif.
       - name: Lister les failles connues sans correctif (Trivy 0.76.2)
         run: |
-          docker run --rm --volume "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" \
+          docker run --rm --volume "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" --volume "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
             ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
             image --input /scan/image.tar --scanners vuln --severity HIGH,CRITICAL \
             --exit-code 0 --no-progress
 
-      # ZAP attaque l'API route par route : il en lit la liste dans la description OpenAPI, que l'API ne publie qu'en
-      # développement. La même image démarre donc un instant en développement pour la donner, et pour créer le compte
-      # d'administrateur de l'attaque (voir .zap/session-admin.py) : ses e-mails vont dans un dossier, d'où le script lit le
-      # lien de confirmation, et le rôle se donne par fn_changer_role. Elle sert le port 8081, sans port de santé à part, et
-      # s'arrête avant le démarrage en production, qui prend ce port pour ses points de santé. Les deux reçoivent la même clé jetable de chiffrement
-      # des secrets de double authentification : la production doit relire celui que le développement a enregistré. ZAP ne
-      # reçoit pas la déconnexion : elle fermerait la session de l'attaque au premier passage.
-      - name: Lire la description OpenAPI et créer le compte de l'attaque
+      # Keycloak garde les comptes : son image, celle que nomme compose.yaml, passe le même contrôle que celle de l'API (risque
+      # R18). Une faille haute ou critique qui a un correctif arrête la vérification : il faut alors passer à la version de
+      # Keycloak qui la corrige. Seules échappent les failles de .github/keycloak.trivyignore, chacune avec sa raison et une date
+      # où l'exception tombe. Trivy y lit aussi les bibliothèques Java, avec sa base Java (environ 1 Go), et met plus de temps :
+      # son délai passe de 5 à 20 minutes.
+      - name: Chercher les failles connues de l'image Keycloak (Trivy 0.76.2)
         run: |
-          mkdir -p "$RUNNER_TEMP/zap" "$RUNNER_TEMP/courriels" "$RUNNER_TEMP/secrets"
+          image="$(docker compose --file compose.yaml config --images | grep '^quay.io/keycloak/keycloak:' | sort --unique)"
+          test "$(printf '%s\n' "$image" | wc -l)" = "1"
+          echo "Image scannée : $image"
+          docker save "$image" --output "$RUNNER_TEMP/keycloak.tar"
+          docker run --rm --volume "$RUNNER_TEMP/keycloak.tar:/scan/image.tar:ro" --volume "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+            --volume "$PWD/.github/keycloak.trivyignore:/scan/exceptions:ro" \
+            ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --input /scan/image.tar --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile /scan/exceptions --exit-code 1 --no-progress --timeout 20m
+
+      # Toutes ses failles hautes ou critiques sont listées, avec ou sans correctif, y compris celles qu'écarte
+      # .github/keycloak.trivyignore : elles restent visibles à chaque passage.
+      - name: Lister les failles connues de l'image Keycloak (Trivy 0.76.2)
+        run: |
+          docker run --rm --volume "$RUNNER_TEMP/keycloak.tar:/scan/image.tar:ro" --volume "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+            ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --input /scan/image.tar --scanners vuln --severity HIGH,CRITICAL \
+            --exit-code 0 --no-progress --timeout 20m
+
+      # ZAP attaque l'API route par route : il en lit la liste dans la description OpenAPI, que l'API ne publie qu'en
+      # développement. La même image démarre donc un instant en développement pour la donner, sans Keycloak : ses e-mails vont
+      # dans un dossier. Elle sert le port 8081, sans port de santé à part, et s'arrête avant le démarrage en production, qui
+      # prend ce port pour ses points de santé.
+      - name: Lire la description OpenAPI
+        run: |
+          mkdir -p "$RUNNER_TEMP/zap" "$RUNNER_TEMP/courriels"
           chmod 777 "$RUNNER_TEMP/zap" "$RUNNER_TEMP/courriels"
-          openssl rand -base64 32 > "$RUNNER_TEMP/secrets/totp.key"
           docker run --detach --name walletflow-dev --network host \
             --volume "$RUNNER_TEMP/courriels:/tmp/courriels" \
             --env ASPNETCORE_ENVIRONMENT=Development \
             --env ASPNETCORE_HTTP_PORTS=8081 \
             --env HealthPort= \
             --env ConnectionStrings__WalletFlowDatabase="Host=localhost;Port=5432;Database=walletflow;Username=walletflow_app" \
-            --env TwoFactorSecretEncryptionKey="$(cat "$RUNNER_TEMP/secrets/totp.key")" \
             --env LocalEmailsFolder=/tmp/courriels \
             walletflow-backend:ci
           for attempt in $(seq 1 30); do
@@ -243,12 +340,6 @@ jobs:
             docker logs walletflow-dev
             exit 1
           fi
-          python3 .zap/session-admin.py creer --api http://localhost:8081 --emails "$RUNNER_TEMP/courriels" \
-            --account "$RUNNER_TEMP/secrets/compte-zap.json" || { docker logs walletflow-dev; exit 1; }
-          email="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["email"])' "$RUNNER_TEMP/secrets/compte-zap.json")"
-          psql -h localhost -U postgres -d walletflow -v ON_ERROR_STOP=1 -v email="$email" <<'SQL'
-          SELECT fn_changer_role(:'email', 'administrateur');
-          SQL
           docker stop walletflow-dev
           docker rm walletflow-dev
           python3 - "$RUNNER_TEMP/zap/openapi.json" <<'PY'
@@ -256,37 +347,34 @@ jobs:
           path = sys.argv[1]
           document = json.load(open(path, encoding="utf-8"))
           document["servers"] = [{"url": "http://localhost:8080"}]
-          del document["paths"]["/api/account/logout"]
           json.dump(document, open(path, "w", encoding="utf-8"))
           PY
-          cp .zap/rules.tsv .zap/hook.py .zap/adresse-variable.js "$RUNNER_TEMP/zap/"
+          cp .zap/rules.tsv .zap/hook.py .zap/en-tetes-variables.js "$RUNNER_TEMP/zap/"
 
       # L'image démarre en production, en deux instances sur la même base, comme derrière un répartiteur de charge, avec des
-      # secrets jetables créés pour ce passage : aucun n'est écrit dans le dépôt. Les clés du jeton anti-CSRF vont dans un volume
-      # en mémoire que les deux instances partagent, chiffrées avec un certificat jetable : la première crée la clé à son
-      # démarrage, la seconde ne démarre qu'ensuite et la lit au lieu d'en créer une autre. La clé de la banque et celle du
-      # certificat sont lues en lecture seule. Le nom du prestataire bancaire mène à la machine elle-même : pendant l'attaque,
-      # les routes et la tâche de fond des banques échouent tout de suite, sans jamais appeler le vrai prestataire.
+      # secrets jetables créés pour ce passage : aucun n'est écrit dans le dépôt. Elles reconnaissent les jetons du Keycloak de
+      # test, dont elles lisent les clés en HTTPS : l'autorité jetable qui a signé son certificat s'ajoute à celles qu'elles
+      # croient (SSL_CERT_FILE). Elles administrent ses comptes avec le secret de walletflow-serveur. L'autorité et la clé de la
+      # banque sont lues en lecture seule. Le nom du prestataire bancaire mène à la machine elle-même : pendant l'attaque, les
+      # routes et la tâche de fond des banques échouent tout de suite, sans jamais appeler le vrai prestataire.
       - name: Démarrer l'image en production, en deux instances
         run: |
-          mkdir -p "$RUNNER_TEMP/banque" "$RUNNER_TEMP/certificat"
+          mkdir -p "$RUNNER_TEMP/banque"
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/banque/cle.pem" 2> /dev/null
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=WalletFlow CI" \
-            -keyout "$RUNNER_TEMP/certificat/cle.pem" -out "$RUNNER_TEMP/certificat/certificat.pem" 2> /dev/null
-          chmod 644 "$RUNNER_TEMP/banque/cle.pem" "$RUNNER_TEMP/certificat/cle.pem"
-          docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=mode=1777 walletflow-cles > /dev/null
+          chmod 644 "$RUNNER_TEMP/banque/cle.pem"
           smtp_password="$(openssl rand -hex 16)"
           # Démarre une instance sous ce nom, avec ce port pour l'API et celui-ci pour ses points de santé.
           start_instance() {
             docker run --detach --name "$1" --network host \
               --add-host api.enablebanking.com:127.0.0.1 \
-              --mount type=volume,source=walletflow-cles,destination=/cles \
               --volume "$RUNNER_TEMP/banque:/banque:ro" \
-              --volume "$RUNNER_TEMP/certificat:/certificat:ro" \
+              --volume "$KEYCLOAK_TLS_FOLDER/autorite.pem:/autorite/autorite.pem:ro" \
               --env "ASPNETCORE_HTTP_PORTS=$2;$3" \
               --env HealthPort="$3" \
               --env ConnectionStrings__WalletFlowDatabase="Host=localhost;Port=5432;Database=walletflow;Username=walletflow_app" \
-              --env TwoFactorSecretEncryptionKey="$(cat "$RUNNER_TEMP/secrets/totp.key")" \
+              --env SSL_CERT_FILE=/autorite/autorite.pem \
+              --env Keycloak__Issuer=https://localhost:8443/realms/walletflow \
+              --env Keycloak__AdminClientSecret="$(cat "$RUNNER_TEMP/secrets/walletflow-serveur")" \
               --env PublicWebsiteAddress=https://walletflow.test \
               --env "AllowedHosts=walletflow.test;localhost" \
               --env EnableBanking__ApplicationId=application-de-la-ci \
@@ -295,23 +383,9 @@ jobs:
               --env Smtp__Username=compte-de-la-ci \
               --env Smtp__Password="$smtp_password" \
               --env Smtp__SenderAddress=noreply@walletflow.test \
-              --env DataProtection__KeysFolder=/cles \
-              --env DataProtection__CertificatePath=/certificat/certificat.pem \
-              --env DataProtection__CertificateKeyPath=/certificat/cle.pem \
               walletflow-backend:ci > /dev/null
           }
           start_instance walletflow 8080 8081
-          for attempt in $(seq 1 30); do
-            if docker exec walletflow ls /cles 2> /dev/null | grep --quiet '^key-'; then
-              break
-            fi
-            sleep 1
-          done
-          if ! docker exec walletflow ls /cles | grep --quiet '^key-'; then
-            echo "La première instance n'a pas créé la clé du jeton anti-CSRF."
-            docker logs walletflow
-            exit 1
-          fi
           start_instance walletflow-2 8090 8091
 
       # Chaque instance doit se dire vivante, puis prête : la base répond. Ses points de santé ne répondent que sur son port de
@@ -335,7 +409,7 @@ jobs:
             curl --silent --show-error --fail --header "Host: walletflow.test" "http://localhost:$health_port/health/tasks"
             echo
             test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: walletflow.test' "http://localhost:$port/health/ready")" = "404"
-            test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: walletflow.test' "http://localhost:$health_port/api/account/csrf-token")" = "404"
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: walletflow.test' "http://localhost:$health_port/api/account/profile")" = "404"
             docker exec "$name" dotnet WalletFlow.Api.dll --sonde-sante
             test "$(docker exec "$name" id -u)" != "0"
             # Sous « set -e », une ligne qui commence par « ! » ne fait jamais échouer l'étape : d'où ce « if ».
@@ -346,60 +420,96 @@ jobs:
             test "$(curl --silent --output /dev/null --write-out '%{http_code}' --header 'Host: site-piege.example' "http://localhost:$health_port/health/live")" = "400"
           done
 
-      # Les deux instances comptent les mêmes essais : la limite de l'inscription, 5 par heure et par adresse IP (SS §6), se
-      # partage entre elles. Les essais alternent d'une instance à l'autre, depuis une adresse de documentation (RFC 5737) que
-      # l'attaque n'utilise jamais. Leur corps est vide : la limite compte l'essai avant de lire la demande, qui est refusée
-      # sans rien écrire. Le sixième essai est refusé, quelle que soit l'instance qui le reçoit.
+      # Les deux instances comptent les mêmes essais : la limite du support des visiteurs, 3 demandes par heure et par adresse IP
+      # (SS §6), se partage entre elles. Les essais alternent d'une instance à l'autre, depuis une adresse de documentation
+      # (RFC 5737) que l'attaque n'utilise jamais. Leur corps est vide : la limite compte l'essai avant de lire la demande, qui est
+      # refusée sans rien écrire. Le quatrième essai est refusé, quelle que soit l'instance qui le reçoit.
       - name: Vérifier que les deux instances partagent les limites de débit
         run: |
-          # Envoie un essai d'inscription à ce port, et affiche le code de la réponse.
-          signup_attempt() {
+          # Envoie une demande vide au support des visiteurs sur ce port, et affiche le code de la réponse.
+          support_attempt() {
             curl --silent --output /dev/null --write-out '%{http_code}' --request POST \
               --header "Host: walletflow.test" --header "X-Forwarded-For: 203.0.113.7" --header "X-Forwarded-Proto: https" \
-              --header "Content-Type: application/json" --data '{}' "http://localhost:$1/api/account/register"
+              --header "Content-Type: application/json" --data '{}' "http://localhost:$1/api/support-requests/visitor"
           }
-          for port in 8080 8090 8080 8090 8080; do
-            test "$(signup_attempt "$port")" = "400"
+          for port in 8080 8090 8080; do
+            test "$(support_attempt "$port")" = "400"
           done
-          test "$(signup_attempt 8090)" = "429"
-          echo "La limite de l'inscription se partage entre les deux instances."
+          test "$(support_attempt 8090)" = "429"
+          echo "La limite du support des visiteurs se partage entre les deux instances."
 
-      # Le compte de l'attaque se connecte avec sa double authentification : son mot de passe va à la première instance, son
-      # code à la seconde, qui retrouve en base la connexion qui l'attend. Sa session, ses cookies et son jeton anti-CSRF vont
-      # dans un fichier que lit le crochet de ZAP. Le script vérifie d'abord que la session atteint l'administration.
+      # Le compte de l'attaque crée son profil sur la première instance et enregistre son installation sur la seconde : la base
+      # est commune. Il reçoit ensuite le rôle d'administrateur par fn_changer_role, et les deux instances doivent lui ouvrir
+      # l'administration avec le même jeton : l'API n'a pas de session, chaque instance vérifie le jeton avec les clés de Keycloak.
       - name: Connecter le compte d'administrateur de l'attaque
         run: |
-          python3 .zap/session-admin.py connecter --api http://localhost:8080 --api-code http://localhost:8090 \
-            --account "$RUNNER_TEMP/secrets/compte-zap.json" --session "$RUNNER_TEMP/zap/session.json"
+          python3 .zap/compte-admin.py connecter --account "$RUNNER_TEMP/secrets/compte-zap.json" \
+            --api http://localhost:8080 --other-api http://localhost:8090 \
+            --headers "$RUNNER_TEMP/zap/en-tetes.json" --token-file "$RUNNER_TEMP/zap/jeton"
+          email="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["email"])' "$RUNNER_TEMP/secrets/compte-zap.json")"
+          psql -h localhost -U postgres -d walletflow -v ON_ERROR_STOP=1 -v email="$email" <<'SQL'
+          SELECT fn_changer_role(:'email', 'administrateur');
+          SQL
+          python3 .zap/compte-admin.py verifier --account "$RUNNER_TEMP/secrets/compte-zap.json" \
+            --api http://localhost:8080 --api http://localhost:8090
+
+      # Supprimer son compte ou retirer sa double authentification demande une connexion de moins de 5 minutes (GR Compte,
+      # GR Suppression). ZAP ne doit pas pouvoir le faire au compte de l'attaque : la suite de l'attaque se ferait sans connexion.
+      # L'attaque attend donc que la connexion ait plus de 5 minutes, ce que la CI vérifie sur l'export, qui suit la même règle.
+      # ZAP attaque toujours ces routes, sans pouvoir les mener au bout.
+      - name: Attendre que la connexion de l'attaque ne soit plus récente
+        run: |
+          python3 .zap/compte-admin.py attendre --account "$RUNNER_TEMP/secrets/compte-zap.json" --api http://localhost:8080 \
+            --token-file "$RUNNER_TEMP/zap/jeton"
 
       # OWASP ZAP attaque l'API en marche, en production, sur chaque route de la description : injections, en-têtes, réponses qui
-      # en disent trop… Le crochet .zap/hook.py ajoute à chaque requête la session d'administrateur : ZAP atteint donc aussi les
-      # routes qui demandent une connexion, la double authentification et le rôle. Il donne aussi à chaque requête une adresse
-      # IP tirée au hasard (.zap/adresse-variable.js) : sinon, les limites de débit par adresse refusaient plus de la moitié de
-      # l'attaque. Le crochet écrit à la fin les réponses par code et l'avancement de l'attaque. Toute alerte arrête la
-      # vérification, sauf celles que .zap/rules.tsv écarte, chacune avec sa raison. Le nom « localhost » est accepté par l'API
-      # pour ce passage seulement, et ZAP est désigné par l'empreinte de son image, la même sur Docker Hub et sur GHCR.
+      # en disent trop… Le crochet .zap/hook.py ajoute à chaque requête l'installation du compte de l'attaque, et branche
+      # .zap/en-tetes-variables.js, qui pose son jeton d'accès et une adresse IP tirée au hasard : ZAP atteint donc aussi les
+      # routes qui demandent un jeton, la double authentification et le rôle, sans que les limites de débit par adresse ne
+      # refusent plus de la moitié de l'attaque. Un jeton ne vit que 5 minutes : pendant l'attaque, .zap/compte-admin.py le
+      # renouvelle chaque minute dans le dossier de ZAP, qui ne voit jamais le jeton de rafraîchissement. Le crochet écrit à la
+      # fin les réponses par code et l'avancement de l'attaque ; trop de 401, ou trop peu de réussites, prouvent une attaque
+      # faite sans jeton accepté, et arrêtent la vérification. Toute alerte l'arrête aussi, sauf celles que
+      # .zap/rules.tsv écarte, chacune avec sa raison ; un renouvellement du jeton arrêté en route aussi. Le nom « localhost » est
+      # accepté par l'API pour ce passage seulement, et ZAP est désigné par l'empreinte de son image, la même sur Docker Hub et
+      # sur GHCR.
       - name: Attaquer l'API en marche (OWASP ZAP 2.17.0)
         run: |
+          python3 .zap/compte-admin.py rafraichir --account "$RUNNER_TEMP/secrets/compte-zap.json" \
+            --token-file "$RUNNER_TEMP/zap/jeton" &
+          refresher=$!
+          status=0
           docker run --rm --network host --volume "$RUNNER_TEMP/zap:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af \
             zap-api-scan.py -t openapi.json -f openapi -c rules.tsv -l WARN --hook=/zap/wrk/hook.py \
-            -z "-config scanner.maxScanDurationInMins=20"
+            -z "-config scanner.maxScanDurationInMins=20" || status=$?
+          if ! kill -0 "$refresher" 2> /dev/null; then
+            echo "Le renouvellement du jeton s'est arrêté pendant l'attaque : sa fin s'est faite sans connexion."
+            status=1
+          fi
+          kill "$refresher" 2> /dev/null || true
+          wait "$refresher" || true
+          python3 .zap/compte-admin.py couverture --codes "$RUNNER_TEMP/zap/codes.json" || status=1
+          exit "$status"
 
-      # Fermée pendant l'attaque, la session aurait laissé la fin de l'attaque sans connexion, et donc arrêtée aux refus. Les
-      # deux instances la reconnaissent.
-      - name: Vérifier que la session a tenu pendant l'attaque
+      # Le jeton renouvelé pendant l'attaque doit encore ouvrir l'administration, sur les deux instances : la session Keycloak de
+      # l'attaque a tenu tout du long.
+      - name: Vérifier que la connexion a tenu pendant l'attaque
         if: success() || failure()
         run: |
-          python3 .zap/session-admin.py verifier --api http://localhost:8080 --session "$RUNNER_TEMP/zap/session.json"
-          python3 .zap/session-admin.py verifier --api http://localhost:8090 --session "$RUNNER_TEMP/zap/session.json"
+          python3 .zap/compte-admin.py verifier --account "$RUNNER_TEMP/secrets/compte-zap.json" \
+            --api http://localhost:8080 --api http://localhost:8090
 
-      # La seconde instance ferme la session avec le jeton anti-CSRF que la première a donné, puis la première la refuse :
-      # les sessions et les clés du jeton sont bien partagées.
-      - name: Fermer la session sur une instance, et la voir refusée par l'autre
+      # Le rôle se relit en base à chaque requête (GR Admin) : retiré par fn_changer_role, il ne sert plus, sur aucune des deux
+      # instances, même avec une connexion ouverte avant.
+      - name: Retirer le rôle, et le voir refusé par les deux instances
         run: |
-          python3 .zap/session-admin.py fermer --api http://localhost:8090 --other-api http://localhost:8080 \
-            --session "$RUNNER_TEMP/zap/session.json"
+          email="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["email"])' "$RUNNER_TEMP/secrets/compte-zap.json")"
+          psql -h localhost -U postgres -d walletflow -v ON_ERROR_STOP=1 -v email="$email" <<'SQL'
+          SELECT fn_changer_role(:'email', 'utilisateur');
+          SQL
+          python3 .zap/compte-admin.py verifier --account "$RUNNER_TEMP/secrets/compte-zap.json" \
+            --api http://localhost:8080 --api http://localhost:8090 --expected 403
 
       # Aucune requête de l'attaque ne doit faire d'exception imprévue, sur aucune route et sur aucune des deux instances : chacune
       # va au journal de l'API, alors qu'une requête refusée par le serveur, comme un corps trop gros, n'y va plus. Ce contrôle ne
@@ -431,7 +541,7 @@ jobs:
           done
           echo "Aucun message sur Kerberos au journal."
 
-      - name: Afficher le journal des deux instances en cas d'échec
+      - name: Afficher le journal des deux instances et de Keycloak en cas d'échec
         if: failure()
         run: |
           for name in walletflow walletflow-2; do
@@ -439,6 +549,9 @@ jobs:
             docker logs "$name" 2>&1 || true
             echo "::endgroup::"
           done
+          echo "::group::Journal de Keycloak"
+          docker compose --file compose.yaml --file .github/keycloak-https.yaml logs keycloak || true
+          echo "::endgroup::"
 
   backup:
     name: Sauvegarde, restauration et migrations

@@ -1,6 +1,6 @@
 namespace WalletFlow.Domain.UsersAndSecurity;
 
-// Personne inscrite : un utilisateur ou un administrateur.
+// Le profil WalletFlow d'une personne inscrite chez Keycloak : un utilisateur ou un administrateur.
 // Correspond à la table utilisateur du MPD (DD §3). Les dates sont en UTC.
 // Chaque valeur se donne à la création (« init »). Ensuite, seules les règles écrites dans cette classe
 // changent l'état du compte : aucun autre code ne peut le mettre dans un état interdit.
@@ -9,19 +9,13 @@ public class User
     private string email = string.Empty;
     private string? lastName = null;
     private string? firstName = null;
-    private string passwordHash = string.Empty;
-    private bool isEmailConfirmed = false;
-    private bool isTwoFactorEnabled = false;
-    private string? encryptedTotpSecret = null;
-    private short failedLoginAttemptCount = 0;
-    private short lockoutCount = 0;
-    private DateTime? lockoutEndsAt = null;
     private DateTime? deletionRequestedAt = null;
     private DateOnly? lastSuggestionMonth = null;
-    private long? lastAuthenticatorStep = null;
     private NotificationChannel notificationChannel = NotificationChannel.Email;
     private string? termsVersion = null;
     private DateTime? termsAcceptedAt = null;
+    private Guid keycloakSubject = Guid.Empty;
+    private DateTime? lastBackupCodeAlertAt = null;
 
     // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
     // Domain. Le code de l'application crée un compte par le constructeur public, qui vérifie chaque règle.
@@ -29,35 +23,33 @@ public class User
     {
     }
 
-    // Crée un compte non confirmé (GR Auth) : une adresse valable sous sa forme enregistrée, l'empreinte du mot de passe, et
-    // l'acceptation des CGU que le visiteur vient de donner.
-    public User(string email, string passwordHash, TermsAcceptance termsAcceptance)
+    // Crée le profil d'un compte Keycloak (GR Auth) : son identifiant chez Keycloak, son adresse, que Keycloak a déjà confirmée,
+    // et l'acceptation des CGU qu'il vient de donner. Il n'a pas de mot de passe dans l'API : Keycloak le garde.
+    public User(Guid keycloakSubject, string email, TermsAcceptance termsAcceptance)
     {
+        if (keycloakSubject == Guid.Empty)
+        {
+            throw new ArgumentException("L'identifiant Keycloak est vide.", nameof(keycloakSubject));
+        }
+
         if (!EmailAddressRules.IsValid(email) || email != EmailAddressRules.Normalize(email))
         {
             throw new ArgumentException("L'adresse e-mail n'est pas valable, ou n'est pas sous sa forme enregistrée.", nameof(email));
         }
 
+        this.keycloakSubject = keycloakSubject;
         this.email = email;
-        ReplacePasswordHash(passwordHash);
         AcceptTerms(termsAcceptance);
     }
 
     // id_utilisateur
     public Guid Id { get; internal init; } = Guid.NewGuid();
 
-    // email_utilisateur : adresse de connexion, toujours en minuscules.
+    // email_utilisateur : copie de l'adresse que Keycloak a confirmée (D9), toujours en minuscules. Elle sert aux e-mails de l'API.
     public string Email
     {
         get => email;
         internal init => email = value;
-    }
-
-    // mot_de_passe_hash : empreinte Argon2id du mot de passe, jamais le mot de passe lui-même.
-    public string PasswordHash
-    {
-        get => passwordHash;
-        internal init => passwordHash = value;
     }
 
     // nom_utilisateur : facultatif.
@@ -77,53 +69,11 @@ public class User
     // role_utilisateur : utilisateur par défaut, administrateur seulement depuis le serveur.
     public UserRole Role { get; internal init; } = UserRole.User;
 
-    // email_confirme : le compte n'est actif qu'une fois l'adresse confirmée.
-    public bool IsEmailConfirmed
-    {
-        get => isEmailConfirmed;
-        internal init => isEmailConfirmed = value;
-    }
-
-    // double_auth_activee
-    public bool IsTwoFactorEnabled
-    {
-        get => isTwoFactorEnabled;
-        internal init => isTwoFactorEnabled = value;
-    }
-
-    // secret_totp_chiffre : rempli seulement si la double authentification est activée.
-    public string? EncryptedTotpSecret
-    {
-        get => encryptedTotpSecret;
-        internal init => encryptedTotpSecret = value;
-    }
-
     // canal_notification : e-mail par défaut.
     public NotificationChannel NotificationChannel
     {
         get => notificationChannel;
         internal init => notificationChannel = value;
-    }
-
-    // nb_tentatives_echouees : de 0 à 5.
-    public short FailedLoginAttemptCount
-    {
-        get => failedLoginAttemptCount;
-        internal init => failedLoginAttemptCount = value;
-    }
-
-    // nb_blocages : sert à doubler la durée de chaque nouveau blocage.
-    public short LockoutCount
-    {
-        get => lockoutCount;
-        internal init => lockoutCount = value;
-    }
-
-    // date_fin_blocage : vide si le compte n'est pas bloqué.
-    public DateTime? LockoutEndsAt
-    {
-        get => lockoutEndsAt;
-        internal init => lockoutEndsAt = value;
     }
 
     // date_demande_suppression : vide s'il n'y a pas de demande de suppression.
@@ -140,14 +90,6 @@ public class User
         internal init => lastSuggestionMonth = value;
     }
 
-    // dernier_pas_totp : pas de temps (30 secondes) du dernier code de l'application accepté, vide sans double authentification.
-    // Un code de ce pas, ou d'un pas plus ancien, ne sert plus (SS §2) : même après un redémarrage, même sur un autre serveur.
-    public long? LastAuthenticatorStep
-    {
-        get => lastAuthenticatorStep;
-        internal init => lastAuthenticatorStep = value;
-    }
-
     // version_cgu_acceptee : la version des CGU acceptée à l'inscription, vide pour un compte créé avant leur enregistrement.
     public string? TermsVersion
     {
@@ -162,82 +104,26 @@ public class User
         internal init => termsAcceptedAt = value;
     }
 
-    // Garde l'acceptation des CGU que le visiteur vient de donner : à l'inscription, et à une nouvelle inscription d'un compte
-    // pas encore confirmé, qui remplace aussi son mot de passe (GR Auth).
+    // sujet_keycloak : l'identifiant du compte chez Keycloak, qui garde l'identité, le mot de passe et la double authentification.
+    // Il ne change jamais.
+    public Guid KeycloakSubject
+    {
+        get => keycloakSubject;
+        internal init => keycloakSubject = value;
+    }
+
+    // date_alerte_code_secours : la connexion par code de secours la plus récente déjà signalée, vide si aucune ne l'a été.
+    public DateTime? LastBackupCodeAlertAt
+    {
+        get => lastBackupCodeAlertAt;
+        internal init => lastBackupCodeAlertAt = value;
+    }
+
+    // Garde l'acceptation des CGU que la personne vient de donner, à la création de son profil (GR Auth).
     public void AcceptTerms(TermsAcceptance acceptance)
     {
         termsVersion = acceptance.Version;
         termsAcceptedAt = acceptance.AcceptedAt;
-    }
-
-    // Renvoie vrai si un code de l'application de ce pas de temps peut servir : la double authentification est activée, et
-    // ce pas est plus récent que celui du dernier code accepté.
-    public bool CanUseAuthenticatorStep(long step)
-    {
-        return isTwoFactorEnabled && step > 0 && (lastAuthenticatorStep == null || step > lastAuthenticatorStep);
-    }
-
-    // Note qu'un code de ce pas de temps vient de servir : ni lui ni aucun code plus ancien ne serviront plus. Un code qui ne peut
-    // pas servir est refusé : il ne doit jamais être accepté une seconde fois.
-    public void UseAuthenticatorStep(long step)
-    {
-        if (!CanUseAuthenticatorStep(step))
-        {
-            throw new InvalidOperationException("Ce code de l'application a déjà servi, ou un code plus récent a servi.");
-        }
-
-        lastAuthenticatorStep = step;
-    }
-
-    // Renvoie vrai si le compte est bloqué à cette date. Le blocage finit à sa date de fin exacte.
-    public bool IsLockedAt(DateTime now)
-    {
-        return lockoutEndsAt != null && lockoutEndsAt > now;
-    }
-
-    // Compte un essai de plus. La connexion ne donne le résultat d'un mot de passe qu'une fois son essai compté : des requêtes
-    // simultanées ne peuvent donc pas tester plus de 5 mots de passe. Le dernier essai bloque aussitôt le compte :
-    // si le serveur s'arrête ensuite, le blocage a quand même une date de fin.
-    // Renvoie vrai si c'est cet essai qui bloque le compte.
-    public bool CountLoginAttempt(DateTime now)
-    {
-        // Le blocage précédent est terminé : le compte retrouve ses 5 essais.
-        if (failedLoginAttemptCount >= AccountLockoutRules.MaximumFailedAttempts)
-        {
-            failedLoginAttemptCount = 0;
-            lockoutEndsAt = null;
-        }
-
-        failedLoginAttemptCount = (short)(failedLoginAttemptCount + 1);
-
-        if (failedLoginAttemptCount < AccountLockoutRules.MaximumFailedAttempts)
-        {
-            return false;
-        }
-
-        if (lockoutCount < AccountLockoutRules.MaximumLockoutCount)
-        {
-            lockoutCount = (short)(lockoutCount + 1);
-        }
-
-        lockoutEndsAt = now + AccountLockoutRules.CalculateLockoutDuration(lockoutCount);
-        return true;
-    }
-
-    // Termine le blocage en cours et redonne ses 5 essais au compte : lien de déblocage ou récupération réussie (GR Auth).
-    // Le nombre de blocages ne change pas : il ne repart à zéro qu'après une connexion réussie.
-    public void Unlock()
-    {
-        failedLoginAttemptCount = 0;
-        lockoutEndsAt = null;
-    }
-
-    // Remet tout à zéro après une connexion réussie (GR Auth).
-    public void ResetLoginCounters()
-    {
-        failedLoginAttemptCount = 0;
-        lockoutCount = 0;
-        lockoutEndsAt = null;
     }
 
     // Note que les stratégies de ce mois sont calculées : elles ne le seront plus (GR Stratégies). Le mois est un premier jour de mois,
@@ -262,23 +148,6 @@ public class User
         }
 
         notificationChannel = newChannel;
-    }
-
-    // Note que le propriétaire a ouvert le lien de confirmation : le compte devient actif (GR Auth).
-    public void ConfirmEmail()
-    {
-        isEmailConfirmed = true;
-    }
-
-    // Remplace l'empreinte du mot de passe. Une empreinte vide ne correspondrait à aucun mot de passe : elle est refusée.
-    public void ReplacePasswordHash(string newHash)
-    {
-        if (string.IsNullOrEmpty(newHash))
-        {
-            throw new ArgumentException("L'empreinte du nouveau mot de passe est vide.", nameof(newHash));
-        }
-
-        passwordHash = newHash;
     }
 
     // Remplace le nom et le prénom (GR Compte). Un nom vide (null) est effacé.
@@ -314,51 +183,6 @@ public class User
         email = newEmail;
     }
 
-    // Active la double authentification avec son secret chiffré : l'un ne va jamais sans l'autre (DD §3). Le premier code, qui
-    // vient de prouver que l'application est bien réglée, est noté comme utilisé : il ne pourra pas resservir pour se connecter.
-    public void ActivateTwoFactor(string encryptedSecret, long firstStep)
-    {
-        if (string.IsNullOrEmpty(encryptedSecret))
-        {
-            throw new ArgumentException("Le secret chiffré de la double authentification est vide.", nameof(encryptedSecret));
-        }
-
-        if (firstStep <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(firstStep), "Le pas de temps du premier code doit être positif.");
-        }
-
-        isTwoFactorEnabled = true;
-        encryptedTotpSecret = encryptedSecret;
-        lastAuthenticatorStep = firstStep;
-    }
-
-    // Remplace le secret chiffré par le même secret, chiffré avec une autre clé (SS §7). Le secret lui-même ne change pas :
-    // le pas du dernier code reste valable. Sans double authentification, il n'y a pas de secret à remplacer.
-    public void ReplaceEncryptedTotpSecret(string newEncryptedSecret)
-    {
-        if (!isTwoFactorEnabled)
-        {
-            throw new InvalidOperationException("La double authentification n'est pas activée : il n'y a pas de secret à remplacer.");
-        }
-
-        if (string.IsNullOrEmpty(newEncryptedSecret))
-        {
-            throw new ArgumentException("Le nouveau secret chiffré est vide.", nameof(newEncryptedSecret));
-        }
-
-        encryptedTotpSecret = newEncryptedSecret;
-    }
-
-    // Désactive la double authentification et oublie son secret, avec le pas de son dernier code : l'un ne reste jamais sans
-    // l'autre (DD §3), et un nouveau secret repart sans passé.
-    public void DeactivateTwoFactor()
-    {
-        isTwoFactorEnabled = false;
-        encryptedTotpSecret = null;
-        lastAuthenticatorStep = null;
-    }
-
     // Demande la suppression du compte à cette date : il sera effacé 30 jours après, sauf si l'utilisateur se reconnecte
     // avant (GR Suppression). Une demande déjà en cours ne repart pas à zéro.
     public void RequestDeletion(DateTime now)
@@ -375,6 +199,19 @@ public class User
     public void CancelDeletion()
     {
         deletionRequestedAt = null;
+    }
+
+    // Note qu'une connexion par code de secours faite à cette date est signalée. Renvoie faux, sans rien changer, si une connexion
+    // aussi récente l'a déjà été : chaque connexion n'envoie qu'une alerte (GR Notifications).
+    public bool RecordBackupCodeAlert(DateTime loginAt)
+    {
+        if (lastBackupCodeAlertAt >= loginAt)
+        {
+            return false;
+        }
+
+        lastBackupCodeAlertAt = loginAt;
+        return true;
     }
 
     // Renvoie vrai si la suppression du compte est demandée depuis 30 jours ou plus : il peut être effacé.

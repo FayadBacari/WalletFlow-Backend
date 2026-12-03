@@ -3,7 +3,7 @@ using WalletFlow.Domain.AccountsAndCategories;
 namespace WalletFlow.Application.Categories;
 
 // Accès aux catégories des utilisateurs. Implémenté dans la couche Infrastructure.
-// Chaque recherche reçoit l'utilisateur de la session : la catégorie d'un autre n'est jamais trouvée (SS §4).
+// Chaque recherche reçoit l'utilisateur de la requête : la catégorie d'un autre n'est jamais trouvée (SS §4).
 // Les objets lus sont suivis, et les méthodes « Prepare… » n'écrivent rien (voir IDatabaseUnitOfWork).
 public interface ICategoryRepository
 {

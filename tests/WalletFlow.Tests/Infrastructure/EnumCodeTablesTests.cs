@@ -36,10 +36,6 @@ public class EnumCodeTablesTests
     }
 
     [Theory]
-    [InlineData(EmailTokenType.SignupConfirmation, "confirmation_inscription")]
-    [InlineData(EmailTokenType.PasswordRecovery, "recuperation_mdp")]
-    [InlineData(EmailTokenType.AccountUnlock, "deblocage")]
-    [InlineData(EmailTokenType.EmailChange, "changement_email")]
     [InlineData(EmailTokenType.TwoFactorDeactivation, "desactivation_double_auth")]
     public void EmailTokenTypeIsConvertedIntoItsDatabaseCodeAndBack(
         EmailTokenType emailTokenType, string databaseCode)
@@ -63,6 +59,7 @@ public class EnumCodeTablesTests
     [InlineData(SecurityEventType.BankDisconnection, "deconnexion_banque")]
     [InlineData(SecurityEventType.DataExport, "export_donnees")]
     [InlineData(SecurityEventType.DeletionRequest, "demande_suppression")]
+    [InlineData(SecurityEventType.DeletionCancellation, "annulation_suppression")]
     [InlineData(SecurityEventType.AdminAction, "action_admin")]
     [InlineData(SecurityEventType.RoleChange, "changement_role")]
     [InlineData(SecurityEventType.AccessDenied, "acces_refuse")]
@@ -145,12 +142,8 @@ public class EnumCodeTablesTests
     }
 
     [Theory]
-    [InlineData(EmailRequestType.PasswordRecovery, "recuperation_mdp")]
-    [InlineData(EmailRequestType.AccountUnlock, "deblocage")]
-    [InlineData(EmailRequestType.EmailChange, "changement_email")]
     [InlineData(EmailRequestType.EmailChangedNotice, "avis_ancienne_adresse")]
     [InlineData(EmailRequestType.NewDevice, "nouvel_appareil")]
-    [InlineData(EmailRequestType.PasswordChange, "changement_mdp")]
     [InlineData(EmailRequestType.TwoFactorDeactivation, "desactivation_double_auth")]
     [InlineData(EmailRequestType.BackupCodeUse, "utilisation_code_secours")]
     [InlineData(EmailRequestType.TwoFactorDeactivationLink, "lien_double_auth")]
@@ -159,8 +152,6 @@ public class EnumCodeTablesTests
     [InlineData(EmailRequestType.DeletionRequest, "demande_suppression")]
     [InlineData(EmailRequestType.DeletionCancellation, "annulation_suppression")]
     [InlineData(EmailRequestType.AccountErasure, "effacement_compte")]
-    [InlineData(EmailRequestType.SignupConfirmationLink, "lien_inscription")]
-    [InlineData(EmailRequestType.SignupAttemptNotice, "avis_inscription")]
     public void EmailRequestTypeIsConvertedIntoItsDatabaseCodeAndBack(
         EmailRequestType emailRequestType, string databaseCode)
     {
@@ -174,7 +165,7 @@ public class EnumCodeTablesTests
     [Fact]
     public void EveryEmailRequestTypeHasItsCase()
     {
-        Assert.Equal(16, Enum.GetValues<EmailRequestType>().Length);
+        Assert.Equal(10, Enum.GetValues<EmailRequestType>().Length);
     }
 
     [Theory]

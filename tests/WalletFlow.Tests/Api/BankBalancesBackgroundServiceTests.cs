@@ -5,9 +5,8 @@ using Microsoft.Extensions.Logging;
 using WalletFlow.Api.BackgroundTasks;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.RecoveryRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
+using static WalletFlow.Tests.Api.ApiTestValues;
 
 namespace WalletFlow.Tests.Api;
 
@@ -46,31 +45,29 @@ public sealed class BankBalancesBackgroundServiceTests : IDisposable
             new Logger<BankBalancesBackgroundService>(loggerFactory));
     }
 
-    // Connecte la banque du faux prestataire au compte des tests, par les vraies routes, avec un compte courant en euros.
+    // Connecte la banque du faux prestataire au compte des tests, par les vraies routes et un jeton de Keycloak, avec un compte
+    // courant en euros.
     // Renvoie l'identifiant de la connexion.
     private static async Task<Guid> ConnectBankAsync(ApiFactoryWithFakes api)
     {
-        await AddAccountAsync(api);
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client);
+        var client = LogInWithToken(api).Client;
 
-        var start = await PostAsync(client, "/api/bank-connections", new { bankName = FakeBankDataProvider.BankName }, csrfToken);
+        var start = await PostAsync(client, "/api/bank-connections", new { bankName = FakeBankDataProvider.BankName });
         Assert.Equal(HttpStatusCode.OK, start.StatusCode);
 
         var code = "code-" + Guid.NewGuid().ToString("N");
         api.BankProvider.AddSession(code, new TestBankAccount(StableId, "Compte courant", "EUR", FirstBalance));
         var state = api.BankProvider.AuthorizationRequests.Last().State;
-        var finish = await PostAsync(client, "/api/bank-connections/finish", new { code = code, state = state }, csrfToken);
+        var finish = await PostAsync(client, "/api/bank-connections/finish", new { code = code, state = state });
         Assert.Equal(HttpStatusCode.OK, finish.StatusCode);
 
         return Assert.Single(api.BankRepository.SavedConnections).Id;
     }
 
-    // Envoie ce corps JSON à cette route, avec le jeton anti-CSRF.
-    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string address, object body, string csrfToken)
+    // Envoie ce corps JSON à cette route.
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string address, object body)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, address) { Content = JsonContent.Create(body) };
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
 
         return await client.SendAsync(request);
     }

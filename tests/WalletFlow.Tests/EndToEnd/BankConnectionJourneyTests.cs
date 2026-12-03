@@ -7,8 +7,8 @@ using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
 using WalletFlow.Tests.Infrastructure;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
-using static WalletFlow.Tests.EndToEnd.RealAccountSteps;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.EndToEnd.KeycloakJourneySteps;
 using static WalletFlow.Tests.EndToEnd.TestAccountCleanup;
 
 namespace WalletFlow.Tests.EndToEnd;
@@ -20,8 +20,8 @@ public class BankConnectionJourneyTests
 {
     private const string ConnectionsEndpoint = "/api/bank-connections";
 
-    // Envoie cette requête avec le jeton anti-CSRF.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body, string csrfToken)
+    // Envoie cette requête avec le jeton de Keycloak du client.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body)
     {
         var request = new HttpRequestMessage(method, address);
 
@@ -29,8 +29,6 @@ public class BankConnectionJourneyTests
         {
             request.Content = JsonContent.Create(body);
         }
-
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
 
         return await client.SendAsync(request);
     }
@@ -44,32 +42,30 @@ public class BankConnectionJourneyTests
     }
 
     // Commence une autorisation à cette adresse, puis revient de la banque avec ce code, comme la page de retour du site.
-    private static async Task<JsonElement> AuthorizeAsync(ApiFactoryWithRealDatabase api, HttpClient browser, string csrfToken, string startAddress, object? startBody, string code)
+    private static async Task<JsonElement> AuthorizeAsync(ApiFactoryWithKeycloakTokens api, HttpClient browser, string startAddress, object? startBody, string code)
     {
-        await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, startAddress, startBody, csrfToken));
+        await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, startAddress, startBody));
         var state = api.BankProvider.AuthorizationRequests.Last().State;
 
-        return await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint + "/finish", new { code = code, state = state }, csrfToken));
+        return await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint + "/finish", new { code = code, state = state }));
     }
 
     [Fact]
     public async Task UserConnectsUpdatesRenewsThenDisconnectsABankThroughTheRealApi()
     {
-        using var api = new ApiFactoryWithRealDatabase();
+        using var api = new ApiFactoryWithKeycloakTokens();
         var email = CreateUniqueEmail("parcours-banque");
-        var browser = CreateBrowser(api);
 
         try
         {
-            await RegisterThenConfirmAsync(api, browser, email);
-            var csrfToken = await LogInThenGetCsrfTokenAsync(browser, email);
+            var browser = await CreateKeycloakUserAsync(api, email);
             await ReadSuccessAsync(await browser.GetAsync("/api/banks"));
 
             // La connexion : seuls les comptes en euros sont gardés.
             api.BankProvider.AddSession("code-1",
                 new TestBankAccount("stable-1", "Compte courant", "EUR", 152_034),
                 new TestBankAccount("stable-2", "Compte en dollars", "USD", 100));
-            var connected = await AuthorizeAsync(api, browser, csrfToken, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }, "code-1");
+            var connected = await AuthorizeAsync(api, browser, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }, "code-1");
             var connectionId = connected.GetProperty("connectionId").GetGuid();
 
             await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
@@ -90,18 +86,18 @@ public class BankConnectionJourneyTests
 
             // La mise à jour à l'ouverture de l'application.
             api.BankProvider.ChangeBalance("stable-1", 99_900);
-            var refreshed = await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint + "/refresh", null, csrfToken));
+            var refreshed = await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint + "/refresh", null));
             Assert.Equal(99_900, refreshed[0].GetProperty("accounts")[0].GetProperty("balanceInCents").GetInt32());
 
             // Le renouvellement garde le même compte, et sa transaction.
             api.BankProvider.AddSession("code-2", new TestBankAccount("stable-1", "Compte courant", "EUR", 50_000));
-            var renewed = await AuthorizeAsync(api, browser, csrfToken, ConnectionsEndpoint + "/" + connectionId + "/renew", null, "code-2");
+            var renewed = await AuthorizeAsync(api, browser, ConnectionsEndpoint + "/" + connectionId + "/renew", null, "code-2");
             Assert.True(renewed.GetProperty("isRenewal").GetBoolean());
             Assert.Equal(account.Id, (await databaseContext.BankAccounts.AsNoTracking().SingleAsync(row => row.BankConnectionId == connectionId)).Id);
             Assert.Equal(1, await databaseContext.BankTransactions.CountAsync(row => row.BankAccountId == account.Id));
 
             // La déconnexion supprime la banque, son compte et sa transaction.
-            await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null, csrfToken));
+            await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null));
             Assert.False(await databaseContext.BankConnections.AnyAsync(row => row.Id == connectionId));
             Assert.False(await databaseContext.BankAccounts.AnyAsync(row => row.Id == account.Id));
             Assert.False(await databaseContext.BankTransactions.AnyAsync(row => row.BankAccountId == account.Id));

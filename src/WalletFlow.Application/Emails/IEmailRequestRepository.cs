@@ -21,9 +21,4 @@ public interface IEmailRequestRepository
 
     // Prépare la sortie d'une demande de la file.
     void PrepareRemoval(EmailRequest request);
-
-    // Prépare la sortie de la file des liens d'inscription qui attendent encore pour ce compte : une nouvelle inscription les
-    // remplace par le sien, et le visiteur ne reçoit qu'un lien, celui qui marche. Les demandes lues sont suivies : si l'une
-    // vient de partir, l'enregistrement échoue, et le passage recommence.
-    Task PrepareWaitingSignupLinksRemovalAsync(Guid userId, CancellationToken cancellationToken = default);
 }

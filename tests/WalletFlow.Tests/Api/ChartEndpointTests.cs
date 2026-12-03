@@ -6,8 +6,8 @@ using WalletFlow.Api.Contracts;
 using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -23,10 +23,9 @@ public class ChartEndpointTests
     // Ajoute un compte avec ses 8 catégories par défaut, le connecte, puis connecte par l'API une banque avec ces opérations.
     private static async Task<HttpClient> LogInWithOperationsAsync(ApiFactoryWithFakes api, params (int Day, int AmountInCents, string Label)[] operations)
     {
-        var account = await AddAccountAsync(api);
-        api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(account.Id));
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client);
+        var user = LogInWithToken(api);
+        api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(user.Account.Id));
+        var client = user.Client;
 
         foreach (var operation in operations)
         {
@@ -34,14 +33,12 @@ public class ChartEndpointTests
         }
 
         var start = new HttpRequestMessage(HttpMethod.Post, "/api/bank-connections") { Content = JsonContent.Create(new { bankName = FakeBankDataProvider.BankName }) };
-        start.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(start)).StatusCode);
         api.BankProvider.AddSession("code-1", new TestBankAccount("stable-1", "Compte courant", "EUR", 10_000));
         var finish = new HttpRequestMessage(HttpMethod.Post, "/api/bank-connections/finish")
         {
             Content = JsonContent.Create(new { code = "code-1", state = api.BankProvider.AuthorizationRequests.Last().State })
         };
-        finish.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(finish)).StatusCode);
 
         return client;

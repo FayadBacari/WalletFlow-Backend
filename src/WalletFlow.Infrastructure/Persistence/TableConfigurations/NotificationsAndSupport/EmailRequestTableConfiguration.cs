@@ -21,7 +21,6 @@ public class EmailRequestTableConfiguration : IEntityTypeConfiguration<EmailRequ
         builder.Property(nameof(EmailRequest.Type)).HasColumnName("type_demande_email")
             .HasConversion(EmailRequestTypeDatabaseCodes.Table.Converter);
         builder.Property(nameof(EmailRequest.EmailAddress)).HasColumnName("adresse_email_demande");
-        builder.Property(nameof(EmailRequest.IpAddress)).HasColumnName("adresse_ip_demande");
         builder.Property(nameof(EmailRequest.RequestedAt)).HasColumnName("date_demande_email");
         builder.Property(nameof(EmailRequest.FailedTryCount)).HasColumnName("nb_essais_envoi");
         builder.Property(nameof(EmailRequest.NextTryAt)).HasColumnName("date_prochain_essai");

@@ -10,8 +10,8 @@ namespace WalletFlow.Tests.Application;
 // de 10 sur 24 heures, une demande envoyée par un visiteur, la lecture des demandes, et leur effacement un an après.
 public class SupportRequestServicesTests
 {
-    private readonly User user = new User { Email = "support@exemple.test", PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
-    private readonly User otherUser = new User { Email = "autre@exemple.test", PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+    private readonly User user = new User { Email = "support@exemple.test", KeycloakSubject = Guid.NewGuid() };
+    private readonly User otherUser = new User { Email = "autre@exemple.test", KeycloakSubject = Guid.NewGuid() };
     private readonly FakeSupportRequestRepository repository = new FakeSupportRequestRepository();
     private readonly FakeTimeProvider clock = new FakeTimeProvider();
     private readonly FakeDatabaseUnitOfWork unitOfWork;

@@ -24,10 +24,4 @@ public class FakeSecureTokenGenerator : ISecureTokenGenerator
     {
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     }
-
-    // Les tests de la double authentification utilisent le vrai générateur : chaque code de secours doit être différent.
-    public string GenerateBackupCode()
-    {
-        throw new NotSupportedException("Ce faux générateur ne tire pas de code de secours.");
-    }
 }

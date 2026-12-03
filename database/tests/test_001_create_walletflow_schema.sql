@@ -47,8 +47,8 @@ DECLARE
     identifiant_du_compte_bancaire_commun_aux_tests uuid;
     identifiant_de_la_suggestion_commune_aux_tests uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-contraintes@exemple.test', 'empreinte-de-test')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-contraintes@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_des_contraintes;
 
     INSERT INTO categorie (nom_categorie, est_categorie_autres, id_utilisateur)
@@ -89,42 +89,42 @@ $$;
 -- 1. Contraintes : chaque instruction ci-dessous enfreint une règle du MPD et doit être refusée.
 DO $$
 BEGIN
-    -- Utilisateur (DD §3)
+    -- Utilisateur (DD §3) : un profil né de Keycloak
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-             VALUES ('Majuscules@Exemple.test', 'empreinte')$sql$,
+        $sql$INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+             VALUES ('Majuscules@Exemple.test', gen_random_uuid())$sql$,
         '23514', 'une adresse e-mail est enregistrée en minuscules');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-             VALUES ('test-contraintes@exemple.test', 'empreinte')$sql$,
-        '23505', 'deux comptes ne partagent jamais la même adresse e-mail');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, role_utilisateur)
-             VALUES ('role@exemple.test', 'empreinte', 'administrateur')$sql$,
+        $sql$INSERT INTO utilisateur (email_utilisateur, sujet_keycloak, role_utilisateur)
+             VALUES ('role@exemple.test', gen_random_uuid(), 'administrateur')$sql$,
         '42501', 'l''application ne peut pas choisir le rôle d''un nouveau compte');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, nb_blocages)
-             VALUES ('blocages@exemple.test', 'empreinte', 9)$sql$,
-        '23514', 'le nombre de blocages s''arrête à 8');
+        $sql$INSERT INTO utilisateur (email_utilisateur) VALUES ('sans-keycloak@exemple.test')$sql$,
+        '23502', 'chaque profil est relié à un compte Keycloak');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, secret_totp_chiffre)
-             VALUES ('totp@exemple.test', 'empreinte', 'secret-chiffre')$sql$,
-        '23514', 'un secret TOTP n''existe que si la double authentification est activée');
+        $sql$INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+             VALUES ('keycloak-1@exemple.test', '11111111-2222-3333-4444-555555555555'),
+                    ('keycloak-2@exemple.test', '11111111-2222-3333-4444-555555555555')$sql$,
+        '23505', 'deux profils ne partagent jamais le même compte Keycloak');
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('keycloak@exemple.test', gen_random_uuid());
+    RAISE NOTICE 'OK : l''application crée un profil né de Keycloak';
+    -- La copie de l'adresse d'un profil n'est pas unique (D9) : un échange d'adresses entre deux comptes Keycloak ne bloque pas
+    -- la copie.
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('keycloak@exemple.test', gen_random_uuid()),
+           ('test-contraintes@exemple.test', gen_random_uuid());
+    RAISE NOTICE 'OK : deux profils portent un moment la même adresse';
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, double_auth_activee)
-             VALUES ('totp-manquant@exemple.test', 'empreinte', TRUE)$sql$,
-        '23514', 'la double authentification activée a toujours un secret TOTP');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, nb_tentatives_echouees)
-             VALUES ('tentatives@exemple.test', 'empreinte', 6)$sql$,
-        '23514', 'il y a au plus 5 tentatives de connexion échouées');
+        $sql$UPDATE utilisateur SET sujet_keycloak = gen_random_uuid() WHERE email_utilisateur = 'keycloak@exemple.test'$sql$,
+        '42501', 'l''application ne peut pas changer le compte Keycloak d''un profil');
 
-    -- Liens envoyés par e-mail (DD §4.2)
+    -- Liens envoyés par e-mail (DD §4.1) : seul reste celui du support.
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, id_utilisateur)
-             SELECT 'changement_email', repeat('b', 64), now(), identifiant
+             SELECT 'recuperation_mdp', repeat('b', 64), now(), identifiant
              FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur'$sql$,
-        '23514', 'un lien de changement d''e-mail porte toujours la nouvelle adresse');
+        '23514', 'un lien est celui du support, qui désactive la double authentification');
 
     -- Transactions et catégories (DD §5.3 et §6.1)
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -224,8 +224,8 @@ DO $$
 DECLARE
     identifiant_de_l_utilisateur_des_alertes uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-alertes@exemple.test', 'empreinte-de-test')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-alertes@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_des_alertes;
 
     INSERT INTO parametrer (id_utilisateur, code_type_alerte, alerte_activee)
@@ -249,8 +249,8 @@ DECLARE
     categorie_loisirs_id uuid;
     strategie_id uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-strategies@exemple.test', 'empreinte-de-test')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-strategies@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO utilisateur_id;
     INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Loisirs', utilisateur_id)
     RETURNING id_categorie INTO categorie_loisirs_id;
@@ -284,8 +284,8 @@ DECLARE
     identifiant_du_livret_de_la_meme_connexion uuid;
     comptes_et_transactions_restants_apres_deconnexion integer;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-banque@exemple.test', 'empreinte-de-test')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-banque@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_de_la_banque;
 
     INSERT INTO categorie (nom_categorie, est_categorie_autres, id_utilisateur)
@@ -339,8 +339,8 @@ DECLARE
     identifiant_de_la_suggestion_sur_les_loisirs uuid;
     la_suppression_a_ete_refusee_par_la_base boolean := FALSE;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-categories@exemple.test', 'empreinte-de-test')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-categories@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_des_categories;
 
     INSERT INTO categorie (nom_categorie, est_categorie_autres, id_utilisateur)
@@ -413,8 +413,8 @@ DECLARE
     utilisateur_id uuid;
     strategie_id uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-economies@exemple.test', 'empreinte-de-test')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-economies@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO utilisateur_id;
     INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, date_statut_suggestion,
                             id_utilisateur, montant_reference)
@@ -467,8 +467,8 @@ DECLARE
     identifiants_des_evenements_du_journal_de_securite uuid[];
     nombre_de_lignes_restantes_apres_l_effacement integer;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur)
-    VALUES ('test-effacement@exemple.test', 'empreinte-de-test', 'Martin', 'Alex')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak, nom_utilisateur, prenom_utilisateur)
+    VALUES ('test-effacement@exemple.test', gen_random_uuid(), 'Martin', 'Alex')
     RETURNING id_utilisateur INTO identifiant_de_l_utilisateur_a_effacer;
 
     INSERT INTO categorie (nom_categorie, est_categorie_autres, id_utilisateur)
@@ -510,13 +510,9 @@ BEGIN
     INSERT INTO reponse_support (contenu_reponse, id_demande)
     VALUES ('Voici la réponse', identifiant_de_la_demande_de_l_utilisateur);
     INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, id_utilisateur)
-    VALUES ('recuperation_mdp', repeat('a', 64), now() + interval '30 minutes', identifiant_de_l_utilisateur_a_effacer);
+    VALUES ('desactivation_double_auth', repeat('a', 64), now() + interval '24 hours', identifiant_de_l_utilisateur_a_effacer);
     INSERT INTO appareil (jeton_appareil, id_utilisateur)
     VALUES ('appareil-effacement', identifiant_de_l_utilisateur_a_effacer);
-    INSERT INTO session (id_session, id_utilisateur)
-    VALUES ('session-effacement', identifiant_de_l_utilisateur_a_effacer);
-    INSERT INTO code_secours (empreinte_code_secours, id_utilisateur)
-    VALUES ('empreinte-code-de-secours', identifiant_de_l_utilisateur_a_effacer);
 
     WITH evenements_ajoutes_au_journal AS (
         INSERT INTO evenement_securite (type_evenement, resultat_evenement, adresse_ip_evenement, id_utilisateur)
@@ -545,8 +541,6 @@ BEGIN
          + (SELECT count(*) FROM reponse_support WHERE id_demande = identifiant_de_la_demande_de_l_utilisateur)
          + (SELECT count(*) FROM jeton WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
          + (SELECT count(*) FROM appareil WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
-         + (SELECT count(*) FROM session WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
-         + (SELECT count(*) FROM code_secours WHERE id_utilisateur = identifiant_de_l_utilisateur_a_effacer)
     INTO nombre_de_lignes_restantes_apres_l_effacement;
 
     ASSERT nombre_de_lignes_restantes_apres_l_effacement = 0,
@@ -569,9 +563,9 @@ BEGIN
            ('recuperation_mdp', 'succes'), ('changement_mdp', 'succes'), ('changement_email', 'succes'),
            ('activation_double_auth', 'succes'), ('desactivation_double_auth', 'succes'),
            ('connexion_banque', 'succes'), ('deconnexion_banque', 'succes'), ('export_donnees', 'succes'),
-           ('demande_suppression', 'succes'), ('action_admin', 'succes'), ('changement_role', 'succes'),
-           ('acces_refuse', 'succes');
-    RAISE NOTICE 'OK : le journal accepte les 15 types d''événement du dictionnaire de données';
+           ('demande_suppression', 'succes'), ('annulation_suppression', 'succes'), ('action_admin', 'succes'),
+           ('changement_role', 'succes'), ('acces_refuse', 'succes');
+    RAISE NOTICE 'OK : le journal accepte les 16 types d''événement du dictionnaire de données';
 
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO evenement_securite (type_evenement, resultat_evenement)
@@ -600,8 +594,8 @@ BEGIN
         '42501', 'l''application ne peut pas vider le journal de sécurité');
 
     -- L'application garde les droits dont elle a besoin sur les autres colonnes du compte.
-    UPDATE utilisateur SET nb_tentatives_echouees = 1 WHERE email_utilisateur = 'test-contraintes@exemple.test';
-    RAISE NOTICE 'OK : l''application peut encore modifier les compteurs d''un compte';
+    UPDATE utilisateur SET canal_notification = 'les_deux' WHERE email_utilisateur = 'test-contraintes@exemple.test';
+    RAISE NOTICE 'OK : l''application peut encore modifier le canal des alertes d''un compte';
     UPDATE utilisateur SET dernier_mois_suggestions = DATE '2026-10-01' WHERE email_utilisateur = 'test-contraintes@exemple.test';
     RAISE NOTICE 'OK : l''application peut noter le dernier mois dont les suggestions sont calculées';
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -644,8 +638,8 @@ DECLARE
     alimentation_id uuid;
     loisirs_id uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-mois-suggestions@exemple.test', 'empreinte-de-test')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-mois-suggestions@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO utilisateur_id;
     INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Alimentation', utilisateur_id)
     RETURNING id_categorie INTO alimentation_id;
@@ -703,8 +697,8 @@ DECLARE
     categorie_id uuid;
     connexion_id uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-alertes-envoyees@exemple.test', 'empreinte-de-test')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-alertes-envoyees@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO utilisateur_id;
     INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Loisirs', utilisateur_id)
     RETURNING id_categorie INTO categorie_id;
@@ -769,8 +763,8 @@ END;
 $$;
 
 
--- 14. SS §9 et DD §9.4 : la file d'e-mails. Une récupération ne vise aucun compte, un e-mail de sécurité en vise un.
---     Seuls trois e-mails gardent une adresse, en minuscules. Un e-mail d'alerte, et lui seul, est lié à son alerte,
+-- 14. SS §9 et DD §9.4 : la file d'e-mails. Un e-mail de sécurité vise un compte, et part à son adresse.
+--     Seuls l'avis à l'ancienne adresse et l'e-mail d'effacement gardent une adresse, en minuscules. Un e-mail d'alerte, et lui seul, est lié à son alerte,
 --     une seule fois, et disparaît avec elle. Une alerte disparaît avec ce qu'elle vise (SS §7).
 DO $$
 DECLARE
@@ -781,41 +775,48 @@ BEGIN
     SELECT id_alerte INTO alerte_de_la_connexion_id FROM alerte
     WHERE code_type_alerte = 'autorisation_bancaire' AND id_utilisateur = utilisateur_id;
 
-    INSERT INTO demande_email (type_demande_email, adresse_email_demande, adresse_ip_demande)
-    VALUES ('recuperation_mdp', 'visiteur@exemple.test', '192.0.2.20');
     INSERT INTO demande_email (type_demande_email, id_utilisateur)
-    VALUES ('deblocage', utilisateur_id), ('nouvel_appareil', utilisateur_id), ('changement_mdp', utilisateur_id);
+    VALUES ('nouvel_appareil', utilisateur_id), ('desactivation_double_auth', utilisateur_id);
     INSERT INTO demande_email (type_demande_email, adresse_email_demande, id_utilisateur)
-    VALUES ('changement_email', 'nouvelle-adresse@exemple.test', utilisateur_id),
-           ('avis_ancienne_adresse', 'ancienne-adresse@exemple.test', utilisateur_id);
+    VALUES ('avis_ancienne_adresse', 'ancienne-adresse@exemple.test', utilisateur_id);
+    INSERT INTO demande_email (type_demande_email, adresse_email_demande)
+    VALUES ('effacement_compte', 'efface@exemple.test');
     INSERT INTO demande_email (type_demande_email, id_utilisateur, id_alerte)
     VALUES ('alerte', utilisateur_id, alerte_de_la_connexion_id);
     RAISE NOTICE 'OK : chaque type d''e-mail entre dans la file avec ce qu''il demande';
 
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO demande_email (type_demande_email, adresse_email_demande, id_utilisateur)
-             SELECT 'recuperation_mdp', 'visiteur@exemple.test', identifiant
-             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'$sql$,
-        '23514', 'une demande de récupération ne vise aucun compte');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO demande_email (type_demande_email) VALUES ('nouvel_appareil')$sql$,
         '23514', 'un e-mail de sécurité vise un compte');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO demande_email (type_demande_email) VALUES ('recuperation_mdp')$sql$,
-        '23514', 'une demande de récupération garde l''adresse saisie');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO demande_email (type_demande_email, adresse_email_demande, id_utilisateur)
-             SELECT 'changement_mdp', 'autre-adresse@exemple.test', identifiant
+             SELECT 'nouvel_appareil', 'autre-adresse@exemple.test', identifiant
              FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'$sql$,
         '23514', 'un e-mail qui part à l''adresse du compte ne garde aucune adresse');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO demande_email (type_demande_email, adresse_email_demande)
-             VALUES ('recuperation_mdp', 'Visiteur@Exemple.test')$sql$,
+        $sql$INSERT INTO demande_email (type_demande_email, id_utilisateur)
+             SELECT 'avis_ancienne_adresse', identifiant
+             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'$sql$,
+        '23514', 'l''avis à l''ancienne adresse garde cette adresse');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO demande_email (type_demande_email, adresse_email_demande, id_utilisateur)
+             SELECT 'avis_ancienne_adresse', 'Ancienne@Exemple.test', identifiant
+             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'$sql$,
         '23514', 'une adresse de la file d''e-mails est en minuscules');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO demande_email (type_demande_email, adresse_email_demande, nb_essais_envoi)
-             VALUES ('recuperation_mdp', 'visiteur@exemple.test', 6)$sql$,
+        $sql$INSERT INTO demande_email (type_demande_email, id_utilisateur, nb_essais_envoi)
+             SELECT 'nouvel_appareil', identifiant, 6
+             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'$sql$,
         '23514', 'un e-mail a au plus 5 essais d''envoi');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO demande_email (type_demande_email, adresse_email_demande)
+             VALUES ('recuperation_mdp', 'visiteur@exemple.test')$sql$,
+        '23514', 'la récupération du site n''entre plus dans la file : Keycloak l''envoie');
+    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
+        $sql$INSERT INTO demande_email (type_demande_email, id_utilisateur)
+             SELECT 'lien_inscription', identifiant
+             FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur_des_alertes'$sql$,
+        '23514', 'le lien de l''inscription du site n''entre plus dans la file : Keycloak l''envoie');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO demande_email (type_demande_email, id_utilisateur)
              SELECT 'type_inconnu', identifiant
@@ -828,7 +829,7 @@ BEGIN
         '23514', 'un e-mail d''alerte est lié à son alerte');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO demande_email (type_demande_email, id_utilisateur, id_alerte)
-             SELECT 'deblocage', id_utilisateur, id_alerte FROM alerte WHERE code_type_alerte = 'nouvelle_suggestion'
+             SELECT 'nouvel_appareil', id_utilisateur, id_alerte FROM alerte WHERE code_type_alerte = 'nouvelle_suggestion'
                AND id_utilisateur = (SELECT identifiant FROM donnees_communes_aux_tests_de_contraintes
                                      WHERE nom = 'utilisateur_des_alertes')$sql$,
         '23514', 'seul un e-mail d''alerte est lié à une alerte');
@@ -848,15 +849,13 @@ BEGIN
         'ÉCHEC : seule l''alerte de stratégie devait rester';
     ASSERT NOT EXISTS (SELECT 1 FROM demande_email WHERE id_alerte = alerte_de_la_connexion_id),
         'ÉCHEC : l''e-mail de l''alerte de la connexion devait disparaître avec elle';
-    ASSERT (SELECT count(*) FROM demande_email WHERE id_utilisateur = utilisateur_id) = 5,
+    ASSERT (SELECT count(*) FROM demande_email WHERE id_utilisateur = utilisateur_id) = 3,
         'ÉCHEC : les autres e-mails de l''utilisateur devaient rester';
     RAISE NOTICE 'OK : une alerte disparaît avec ce qu''elle vise, et son e-mail avec elle';
 END;
 $$;
 
--- 15. DD §4.2 et GR Auth : les liens qui demandent le mot de passe (confirmation de l'inscription, changement d'adresse,
---     désactivation de la double authentification) comptent ses essais, de 0 à 5. Les liens de récupération et de déblocage,
---     qui ne demandent pas le mot de passe, ne les comptent pas.
+-- 15. DD §4.1 et GR Auth : le lien du support demande le mot de passe, et compte ses essais, de 0 à 5.
 DO $$
 DECLARE
     utilisateur_id uuid;
@@ -877,34 +876,22 @@ BEGIN
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format('UPDATE jeton SET nb_essais_jeton = -1 WHERE id_jeton = %L', lien_id),
         '23514', 'un lien n''a jamais un nombre d''essais négatif');
-    INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, nb_essais_jeton, nouvel_email, id_utilisateur)
-    VALUES ('changement_email', repeat('1', 64), now() + interval '24 hours', 5, 'nouvelle@exemple.test', utilisateur_id),
-           ('confirmation_inscription', repeat('2', 64), now() + interval '24 hours', 5, NULL, utilisateur_id);
-    RAISE NOTICE 'OK : les liens de confirmation et de changement d''adresse comptent aussi jusqu''à 5 essais';
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, nb_essais_jeton, id_utilisateur)
-                    VALUES ('recuperation_mdp', repeat('f', 64), now(), 1, %L)$sql$, utilisateur_id),
-        '23514', 'un lien de récupération ne compte aucun essai');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, nb_essais_jeton, id_utilisateur)
-                    VALUES ('deblocage', repeat('3', 64), now(), 1, %L)$sql$, utilisateur_id),
-        '23514', 'un lien de déblocage ne compte aucun essai');
 END;
 $$;
 
 
--- 16. DD §4.5, SS §8 et §11 : seule une action de l'administrateur garde le compte qu'elle vise. Quand l'application
+-- 16. DD §4.3, SS §8 et §11 : seule une action de l'administrateur garde le compte qu'elle vise. Quand l'application
 --     efface ce compte, l'action reste, avec l'administrateur et son adresse IP, mais sans le compte visé.
 DO $$
 DECLARE
     administrateur_id uuid;
     compte_vise_id uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, email_confirme)
-    VALUES ('test-administrateur@exemple.test', 'empreinte-de-test', TRUE)
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-administrateur@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO administrateur_id;
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, email_confirme)
-    VALUES ('test-compte-vise@exemple.test', 'empreinte-de-test', TRUE)
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-compte-vise@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO compte_vise_id;
 
     INSERT INTO evenement_securite (type_evenement, resultat_evenement, adresse_ip_evenement, id_utilisateur, id_utilisateur_vise)
@@ -1053,8 +1040,8 @@ BEGIN
              VALUES ('effacement_compte', 'Test-Suppression@exemple.test')$sql$,
         '23514', 'l''adresse d''un e-mail d''effacement est en minuscules');
 
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, email_confirme)
-    VALUES ('test-effacement@exemple.test', 'empreinte', TRUE)
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-effacement@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO compte_efface_id;
     INSERT INTO demande_email (type_demande_email, id_utilisateur) VALUES ('demande_suppression', compte_efface_id);
     DELETE FROM utilisateur WHERE id_utilisateur = compte_efface_id;
@@ -1070,26 +1057,18 @@ END;
 $$;
 
 
--- 21. SS §3 : une session ne sert jamais avant son ouverture. Sans autre date, une session s'ouvre et sert maintenant, et
---     un nouvel appareil est noté utilisé maintenant. L'application note chaque connexion depuis un appareil connu.
+-- 21. SS §3 : sans autre date, un nouvel appareil est noté utilisé maintenant. L'application note chaque connexion depuis un
+--     appareil connu.
 DO $$
 DECLARE
     utilisateur_id uuid;
 BEGIN
     SELECT identifiant INTO utilisateur_id FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur';
 
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$INSERT INTO session (id_session, date_derniere_activite, id_utilisateur, date_creation_session)
-                    VALUES (repeat('c', 64), now() - interval '1 second', %L, now())$sql$, utilisateur_id),
-        '23514', 'une session ne sert jamais avant son ouverture');
-
-    INSERT INTO session (id_session, id_utilisateur) VALUES (repeat('d', 64), utilisateur_id);
     INSERT INTO appareil (jeton_appareil, id_utilisateur) VALUES (repeat('e', 64), utilisateur_id);
-    ASSERT (SELECT date_creation_session = now() AND date_derniere_activite = now()
-            FROM session WHERE id_session = repeat('d', 64))
-       AND (SELECT date_derniere_connexion_appareil = now() FROM appareil WHERE jeton_appareil = repeat('e', 64)),
-        'ÉCHEC : une nouvelle session et un nouvel appareil datent de maintenant';
-    RAISE NOTICE 'OK : une session s''ouvre et sert maintenant, et un nouvel appareil est noté utilisé maintenant';
+    ASSERT (SELECT date_derniere_connexion_appareil = now() FROM appareil WHERE jeton_appareil = repeat('e', 64)),
+        'ÉCHEC : un nouvel appareil date de maintenant';
+    RAISE NOTICE 'OK : un nouvel appareil est noté utilisé maintenant';
 
     UPDATE appareil SET date_derniere_connexion_appareil = now() + interval '1 day' WHERE jeton_appareil = repeat('e', 64);
     RAISE NOTICE 'OK : l''application note la connexion depuis un appareil connu';
@@ -1097,43 +1076,7 @@ END;
 $$;
 
 
--- 22. SS §2 : un code de l'application ne sert qu'une fois. Le pas de temps du dernier code accepté n'existe qu'avec la double
---     authentification, et il est positif. L'application le note à chaque code accepté, mais ne l'écrit pas à l'inscription.
-DO $$
-DECLARE
-    utilisateur_id uuid;
-BEGIN
-    SELECT identifiant INTO utilisateur_id FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur';
-
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$UPDATE utilisateur SET dernier_pas_totp = 1000 WHERE id_utilisateur = %L$sql$, utilisateur_id),
-        '23514', 'un pas de code n''existe qu''avec la double authentification');
-
-    UPDATE utilisateur SET double_auth_activee = TRUE, secret_totp_chiffre = 'secret-chiffre', dernier_pas_totp = 1000
-    WHERE id_utilisateur = utilisateur_id;
-    RAISE NOTICE 'OK : l''application note le pas du dernier code accepté';
-
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$UPDATE utilisateur SET dernier_pas_totp = 0 WHERE id_utilisateur = %L$sql$, utilisateur_id),
-        '23514', 'le pas d''un code est positif');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$UPDATE utilisateur SET double_auth_activee = FALSE, secret_totp_chiffre = NULL
-                    WHERE id_utilisateur = %L$sql$, utilisateur_id),
-        '23514', 'la désactivation oublie aussi le pas du dernier code');
-
-    UPDATE utilisateur SET double_auth_activee = FALSE, secret_totp_chiffre = NULL, dernier_pas_totp = NULL
-    WHERE id_utilisateur = utilisateur_id;
-    RAISE NOTICE 'OK : la désactivation oublie le secret et le pas du dernier code';
-
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, double_auth_activee, secret_totp_chiffre, dernier_pas_totp)
-             VALUES ('test-pas-totp@exemple.test', 'empreinte', TRUE, 'secret-chiffre', 1000)$sql$,
-        '42501', 'l''application n''écrit pas le pas d''un code à l''inscription');
-END;
-$$;
-
-
--- 23. SS §7 et MPD §3 : l'application ne crée aucun objet dans le schéma public, ni table, ni fonction, ni type : un objet
+-- 22. SS §7 et MPD §3 : l'application ne crée aucun objet dans le schéma public, ni table, ni fonction, ni type : un objet
 --     à elle pourrait y cacher du code. PostgreSQL 15 retire ce droit à tous les rôles ; le script le retire aussi avec
 --     PostgreSQL 13 et 14.
 DO $$
@@ -1154,8 +1097,7 @@ END;
 $$;
 
 
--- 24. MPD §3 : les contraintes que la migration 002 ajoute. Une empreinte de mot de passe n'est jamais vide ; une suggestion
---     n'a une date de réponse qu'une fois répondue ; seule une demande de récupération garde l'adresse IP de sa demande ;
+-- 23. MPD §3 : les contraintes que la migration 002 ajoute. Une suggestion n'a une date de réponse qu'une fois répondue ;
 --     l'acceptation des CGU garde sa version et sa date ensemble.
 DO $$
 DECLARE
@@ -1163,9 +1105,6 @@ DECLARE
 BEGIN
     SELECT identifiant INTO utilisateur_id FROM donnees_communes_aux_tests_de_contraintes WHERE nom = 'utilisateur';
 
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('vide@exemple.test', '')$sql$,
-        '23514', 'une empreinte de mot de passe n''est jamais vide');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         format($sql$INSERT INTO suggestion (regle_suggestion, mois_suggestion, economie_mensuelle, statut_suggestion, id_utilisateur)
                     VALUES ('epargne_insuffisante', DATE '2025-01-01', 100, 'ignoree', %L)$sql$, utilisateur_id),
@@ -1176,26 +1115,22 @@ BEGIN
                     VALUES ('epargne_insuffisante', DATE '2025-02-01', 100, now(), %L)$sql$, utilisateur_id),
         '23514', 'une suggestion proposée n''a pas encore de date de réponse');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$INSERT INTO demande_email (type_demande_email, adresse_ip_demande, id_utilisateur)
-                    VALUES ('deblocage', '192.0.2.30', %L)$sql$, utilisateur_id),
-        '23514', 'seule une demande de récupération garde l''adresse IP de sa demande');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, version_cgu_acceptee)
-             VALUES ('cgu-sans-date@exemple.test', 'empreinte', '2026-11-23')$sql$,
+        $sql$INSERT INTO utilisateur (email_utilisateur, sujet_keycloak, version_cgu_acceptee)
+             VALUES ('cgu-sans-date@exemple.test', gen_random_uuid(), '2026-11-23')$sql$,
         '23514', 'la version des CGU acceptée a toujours sa date d''acceptation');
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, version_cgu_acceptee, date_acceptation_cgu)
-             VALUES ('cgu-vide@exemple.test', 'empreinte', '', now())$sql$,
+        $sql$INSERT INTO utilisateur (email_utilisateur, sujet_keycloak, version_cgu_acceptee, date_acceptation_cgu)
+             VALUES ('cgu-vide@exemple.test', gen_random_uuid(), '', now())$sql$,
         '23514', 'la version des CGU acceptée n''est jamais vide');
 
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, version_cgu_acceptee, date_acceptation_cgu)
-    VALUES ('cgu-acceptees@exemple.test', 'empreinte', '2026-11-23', now());
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak, version_cgu_acceptee, date_acceptation_cgu)
+    VALUES ('cgu-acceptees@exemple.test', gen_random_uuid(), '2026-11-23', now());
     RAISE NOTICE 'OK : un compte garde la version des CGU qu''il a acceptée, et sa date';
 END;
 $$;
 
 
--- 25. DD §5.4 : une règle de classement appartient à l'utilisateur de sa catégorie, et un utilisateur n'a qu'une règle par
+-- 24. DD §5.4 : une règle de classement appartient à l'utilisateur de sa catégorie, et un utilisateur n'a qu'une règle par
 --     libellé. Un autre utilisateur peut avoir une règle pour le même libellé.
 DO $$
 DECLARE
@@ -1204,9 +1139,9 @@ DECLARE
     categorie_du_premier uuid;
     categorie_du_second uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('regles-1@exemple.test', 'empreinte')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak) VALUES ('regles-1@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO premier_id;
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('regles-2@exemple.test', 'empreinte')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak) VALUES ('regles-2@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO second_id;
     INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Courses', premier_id) RETURNING id_categorie INTO categorie_du_premier;
     INSERT INTO categorie (nom_categorie, id_utilisateur) VALUES ('Courses', second_id) RETURNING id_categorie INTO categorie_du_second;
@@ -1232,9 +1167,9 @@ END;
 $$;
 
 
--- 26. SS §2, §6 et §7 : ce qui attend entre deux requêtes vit en base, pour toutes les instances de l'API. Une connexion attend
---     5 codes au plus ; une autorisation bancaire ne renouvelle qu'une connexion de son utilisateur ; tout part avec le compte ;
---     l'application ne modifie jamais un essai compté.
+-- 25. SS §6 et §7 : ce qui attend entre deux requêtes vit en base, pour toutes les instances de l'API. Une autorisation
+--     bancaire ne renouvelle qu'une connexion de son utilisateur ; tout part avec le compte ; l'application ne modifie jamais
+--     un essai compté.
 DO $$
 DECLARE
     utilisateur_id uuid;
@@ -1242,9 +1177,9 @@ DECLARE
     connexion_de_l_autre uuid;
     connexion_a_renouveler uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('attentes@exemple.test', 'empreinte')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak) VALUES ('attentes@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO utilisateur_id;
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash) VALUES ('attentes-autre@exemple.test', 'empreinte')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak) VALUES ('attentes-autre@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO autre_id;
     INSERT INTO connexion_bancaire (id_connexion_externe, nom_banque, date_expiration_autorisation, id_utilisateur)
     VALUES ('connexion-attentes', 'Banque de test', now() + interval '90 days', utilisateur_id)
@@ -1253,14 +1188,6 @@ BEGIN
     VALUES ('connexion-autre', 'Banque de test', now() + interval '90 days', autre_id)
     RETURNING id_connexion INTO connexion_de_l_autre;
 
-    INSERT INTO connexion_attente (empreinte_jeton_attente, empreinte_mdp_verifie, nb_codes_essayes, date_expiration_attente, id_utilisateur)
-    VALUES (repeat('4', 64), repeat('5', 64), 5, now() + interval '5 minutes', utilisateur_id);
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$UPDATE connexion_attente SET nb_codes_essayes = 6 WHERE empreinte_jeton_attente = repeat('4', 64)$sql$,
-        '23514', 'une connexion en attente essaie 5 codes au plus');
-
-    INSERT INTO secret_attente (id_utilisateur, secret_chiffre_attente, date_expiration_secret)
-    VALUES (utilisateur_id, 'k1$secret-chiffre', now() + interval '10 minutes');
     INSERT INTO autorisation_attente (empreinte_state, nom_banque_attente, date_debut_attente, date_expiration_state,
                                       id_connexion_renouvelee, id_utilisateur)
     VALUES (repeat('6', 64), 'Banque de test', now(), now() + interval '15 minutes', connexion_a_renouveler, utilisateur_id);
@@ -1296,16 +1223,14 @@ BEGIN
     RAISE NOTICE 'OK : supprimer une connexion efface le renouvellement qui l''attendait';
 
     DELETE FROM utilisateur WHERE id_utilisateur = utilisateur_id;
-    ASSERT NOT EXISTS (SELECT 1 FROM connexion_attente WHERE id_utilisateur = utilisateur_id)
-        AND NOT EXISTS (SELECT 1 FROM secret_attente WHERE id_utilisateur = utilisateur_id)
-        AND NOT EXISTS (SELECT 1 FROM verrou_utilisateur WHERE id_utilisateur = utilisateur_id),
+    ASSERT NOT EXISTS (SELECT 1 FROM verrou_utilisateur WHERE id_utilisateur = utilisateur_id),
         'ÉCHEC : une attente ou un verrou a survécu à l''effacement du compte';
     RAISE NOTICE 'OK : les attentes et les verrous d''un compte partent avec lui';
 END;
 $$;
 
 
--- 27. SS §6 : fn_compter_essai compte les essais d'une clé dans une fenêtre glissante. Au-delà de la limite, l'essai est
+-- 26. SS §6 : fn_compter_essai compte les essais d'une clé dans une fenêtre glissante. Au-delà de la limite, l'essai est
 --     refusé, avec le moment où le plus ancien sort de la fenêtre ; une autre clé a son propre compte.
 DO $$
 DECLARE
@@ -1332,7 +1257,7 @@ END;
 $$;
 
 
--- 28. SS §7 et MPD §3 : toutes les fonctions du schéma cherchent les tables temporaires en dernier, et nomment le schéma
+-- 27. SS §7 et MPD §3 : toutes les fonctions du schéma cherchent les tables temporaires en dernier, et nomment le schéma
 --     de leurs tables. L'application crée ici des tables temporaires aux noms des vraies tables, avec un déclencheur
 --     piégé, puis lance les deux fonctions : le piège ne doit jamais s'exécuter, sinon le code de l'application tournerait
 --     avec les droits du propriétaire du script. Cette section est la dernière : ses tables temporaires cachent les
@@ -1371,8 +1296,8 @@ DO $$
 DECLARE
     compte_piege_id UUID;
 BEGIN
-    INSERT INTO public.utilisateur (email_utilisateur, mot_de_passe_hash, email_confirme)
-    VALUES ('test-piege-temporaire@exemple.test', 'empreinte', TRUE)
+    INSERT INTO public.utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-piege-temporaire@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO compte_piege_id;
     -- L'effacement du compte efface l'adresse IP de ses événements : une table temporaire ne doit pas recevoir cette écriture.
     INSERT INTO pg_temp.evenement_securite VALUES (now(), '192.0.2.99', compte_piege_id);
@@ -1396,8 +1321,8 @@ DO $$
 DECLARE
     compte_id uuid;
 BEGIN
-    INSERT INTO public.utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-declencheurs-temporaires@exemple.test', 'empreinte')
+    INSERT INTO public.utilisateur (email_utilisateur, sujet_keycloak)
+    VALUES ('test-declencheurs-temporaires@exemple.test', gen_random_uuid())
     RETURNING id_utilisateur INTO compte_id;
 
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
@@ -1409,43 +1334,6 @@ $$;
 
 DROP TABLE pg_temp.evenement_securite, pg_temp.pieges_declenches, pg_temp.type_alerte;
 
-
--- 29. GR Auth et SS §2 : les e-mails de l'inscription passent par la file (migration 003). Le lien qui confirme l'adresse et
---     l'avis au propriétaire d'une adresse déjà confirmée visent un compte, et partent à son adresse : ni adresse, ni adresse IP.
---     Le compte effacé emporte sa demande.
-DO $$
-DECLARE
-    compte_id uuid;
-BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash)
-    VALUES ('test-inscription-file@exemple.test', 'empreinte')
-    RETURNING id_utilisateur INTO compte_id;
-
-    INSERT INTO demande_email (type_demande_email, id_utilisateur)
-    VALUES ('lien_inscription', compte_id), ('avis_inscription', compte_id);
-    RAISE NOTICE 'OK : le lien et l''avis de l''inscription entrent dans la file pour un compte';
-
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO demande_email (type_demande_email) VALUES ('lien_inscription')$sql$,
-        '23514', 'le lien de l''inscription vise un compte');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        $sql$INSERT INTO demande_email (type_demande_email) VALUES ('avis_inscription')$sql$,
-        '23514', 'l''avis de l''inscription vise un compte');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$INSERT INTO demande_email (type_demande_email, id_utilisateur, adresse_email_demande)
-                    VALUES ('lien_inscription', %L, 'autre-adresse@exemple.test')$sql$, compte_id),
-        '23514', 'le lien de l''inscription part à l''adresse du compte, sans en garder une autre');
-    PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
-        format($sql$INSERT INTO demande_email (type_demande_email, id_utilisateur, adresse_ip_demande)
-                    VALUES ('avis_inscription', %L, '203.0.113.7')$sql$, compte_id),
-        '23514', 'l''avis de l''inscription ne garde aucune adresse IP');
-
-    DELETE FROM utilisateur WHERE id_utilisateur = compte_id;
-    ASSERT NOT EXISTS (SELECT 1 FROM demande_email WHERE id_utilisateur = compte_id),
-        'ÉCHEC : les e-mails de l''inscription devaient partir avec le compte effacé';
-    RAISE NOTICE 'OK : le compte effacé emporte les e-mails de son inscription';
-END;
-$$;
 
 \echo
 \echo 'Tous les tests sont passés. La transaction est annulée : la base reste vide.'

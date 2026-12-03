@@ -6,7 +6,7 @@ using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Infrastructure.Security;
 
-// Crée les jetons des liens envoyés par e-mail, des sessions et des appareils, avec le générateur cryptographique de .NET (SS §2 et §3).
+// Crée les jetons des liens envoyés par e-mail, avec le générateur cryptographique de .NET (SS §2).
 public class RandomSecureTokenGenerator : ISecureTokenGenerator
 {
     // 32 octets, soit 256 bits aléatoires : au-delà des 128 bits demandés par la SS §2.
@@ -27,11 +27,5 @@ public class RandomSecureTokenGenerator : ISecureTokenGenerator
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(token));
 
         return Convert.ToHexStringLower(hashBytes);
-    }
-
-    // Tire au hasard un nouveau code de secours : GetString donne à chaque caractère permis la même chance d'être tiré.
-    public string GenerateBackupCode()
-    {
-        return RandomNumberGenerator.GetString(TwoFactorAuthenticationRules.BackupCodeAlphabet, TwoFactorAuthenticationRules.BackupCodeLength);
     }
 }

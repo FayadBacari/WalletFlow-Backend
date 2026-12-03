@@ -8,8 +8,8 @@ using WalletFlow.Application.Notifications;
 namespace WalletFlow.Api.Controllers;
 
 // Réglages d'alerte de l'utilisateur connecté (GR Notif) : le canal qui reçoit ses alertes, et chaque type d'alerte.
-// Ces routes demandent une session, que [Authorize] redit, et le jeton anti-CSRF, comme toute route
-// (voir Program.cs). Elles ne prennent aucun identifiant : chacune ne touche que le compte de la session (SS §4).
+// Ces routes demandent un jeton de Keycloak, que [Authorize] redit, comme toute route
+// (voir Program.cs). Elles ne prennent aucun identifiant : chacune ne touche que le compte du jeton (SS §4).
 [ApiController]
 [Route("api/alert-settings")]
 [Authorize]
@@ -29,11 +29,11 @@ public class AlertSettingsController : ControllerBase
     [ProducesResponseType<AlertSettingsResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Read(CancellationToken cancellationToken = default)
     {
-        var settings = await settingsService.ReadAsync(SessionClaims.ReadUserId(User), cancellationToken);
+        var settings = await settingsService.ReadAsync(ProfileClaims.ReadUserId(User), cancellationToken);
 
         if (settings == null)
         {
-            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: UserSessionAuthenticationHandler.LoginRequiredMessage);
+            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: WalletFlowAuthentication.LoginRequiredMessage);
         }
 
         return Ok(CreateResponse(settings));
@@ -52,7 +52,7 @@ public class AlertSettingsController : ControllerBase
             return ValidationProblem();
         }
 
-        return Answer(await settingsService.ChangeChannelAsync(SessionClaims.ReadUserId(User), channel, cancellationToken));
+        return Answer(await settingsService.ChangeChannelAsync(ProfileClaims.ReadUserId(User), channel, cancellationToken));
     }
 
     // PUT api/alert-settings/alerts/{type} : active ou désactive ce type d'alerte. Un type inconnu répond comme une adresse
@@ -69,7 +69,7 @@ public class AlertSettingsController : ControllerBase
             return Problem(statusCode: StatusCodes.Status404NotFound);
         }
 
-        return Answer(await settingsService.SwitchAsync(SessionClaims.ReadUserId(User), kind, request.IsEnabled, cancellationToken));
+        return Answer(await settingsService.SwitchAsync(ProfileClaims.ReadUserId(User), kind, request.IsEnabled, cancellationToken));
     }
 
     // Donne la réponse d'un changement de réglage.
@@ -87,7 +87,7 @@ public class AlertSettingsController : ControllerBase
 
         if (result is AlertSettingsResult.AccountGone)
         {
-            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: UserSessionAuthenticationHandler.LoginRequiredMessage);
+            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: WalletFlowAuthentication.LoginRequiredMessage);
         }
 
         return Problem(statusCode: StatusCodes.Status409Conflict, title: ErrorMessages.AccountChangedMeanwhile);

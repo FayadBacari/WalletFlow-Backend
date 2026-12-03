@@ -9,24 +9,16 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace WalletFlow.Tests.Api;
 
-// Vérifie qui peut appeler chaque route (SS §4) : toute route demande une session, sauf les routes publiques prévues. Chaque
+// Vérifie qui peut appeler chaque route (SS §4) : toute route demande un jeton de Keycloak, sauf les routes publiques prévues. Chaque
 // contrôleur le dit lui-même, avec [Authorize] ou [AllowAnonymous], en plus de la règle commune de Program.cs : CodeQL ne voit
 // que ces attributs.
 public class RouteAccessTests
 {
-    // Les seules routes appelées sans session : l'inscription, la connexion et les liens reçus par e-mail, que l'on ouvre sans
-    // être connecté, et la demande de support d'un visiteur.
+    // Les seules routes appelées sans jeton : le lien du support reçu par e-mail, que l'on ouvre sans être connecté, et la
+    // demande de support d'un visiteur. Keycloak inscrit, connecte, récupère et débloque.
     private static readonly List<string> PublicRoutes = new List<string>
     {
-        "POST api/account/register",
-        "POST api/account/confirm-email",
-        "POST api/account/login",
-        "POST api/account/login/two-factor",
-        "POST api/account/forgot-password",
-        "POST api/account/reset-password",
-        "POST api/account/unlock",
         "POST api/account/disable-two-factor",
-        "POST api/account/confirm-email-change",
         "POST api/support-requests/visitor"
     };
 
@@ -36,7 +28,7 @@ public class RouteAccessTests
         return api.Services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items.ToList();
     }
 
-    // Écrit une route comme « POST api/account/login ».
+    // Écrit une route comme « POST api/account/delete ».
     private static string Describe(ActionDescriptor route)
     {
         var method = route.EndpointMetadata.OfType<IHttpMethodMetadata>().SelectMany(metadata => metadata.HttpMethods).Single();
@@ -76,9 +68,9 @@ public class RouteAccessTests
         Assert.Equal(PublicRoutes.Order(StringComparer.Ordinal), publicRoutes);
     }
 
-    // Sans session, toute autre route répond 401, avant de lire quoi que ce soit.
+    // Sans jeton, toute autre route répond 401, avant de lire quoi que ce soit.
     [Fact]
-    public async Task EveryOtherRouteNeedsASession()
+    public async Task EveryOtherRouteNeedsAToken()
     {
         using var api = new ApiFactoryWithFakes();
         var client = api.CreateClient();
@@ -106,6 +98,6 @@ public class RouteAccessTests
         }
 
         Assert.Empty(routesAnsweredOtherwise);
-        Assert.True(testedRouteCount >= 47, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
+        Assert.True(testedRouteCount >= 44, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
     }
 }

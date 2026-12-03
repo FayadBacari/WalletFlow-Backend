@@ -5,21 +5,21 @@ using Microsoft.EntityFrameworkCore;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Tests.Infrastructure;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
-using static WalletFlow.Tests.EndToEnd.RealAccountSteps;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.EndToEnd.KeycloakJourneySteps;
 using static WalletFlow.Tests.EndToEnd.TestAccountCleanup;
 
 namespace WalletFlow.Tests.EndToEnd;
 
 // Parcourt les catégories comme un utilisateur, sur la vraie base de test (GR Dépenses, SS §4 et §6) : les catégories
-// créées à l'inscription, l'index unique, la clé étrangère différée et le déplacement des transactions sont les vrais.
+// créées avec le profil, l'index unique, la clé étrangère différée et le déplacement des transactions sont les vrais.
 [Collection(RealDatabaseCollection.Name)]
 public class CategoryJourneyTests
 {
     private const string CategoriesEndpoint = "/api/categories";
 
-    // Envoie cette requête avec le jeton anti-CSRF.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body, string csrfToken)
+    // Envoie cette requête avec le jeton de Keycloak du client.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body)
     {
         var request = new HttpRequestMessage(method, address);
 
@@ -27,8 +27,6 @@ public class CategoryJourneyTests
         {
             request.Content = JsonContent.Create(body);
         }
-
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
 
         return await client.SendAsync(request);
     }
@@ -80,30 +78,28 @@ public class CategoryJourneyTests
     [Fact]
     public async Task UserCreatesRenamesBudgetsThenDeletesACategoryThroughTheRealApi()
     {
-        using var api = new ApiFactoryWithRealDatabase();
+        using var api = new ApiFactoryWithKeycloakTokens();
         var email = CreateUniqueEmail("parcours-categories");
-        var browser = CreateBrowser(api);
 
         try
         {
-            await RegisterThenConfirmAsync(api, browser, email);
-            var csrfToken = await LogInThenGetCsrfTokenAsync(browser, email);
+            var browser = await CreateKeycloakUserAsync(api, email);
 
-            // L'inscription a créé les 8 catégories par défaut, « Autres » à la fin.
+            // La création du profil a créé les 8 catégories par défaut, « Autres » à la fin.
             var defaultCategories = await ListAsync(browser);
             Assert.Equal(8, defaultCategories.Count);
             Assert.Equal("Autres", defaultCategories.Last().GetProperty("name").GetString());
 
-            var creation = await SendAsync(browser, HttpMethod.Post, CategoriesEndpoint, new { name = "Abonnements" }, csrfToken);
+            var creation = await SendAsync(browser, HttpMethod.Post, CategoriesEndpoint, new { name = "Abonnements" });
             Assert.Equal(HttpStatusCode.Created, creation.StatusCode);
             var categoryId = JsonDocument.Parse(await creation.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetGuid();
 
             // Le même nom en majuscules : la vraie base compare avec lower(), comme son index unique.
-            var duplicate = await SendAsync(browser, HttpMethod.Post, CategoriesEndpoint, new { name = "ABONNEMENTS" }, csrfToken);
+            var duplicate = await SendAsync(browser, HttpMethod.Post, CategoriesEndpoint, new { name = "ABONNEMENTS" });
             Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
 
-            var rename = await SendAsync(browser, HttpMethod.Put, CategoriesEndpoint + "/" + categoryId + "/name", new { name = "Streaming" }, csrfToken);
-            var budget = await SendAsync(browser, HttpMethod.Put, CategoriesEndpoint + "/" + categoryId + "/budget", new { monthlyBudgetInCents = 3000 }, csrfToken);
+            var rename = await SendAsync(browser, HttpMethod.Put, CategoriesEndpoint + "/" + categoryId + "/name", new { name = "Streaming" });
+            var budget = await SendAsync(browser, HttpMethod.Put, CategoriesEndpoint + "/" + categoryId + "/budget", new { monthlyBudgetInCents = 3000 });
             Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
             Assert.Equal(HttpStatusCode.OK, budget.StatusCode);
             Assert.Contains(await ListAsync(browser), category =>
@@ -114,7 +110,7 @@ public class CategoryJourneyTests
             var account = await databaseContext.Users.AsNoTracking().SingleAsync(row => row.Email == email);
             var transaction = await SaveTransactionAsync(account.Id, categoryId);
 
-            var deletion = await SendAsync(browser, HttpMethod.Delete, CategoriesEndpoint + "/" + categoryId, null, csrfToken);
+            var deletion = await SendAsync(browser, HttpMethod.Delete, CategoriesEndpoint + "/" + categoryId, null);
 
             // GR Dépenses : la transaction est maintenant dans « Autres », et la catégorie a disparu.
             Assert.Equal(HttpStatusCode.OK, deletion.StatusCode);

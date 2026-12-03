@@ -1,7 +1,7 @@
 namespace WalletFlow.Domain.UsersAndSecurity;
 
 // Lien à usage unique envoyé par e-mail : seule l'empreinte du jeton est stockée.
-// Correspond à la table jeton du MPD (DD §4.2). Les dates sont en UTC.
+// Correspond à la table jeton du MPD (DD §4.1). Les dates sont en UTC.
 // Chaque valeur se donne à la création. Ensuite, le lien ne peut que servir, une seule fois.
 public class EmailToken
 {
@@ -14,22 +14,13 @@ public class EmailToken
     {
     }
 
-    // Crée un lien de ce type pour ce compte, valable jusqu'à cette date. Seul un changement d'adresse porte la nouvelle adresse,
-    // sous sa forme enregistrée (DD §4.2).
-    public EmailToken(EmailTokenType type, string tokenHash, DateTime expiresAt, Guid userId, string? newEmail = null)
+    // Crée un lien de ce type pour ce compte, valable jusqu'à cette date (DD §4.1).
+    public EmailToken(EmailTokenType type, string tokenHash, DateTime expiresAt, Guid userId)
     {
         Type = EntityChecks.RequireDefined(type, nameof(type));
         TokenHash = EntityChecks.RequireTokenHash(tokenHash, nameof(tokenHash));
         UserId = EntityChecks.RequireId(userId, nameof(userId));
         ExpiresAt = expiresAt;
-
-        if ((type == EmailTokenType.EmailChange) != (newEmail != null)
-            || (newEmail != null && (!EmailAddressRules.IsValid(newEmail) || newEmail != EmailAddressRules.Normalize(newEmail))))
-        {
-            throw new ArgumentException("Seul un lien de changement d'adresse porte une nouvelle adresse valable.", nameof(newEmail));
-        }
-
-        NewEmail = newEmail;
     }
 
     // id_jeton
@@ -51,11 +42,7 @@ public class EmailToken
         internal init => usedAt = value;
     }
 
-    // nouvel_email : seulement pour un changement d'adresse e-mail.
-    public string? NewEmail { get; internal init; }
-
-    // nb_essais_jeton : les essais du mot de passe sur un lien qui le demande (confirmation de l'inscription, changement
-    // d'adresse, désactivation de la double authentification), 5 au plus. Les autres liens ne les comptent pas (DD §4.2).
+    // nb_essais_jeton : les essais du mot de passe sur le lien, 5 au plus (DD §4.1).
     public short PasswordTryCount
     {
         get => passwordTryCount;
@@ -72,30 +59,19 @@ public class EmailToken
         return usedAt == null && ExpiresAt > now;
     }
 
-    // Le nombre d'essais du mot de passe sur un lien qui le demande (DD §4.2).
+    // Le nombre d'essais du mot de passe sur un lien qui le demande (DD §4.1).
     public const short MaximumPasswordTries = 5;
 
-    // Renvoie vrai si un lien de ce type demande le mot de passe, et compte donc ses essais.
-    public static bool AsksForPassword(EmailTokenType type)
-    {
-        return type is EmailTokenType.SignupConfirmation or EmailTokenType.EmailChange or EmailTokenType.TwoFactorDeactivation;
-    }
-
-    // Renvoie vrai s'il reste au lien au moins un essai du mot de passe. Un lien qui ne compte pas ses essais en a toujours.
+    // Renvoie vrai s'il reste au lien au moins un essai du mot de passe.
     public bool HasPasswordTriesLeft()
     {
         return passwordTryCount < MaximumPasswordTries;
     }
 
     // Compte un essai du mot de passe sur ce lien, avant même de le vérifier : des essais simultanés ne peuvent donc pas en
-    // vérifier plus de 5 (DD §4.2). Seul un lien qui demande le mot de passe compte ses essais.
+    // vérifier plus de 5 (DD §4.1).
     public void CountPasswordTry()
     {
-        if (!AsksForPassword(Type))
-        {
-            throw new InvalidOperationException("Ce lien ne demande pas le mot de passe : il ne compte aucun essai.");
-        }
-
         if (!HasPasswordTriesLeft())
         {
             throw new InvalidOperationException("Ce lien a déjà fait tous ses essais.");

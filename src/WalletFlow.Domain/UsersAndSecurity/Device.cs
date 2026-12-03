@@ -1,7 +1,7 @@
 namespace WalletFlow.Domain.UsersAndSecurity;
 
 // Appareil depuis lequel l'utilisateur s'est déjà connecté.
-// Correspond à la table appareil du MPD (DD §4.3).
+// Correspond à la table appareil du MPD (DD §4.2).
 public class Device
 {
     private DateTime lastUsedAt;

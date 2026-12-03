@@ -8,24 +8,20 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.OpenApi;
+using WalletFlow.Api.Authentication;
+using WalletFlow.Api.Contracts;
 using WalletFlow.Api.Filters;
 
 namespace WalletFlow.Api.Configuration;
 
 // Décrit dans OpenAPI chaque réponse possible d'une route, pour que le site sache quoi attendre (SS §10). Une action annonce sa
 // réponse réussie et ses refus propres (404, 409, 503…) par ses attributs ProducesResponseType. Ce fichier ajoute les refus que
-// la route reçoit de la chaîne commune, lus dans ses propres réglages : la session, le jeton anti-CSRF, le corps, sa taille, le
-// rôle et les limites de débit. Ils ne peuvent donc pas s'écarter de ce que la route fait vraiment. Les valeurs passées après
+// la route reçoit de la chaîne commune, lus dans ses propres réglages : le jeton de Keycloak, le corps, sa taille, le rôle et
+// les limites de débit. Ils ne peuvent donc pas s'écarter de ce que la route fait vraiment. Les valeurs passées après
 // le « ? » y sont nommées comme les champs du JSON.
 public static class OpenApiConfiguration
 {
-    public const string WrongCredentialsDescription = "L'adresse e-mail ou le mot de passe est faux.";
-    public const string EmailNotConfirmedDescription = "L'adresse e-mail n'est pas encore confirmée.";
-    public const string LoginMustRestartDescription =
-        "La connexion doit recommencer : le 5e code était faux, l'attente a dépassé 5 minutes, ou le compte a changé pendant l'attente.";
-    public const string ServerBusyDescription = "Le serveur est très demandé : réessaie après le délai de l'en-tête Retry-After.";
-    public const string RegistrationUnavailableDescription =
-        "Le serveur est très demandé, ou l'inscription n'a pas pu être enregistrée : réessaie plus tard.";
+    public const string IdentityServiceUnavailableDescription = "Le service de connexion (Keycloak) ne répond pas : réessaie plus tard.";
     public const string BankUnavailableDescription = "La banque ou le prestataire bancaire ne répond pas : réessaie plus tard.";
 
     private const string JsonMediaType = "application/json";
@@ -33,11 +29,34 @@ public static class OpenApiConfiguration
     private const string ProblemSchemaName = "ProblemDetails";
     private const string ValidationProblemSchemaName = "HttpValidationProblemDetails";
 
-    // Ajoute la description des réponses et le nom des valeurs de l'adresse à la génération du document OpenAPI.
+    // Ajoute la description des réponses, le nom des valeurs de l'adresse et le jeton de Keycloak à la génération du document
+    // OpenAPI.
     public static void ApplyOptions(OpenApiOptions options)
     {
+        options.AddDocumentTransformer(DescribeKeycloakTokenAsync);
         options.AddOperationTransformer(DescribeResponsesAsync);
         options.AddOperationTransformer(NameQueryValuesLikeJsonAsync);
+    }
+
+    // Décrit le jeton de Keycloak que l'application envoie dans l'en-tête Authorization (SS §3) : c'est la seule façon d'être
+    // reconnu par une route qui demande un utilisateur (nom de la signature imposé par ASP.NET Core).
+    private static Task DescribeKeycloakTokenAsync(
+        OpenApiDocument document,
+        OpenApiDocumentTransformerContext context,
+        CancellationToken cancellationToken)
+    {
+        document.Components ??= new OpenApiComponents();
+        document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+        document.Components.SecuritySchemes[WalletFlowAuthentication.KeycloakSchemeName] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            Description = "Jeton d'accès de Keycloak (RS256, audience walletflow-api), dans l'en-tête « Authorization: Bearer … ». "
+                + "L'API n'a ni cookie ni session : une requête sans jeton valable n'est reconnue par rien."
+        };
+
+        return Task.CompletedTask;
     }
 
     // Nomme chaque valeur passée après le « ? » comme le champ JSON du même nom : « from », et non « From ». ASP.NET Core les lit
@@ -109,19 +128,24 @@ public static class OpenApiConfiguration
         var metadata = route.ActionDescriptor.EndpointMetadata;
         var codes = new List<int> { StatusCodes.Status429TooManyRequests, StatusCodes.Status500InternalServerError };
 
-        if (ReadsBody(route) || ReadsQuery(route) || NeedsCsrfToken(route))
+        if (ReadsBody(route) || ReadsQuery(route))
         {
             codes.Add(StatusCodes.Status400BadRequest);
         }
 
+        // Une route qui demande un utilisateur refuse aussi un compte Keycloak sans profil (voir ProfileRequiredFilter) ou sans
+        // installation enregistrée (voir InstallationRequiredFilter), et
+        // l'administration tout autre utilisateur que l'administrateur.
         if (!metadata.OfType<IAllowAnonymous>().Any())
         {
             codes.Add(StatusCodes.Status401Unauthorized);
+            codes.Add(StatusCodes.Status403Forbidden);
         }
 
+        // L'administration lit les comptes Keycloak chez Keycloak : une panne de Keycloak y répond 503.
         if (metadata.OfType<ServiceFilterAttribute>().Any(filter => filter.ServiceType == typeof(AdministratorOnlyFilter)))
         {
-            codes.Add(StatusCodes.Status403Forbidden);
+            codes.Add(StatusCodes.Status503ServiceUnavailable);
         }
 
         if (metadata.OfType<IRequestSizeLimitMetadata>().Any())
@@ -147,15 +171,6 @@ public static class OpenApiConfiguration
     private static bool ReadsQuery(ApiDescription route)
     {
         return route.ParameterDescriptions.Any(parameter => parameter.Source == BindingSource.Query);
-    }
-
-    // Vrai si la route demande le jeton anti-CSRF : toute écriture, sauf celles qui disent l'ignorer (SS §6).
-    private static bool NeedsCsrfToken(ApiDescription route)
-    {
-        var method = route.HttpMethod ?? string.Empty;
-        var isWrite = !HttpMethods.IsGet(method) && !HttpMethods.IsHead(method) && !HttpMethods.IsOptions(method) && !HttpMethods.IsTrace(method);
-
-        return isWrite && !route.ActionDescriptor.EndpointMetadata.OfType<IgnoreAntiforgeryTokenAttribute>().Any();
     }
 
     // Range le schéma de ce type parmi les composants du document, une seule fois, et renvoie un lien vers lui.
@@ -186,23 +201,20 @@ public static class OpenApiConfiguration
         response.Content = new Dictionary<string, OpenApiMediaType> { [JsonMediaType] = json };
     }
 
-    // Décrit l'en-tête Retry-After : toujours présent sur un 429 (voir RetryDelays), et sur un 503 quand le serveur est très demandé.
+    // Décrit l'en-tête Retry-After, toujours présent sur un 429 (voir RetryDelays).
     private static void AddRetryDelay(OpenApiResponse response, int statusCode)
     {
-        if (statusCode != StatusCodes.Status429TooManyRequests && statusCode != StatusCodes.Status503ServiceUnavailable)
+        if (statusCode != StatusCodes.Status429TooManyRequests)
         {
             return;
         }
 
-        var isTooManyRequests = statusCode == StatusCodes.Status429TooManyRequests;
         response.Headers = new Dictionary<string, IOpenApiHeader>
         {
             ["Retry-After"] = new OpenApiHeader
             {
-                Description = isTooManyRequests
-                    ? "Délai en secondes avant de réessayer."
-                    : "Délai en secondes avant de réessayer, présent seulement quand le serveur est très demandé.",
-                Required = isTooManyRequests,
+                Description = "Délai en secondes avant de réessayer.",
+                Required = true,
                 Schema = new OpenApiSchema { Type = JsonSchemaType.Integer, Minimum = "1" }
             }
         };
@@ -220,11 +232,16 @@ public static class OpenApiConfiguration
             case StatusCodes.Status204NoContent:
                 return "La demande a réussi. La réponse n'a pas de contenu.";
             case StatusCodes.Status400BadRequest:
-                return DescribeRefusedRequest(route);
+                return "La requête n'est pas valide. « errors » donne les messages de chaque champ refusé, sous son nom JSON, "
+                    + "et la clé « " + ApiErrorConfiguration.GeneralErrorsKey + " » ceux d'une requête illisible.";
             case StatusCodes.Status401Unauthorized:
-                return "Connecte-toi pour continuer : la session manque, a expiré, ou son compte n'existe plus.";
+                return "Connecte-toi pour continuer : le jeton de Keycloak manque, a expiré, ou son compte n'existe plus. "
+                    + "La clé « " + ErrorMessages.ReauthenticationRequiredKey + " » de « errors » demande une nouvelle connexion à "
+                    + "Keycloak : le jeton date d'avant la demande de suppression du compte. La clé « "
+                    + ErrorMessages.AccountBeingErasedKey + " » dit que la suppression, demandée il y a 30 jours, ne s'annule "
+                    + "plus : le compte va être effacé, et se reconnecter n'y change rien.";
             case StatusCodes.Status403Forbidden:
-                return "Cette action est réservée aux administrateurs qui ont activé la double authentification.";
+                return DescribeForbidden(route);
             case StatusCodes.Status404NotFound:
                 return "Cette ressource n'existe pas, ou elle appartient à un autre compte.";
             case StatusCodes.Status409Conflict:
@@ -244,16 +261,19 @@ public static class OpenApiConfiguration
         }
     }
 
-    // Décrit le refus d'une requête, avec les clés que cette route peut donner dans « errors » (voir ApiErrorConfiguration).
-    private static string DescribeRefusedRequest(ApiDescription route)
+    // Décrit le refus d'un utilisateur reconnu : un compte Keycloak sans profil, et, pour l'administration, tout autre utilisateur
+    // que l'administrateur.
+    private static string DescribeForbidden(ApiDescription route)
     {
-        var description = "La requête n'est pas valide. « errors » donne les messages de chaque champ refusé, sous son nom JSON, "
-            + "et la clé « " + ApiErrorConfiguration.GeneralErrorsKey + " » ceux d'une requête illisible.";
+        var description = "Accès refusé : le titre de la réponse dit pourquoi. La clé « " + ErrorMessages.ProfileRequiredKey
+            + " » de « errors » dit que l'espace WalletFlow de ce compte Keycloak n'est pas encore créé : montre les conditions "
+            + "générales d'utilisation, puis crée-le avec POST api/account/profile. La clé « " + ErrorMessages.InstallationRequiredKey
+            + " » dit que l'installation de l'en-tête " + WalletFlowAuthentication.InstallationHeader + " n'est pas enregistrée pour "
+            + "ce compte : enregistre-la avec PUT api/devices/{installationId}, puis refais la demande.";
 
-        if (NeedsCsrfToken(route))
+        if (route.ActionDescriptor.EndpointMetadata.OfType<ServiceFilterAttribute>().Any(filter => filter.ServiceType == typeof(AdministratorOnlyFilter)))
         {
-            description += " La clé « csrfToken » dit que le jeton anti-CSRF manque ou n'est pas valide : demande un nouveau jeton, "
-                + "puis réessaie.";
+            description += " Cette action est aussi réservée aux administrateurs qui ont activé la double authentification.";
         }
 
         return description;

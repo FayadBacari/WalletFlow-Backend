@@ -1,0 +1,19 @@
+# Failles écartées du scan bloquant de l'image Keycloak (job « Image Docker » de .github/workflows/ci.yml, risque R18).
+# Une ligne par faille : son identifiant, puis la date où l'exception tombe (exp:) ; passé cette date, la faille arrête de
+# nouveau la vérification. Chaque exception a sa raison au-dessus d'elle. Le scan qui liste les failles ne lit pas ce fichier :
+# celles-ci restent visibles dans le journal à chaque passage.
+#
+# Décision du 3 décembre 2026 : l'image épinglée est la dernière que Keycloak publie (26.8.2-3, du 19 novembre 2026), et aucune
+# image corrigée n'existe encore. Les exceptions tombent le 3 janvier 2027 : passer alors à une image qui les corrige, ou
+# décider de nouveau.
+
+# sqlite-libs 3.34.1-11.el9_8 du système Red Hat de l'image, corrigé dans 3.34.1-12.el9_9 : débordement dans FTS5, exécution par
+# des « changesets » de session, commande .recover du shell sqlite3. Keycloak, en Java, n'utilise pas SQLite ; dans l'image, la
+# bibliothèque sert à la base des paquets rpm.
+CVE-2026-119373 exp:2027-01-03
+CVE-2026-119379 exp:2027-01-03
+CVE-2026-119586 exp:2027-01-03
+
+# guava 33.6.0-jre, embarqué par Keycloak, corrigé dans 33.7.2 : déni de service par une allocation de mémoire sans limite
+# pendant une désérialisation. Seule une version de Keycloak peut changer cette bibliothèque.
+CVE-2026-102554 exp:2027-01-03

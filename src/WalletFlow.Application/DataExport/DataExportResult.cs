@@ -15,13 +15,8 @@ public abstract class DataExportResult
         public required DateTime ExportedAt { get; init; }
     }
 
-    // Le mot de passe n'est pas le bon, sur un compte sans double authentification.
-    public sealed class WrongPassword : DataExportResult
-    {
-    }
-
-    // Le mot de passe ou le code n'est pas le bon, avec la double authentification : le même refus pour les deux.
-    public sealed class WrongPasswordOrCode : DataExportResult
+    // La connexion à Keycloak date de plus de 5 minutes : l'utilisateur doit d'abord se reconnecter.
+    public sealed class ReauthenticationRequired : DataExportResult
     {
     }
 
@@ -32,11 +27,6 @@ public abstract class DataExportResult
 
     // Le compte a été effacé pendant la requête.
     public sealed class AccountGone : DataExportResult
-    {
-    }
-
-    // Le compte a déjà fait ses 10 vérifications du mot de passe de l'heure : rien n'a été vérifié (voir SessionPasswordCheck).
-    public sealed class TooManyPasswordChecks : DataExportResult
     {
     }
 }

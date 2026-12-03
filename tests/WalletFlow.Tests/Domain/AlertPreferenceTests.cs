@@ -50,7 +50,7 @@ public class AlertPreferenceTests
     [InlineData(NotificationChannel.Email)]
     public void ChosenChannelIsKept(NotificationChannel channel)
     {
-        var user = new User { Email = "canal@exemple.test" };
+        var user = new User { Email = "canal@exemple.test", KeycloakSubject = Guid.NewGuid() };
 
         user.ChangeNotificationChannel(channel);
 
@@ -60,7 +60,7 @@ public class AlertPreferenceTests
     [Fact]
     public void ChannelOutsideTheListIsRefused()
     {
-        var user = new User { Email = "canal@exemple.test" };
+        var user = new User { Email = "canal@exemple.test", KeycloakSubject = Guid.NewGuid() };
 
         Assert.Throws<ArgumentOutOfRangeException>(() => user.ChangeNotificationChannel((NotificationChannel)3));
         Assert.Equal(NotificationChannel.Email, user.NotificationChannel);

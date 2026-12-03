@@ -81,7 +81,7 @@ public class ConcurrentAdministrationRequestsTests
     // Enregistre pour de vrai le compte qui agit et la demande du visiteur. Renvoie l'identifiant du compte.
     private static async Task<Guid> SaveRowsAsync(string administratorEmail, SupportRequest request)
     {
-        var administrator = new User { Email = administratorEmail, PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+        var administrator = new User { Email = administratorEmail, KeycloakSubject = Guid.NewGuid() };
 
         await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
         databaseContext.Users.Add(administrator);

@@ -7,8 +7,8 @@ using WalletFlow.Api.Configuration;
 using WalletFlow.Api.Contracts;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -18,16 +18,16 @@ public class AlertSettingsEndpointTests
     private const string SettingsEndpoint = "/api/alert-settings";
     private const string ChannelEndpoint = SettingsEndpoint + "/channel";
 
-    // Un utilisateur connecté : son navigateur, son jeton anti-CSRF et son compte.
-    private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account);
+    // Un utilisateur connecté par un jeton de Keycloak, comme l'application : son client et son compte.
+    private sealed record LoggedInUser(HttpClient Client, User Account);
 
-    private static async Task<LoggedInUser> LogInAsync(ApiFactoryWithFakes api)
+    private static LoggedInUser LogIn(ApiFactoryWithFakes api)
     {
-        var account = await AddAccountAsync(api, Email);
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client, Email);
+        var tokenUser = LogInWithToken(api, Email);
+        var account = tokenUser.Account;
+        var client = tokenUser.Client;
 
-        return new LoggedInUser(client, csrfToken, account);
+        return new LoggedInUser(client, account);
     }
 
     // Adresse du réglage de ce type d'alerte.
@@ -36,19 +36,14 @@ public class AlertSettingsEndpointTests
         return SettingsEndpoint + "/alerts/" + type;
     }
 
-    // Envoie ce corps en PUT, avec ce jeton anti-CSRF si le test en donne.
-    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, string address, object? body, string? csrfToken)
+    // Envoie ce corps en PUT.
+    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, string address, object? body)
     {
         var request = new HttpRequestMessage(HttpMethod.Put, address);
 
         if (body != null)
         {
             request.Content = JsonContent.Create(body);
-        }
-
-        if (csrfToken != null)
-        {
-            request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
         }
 
         return await client.SendAsync(request);
@@ -61,7 +56,6 @@ public class AlertSettingsEndpointTests
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, user.CsrfToken);
 
         return await user.Client.SendAsync(request);
     }
@@ -86,24 +80,8 @@ public class AlertSettingsEndpointTests
         var client = api.CreateClient();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(SettingsEndpoint)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await PutAsync(client, ChannelEndpoint, new { channel = "phone" }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await PutAsync(client, AlertAddress("budgetReached"), new { isEnabled = false }, null)).StatusCode);
-    }
-
-    // SS §6 : sans le jeton anti-CSRF, rien ne change.
-    [Fact]
-    public async Task WriteRoutesWithoutCsrfTokenChangeNothing()
-    {
-        using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
-
-        var channel = await PutAsync(user.Client, ChannelEndpoint, new { channel = "phone" }, null);
-        var alert = await PutAsync(user.Client, AlertAddress("budgetReached"), new { isEnabled = false }, null);
-
-        Assert.Equal(HttpStatusCode.BadRequest, channel.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, alert.StatusCode);
-        Assert.Equal(NotificationChannel.Email, user.Account.NotificationChannel);
-        Assert.Empty(api.AlertRepository.SavedPreferences);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PutAsync(client, ChannelEndpoint, new { channel = "phone" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PutAsync(client, AlertAddress("budgetReached"), new { isEnabled = false })).StatusCode);
     }
 
     // Les 9 types, dans l'ordre de la liste, avec leur nom pour le site, leur libellé et leur choix. Ce sont des données
@@ -112,7 +90,7 @@ public class AlertSettingsEndpointTests
     public async Task SettingsGiveTheTenTypesAndAreNeverCached()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var response = await user.Client.GetAsync(SettingsEndpoint);
         var settings = await ReadJsonAsync(response);
@@ -141,14 +119,14 @@ public class AlertSettingsEndpointTests
     public async Task AlertIsSwitchedOffThenOn()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
-        var off = await PutAsync(user.Client, AlertAddress("newSuggestion"), new { isEnabled = false }, user.CsrfToken);
+        var off = await PutAsync(user.Client, AlertAddress("newSuggestion"), new { isEnabled = false });
         Assert.Equal(HttpStatusCode.OK, off.StatusCode);
         Assert.False(IsEnabledIn(await ReadJsonAsync(off), "newSuggestion"));
         Assert.False(Assert.Single(api.AlertRepository.SavedPreferences).IsEnabled);
 
-        var on = await PutAsync(user.Client, AlertAddress("newSuggestion"), new { isEnabled = true }, user.CsrfToken);
+        var on = await PutAsync(user.Client, AlertAddress("newSuggestion"), new { isEnabled = true });
 
         Assert.Equal(HttpStatusCode.OK, on.StatusCode);
         Assert.True(IsEnabledIn(await ReadJsonAsync(on), "newSuggestion"));
@@ -168,9 +146,9 @@ public class AlertSettingsEndpointTests
     public async Task SecurityAlertCannotBeDisabled(string type)
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
-        var response = await PutAsync(user.Client, AlertAddress(type), new { isEnabled = false }, user.CsrfToken);
+        var response = await PutAsync(user.Client, AlertAddress(type), new { isEnabled = false });
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Conflict, ErrorMessages.SecurityAlertCannotBeDisabled);
         Assert.Empty(api.AlertRepository.SavedPreferences);
@@ -184,9 +162,9 @@ public class AlertSettingsEndpointTests
     public async Task UnknownTypeIsNotFound(string type)
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
-        var response = await PutAsync(user.Client, AlertAddress(type), new { isEnabled = false }, user.CsrfToken);
+        var response = await PutAsync(user.Client, AlertAddress(type), new { isEnabled = false });
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Empty(api.AlertRepository.SavedPreferences);
@@ -201,7 +179,7 @@ public class AlertSettingsEndpointTests
     public async Task MissingOrMalformedChoiceIsRefused(string json)
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var response = await PutRawAsync(user, AlertAddress("budgetReached"), json);
 
@@ -217,9 +195,9 @@ public class AlertSettingsEndpointTests
     public async Task ChosenChannelIsKept(string channel, NotificationChannel expectedChannel)
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
-        var response = await PutAsync(user.Client, ChannelEndpoint, new { channel }, user.CsrfToken);
+        var response = await PutAsync(user.Client, ChannelEndpoint, new { channel });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(channel, (await ReadJsonAsync(response)).GetProperty("channel").GetString());
@@ -236,7 +214,7 @@ public class AlertSettingsEndpointTests
     public async Task ChannelOutsideTheListIsRefused(string json)
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var response = await PutRawAsync(user, ChannelEndpoint, json);
 
@@ -246,18 +224,18 @@ public class AlertSettingsEndpointTests
         Assert.Equal(NotificationChannel.Email, user.Account.NotificationChannel);
     }
 
-    // Les réglages d'un utilisateur ne touchent jamais ceux d'un autre : chaque route ne prend que le compte de la session.
+    // Les réglages d'un utilisateur ne touchent jamais ceux d'un autre : chaque route ne prend que le compte du jeton.
     [Fact]
     public async Task ChoiceOfOneUserLeavesTheOtherUnchanged()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
-        var otherAccount = await AddAccountAsync(api, "autre-reglages@exemple.test");
-        var otherClient = CreateBrowserClient(api);
-        await LogInThenGetCsrfTokenAsync(otherClient, "autre-reglages@exemple.test");
+        var user = LogIn(api);
+        var other = LogInWithToken(api, "autre-reglages@exemple.test");
+        var otherAccount = other.Account;
+        var otherClient = other.Client;
 
-        await PutAsync(user.Client, AlertAddress("newSuggestion"), new { isEnabled = false }, user.CsrfToken);
-        await PutAsync(user.Client, ChannelEndpoint, new { channel = "phone" }, user.CsrfToken);
+        await PutAsync(user.Client, AlertAddress("newSuggestion"), new { isEnabled = false });
+        await PutAsync(user.Client, ChannelEndpoint, new { channel = "phone" });
         var otherSettings = await ReadJsonAsync(await otherClient.GetAsync(SettingsEndpoint));
 
         Assert.True(IsEnabledIn(otherSettings, "newSuggestion"));
@@ -270,11 +248,11 @@ public class AlertSettingsEndpointTests
     public async Task ChannelThatNeverSavesAsksToRetry()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var channelBefore = user.Account.NotificationChannel;
         api.AccountRepository.ChannelChangeConflicts = DatabaseChangesSavingService.MaximumTries;
 
-        var response = await PutAsync(user.Client, ChannelEndpoint, new { channel = "phone" }, user.CsrfToken);
+        var response = await PutAsync(user.Client, ChannelEndpoint, new { channel = "phone" });
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Conflict, ErrorMessages.AccountChangedMeanwhile);
         Assert.Equal(channelBefore, user.Account.NotificationChannel);

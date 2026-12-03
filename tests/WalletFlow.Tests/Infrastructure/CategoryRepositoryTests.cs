@@ -22,7 +22,7 @@ public class CategoryRepositoryTests
     // Enregistre un compte confirmé avec ses 8 catégories par défaut, puis oublie les objets gardés en mémoire.
     private static async Task<User> SaveAccountWithCategoriesAsync(WalletFlowDatabaseContext databaseContext, string email)
     {
-        var account = await SaveConfirmedAccountAsync(databaseContext, email);
+        var account = await SaveProfileAsync(databaseContext, email);
         databaseContext.Categories.AddRange(DefaultCategories.CreateForUser(account.Id));
         await databaseContext.SaveChangesAsync();
         databaseContext.ChangeTracker.Clear();
@@ -144,7 +144,7 @@ public class CategoryRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await SaveConfirmedAccountAsync(databaseContext, "test-categories-index@exemple.test");
+        var account = await SaveProfileAsync(databaseContext, "test-categories-index@exemple.test");
         databaseContext.Categories.Add(new Category { Name = savedName, UserId = account.Id });
         await databaseContext.SaveChangesAsync();
         var repository = new CategoryRepository(databaseContext);

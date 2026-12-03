@@ -11,10 +11,10 @@ public static class BankTestRows
 {
     public static readonly DateTime Now = new DateTime(2026, 11, 12, 10, 0, 0, DateTimeKind.Utc);
 
-    // Enregistre un compte confirmé avec ses catégories par défaut.
+    // Enregistre un profil Keycloak avec ses catégories par défaut.
     public static async Task<User> SaveAccountAsync(WalletFlowDatabaseContext databaseContext, string email)
     {
-        var account = await SaveConfirmedAccountAsync(databaseContext, email);
+        var account = await SaveProfileAsync(databaseContext, email);
         databaseContext.Categories.AddRange(DefaultCategories.CreateForUser(account.Id));
         await databaseContext.SaveChangesAsync();
         databaseContext.ChangeTracker.Clear();

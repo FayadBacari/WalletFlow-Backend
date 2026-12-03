@@ -5,8 +5,8 @@ using System.Text.Json;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
-using static WalletFlow.Tests.EndToEnd.RealAccountSteps;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.EndToEnd.KeycloakJourneySteps;
 using static WalletFlow.Tests.EndToEnd.TestAccountCleanup;
 
 namespace WalletFlow.Tests.EndToEnd;
@@ -16,11 +16,10 @@ namespace WalletFlow.Tests.EndToEnd;
 [Collection(RealDatabaseCollection.Name)]
 public class ChartJourneyTests
 {
-    // Envoie cette requête avec le jeton anti-CSRF.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string address, object body, string csrfToken)
+    // Envoie cette requête avec le jeton de Keycloak du client.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string address, object body)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, address) { Content = JsonContent.Create(body) };
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
 
         return await client.SendAsync(request);
     }
@@ -36,16 +35,14 @@ public class ChartJourneyTests
     [Fact]
     public async Task UserSeesTheChartsOfTheirOperationsThroughTheRealApi()
     {
-        using var api = new ApiFactoryWithRealDatabase();
+        using var api = new ApiFactoryWithKeycloakTokens();
         var email = CreateUniqueEmail("parcours-graphiques");
-        var browser = CreateBrowser(api);
         var today = UsersCalendar.FindToday(DateTimeOffset.UtcNow);
         var monthStart = new DateOnly(today.Year, today.Month, 1);
 
         try
         {
-            await RegisterThenConfirmAsync(api, browser, email);
-            var csrfToken = await LogInThenGetCsrfTokenAsync(browser, email);
+            var browser = await CreateKeycloakUserAsync(api, email);
 
             // Quatre mois d'historique : la moyenne existe. Ce mois-ci, un remboursement réduit les courses.
             api.BankProvider.AddTransaction("stable-1", monthStart.AddMonths(-4), -1000, "CB CARREFOUR ANCIEN");
@@ -54,9 +51,9 @@ public class ChartJourneyTests
             api.BankProvider.AddTransaction("stable-1", monthStart, 1000, "REMBOURSEMENT CARREFOUR");
             api.BankProvider.AddTransaction("stable-1", monthStart, 250_000, "VIR SEPA SALAIRE");
             api.BankProvider.AddSession("code-1", new TestBankAccount("stable-1", "Compte courant", "EUR", 152_034));
-            await ReadSuccessAsync(await SendAsync(browser, "/api/bank-connections", new { bankName = FakeBankDataProvider.BankName }, csrfToken));
+            await ReadSuccessAsync(await SendAsync(browser, "/api/bank-connections", new { bankName = FakeBankDataProvider.BankName }));
             var state = api.BankProvider.AuthorizationRequests.Last().State;
-            await ReadSuccessAsync(await SendAsync(browser, "/api/bank-connections/finish", new { code = "code-1", state = state }, csrfToken));
+            await ReadSuccessAsync(await SendAsync(browser, "/api/bank-connections/finish", new { code = "code-1", state = state }));
             var currentMonth = "?from=" + monthStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "&to=" + today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
             // La répartition du mois en cours : les courses moins leur remboursement. Le salaire est un revenu.

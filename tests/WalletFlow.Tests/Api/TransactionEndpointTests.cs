@@ -9,8 +9,8 @@ using WalletFlow.Application.Transactions;
 using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -24,33 +24,28 @@ public class TransactionEndpointTests
     private const string FinishEndpoint = "/api/bank-connections/finish";
     private const string OtherUserEmail = "autre-utilisateur@exemple.test";
 
-    // Un utilisateur connecté : son navigateur, son jeton anti-CSRF et son compte.
-    private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account);
+    // Un utilisateur connecté par un jeton de Keycloak, comme l'application : son client et son compte.
+    private sealed record LoggedInUser(HttpClient Client, User Account);
 
-    // Ajoute un compte avec ses 8 catégories par défaut, puis le connecte dans un nouveau navigateur.
-    private static async Task<LoggedInUser> LogInAsync(ApiFactoryWithFakes api, string email = Email)
+    // Ajoute un compte avec ses 8 catégories par défaut, puis le connecte par un jeton de Keycloak.
+    private static LoggedInUser LogIn(ApiFactoryWithFakes api, string email = Email)
     {
-        var account = await AddAccountAsync(api, email);
+        var tokenUser = LogInWithToken(api, email);
+        var account = tokenUser.Account;
         api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(account.Id));
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client, email);
+        var client = tokenUser.Client;
 
-        return new LoggedInUser(client, csrfToken, account);
+        return new LoggedInUser(client, account);
     }
 
-    // Envoie cette requête, avec ce corps et ce jeton anti-CSRF si le test en donne.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body, string? csrfToken)
+    // Envoie cette requête, avec ce corps s'il y en a un.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body)
     {
         var request = new HttpRequestMessage(method, address);
 
         if (body != null)
         {
             request.Content = body is string json ? new StringContent(json, System.Text.Encoding.UTF8, "application/json") : JsonContent.Create(body);
-        }
-
-        if (csrfToken != null)
-        {
-            request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
         }
 
         return await client.SendAsync(request);
@@ -66,13 +61,13 @@ public class TransactionEndpointTests
             api.BankProvider.AddTransaction(stableId, today.AddDays(-operation.DaysAgo), operation.AmountInCents, operation.Label);
         }
 
-        var start = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }, user.CsrfToken);
+        var start = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName });
         Assert.Equal(HttpStatusCode.OK, start.StatusCode);
         var code = "code-" + Guid.NewGuid().ToString("N");
         api.BankProvider.AddSession(code, new TestBankAccount(stableId, "Compte courant", "EUR", 152_034));
 
         var state = api.BankProvider.AuthorizationRequests.Last().State;
-        var finish = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = code, state = state }, user.CsrfToken);
+        var finish = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = code, state = state });
         Assert.Equal(HttpStatusCode.OK, finish.StatusCode);
     }
 
@@ -88,7 +83,7 @@ public class TransactionEndpointTests
         return (await ReadJsonAsync(response)).GetProperty("errors").GetProperty(field)[0].GetString();
     }
 
-    // Cherche les opérations de ce navigateur, et renvoie les éléments trouvés.
+    // Cherche les opérations de ce client, et renvoie les éléments trouvés.
     private static async Task<List<JsonElement>> SearchAsync(HttpClient client, string query = "")
     {
         var response = await client.GetAsync(TransactionsEndpoint + query);
@@ -119,32 +114,9 @@ public class TransactionEndpointTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(TransactionsEndpoint)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(BalanceEndpoint)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,
-            (await SendAsync(client, HttpMethod.Put, TransactionsEndpoint + "/" + anyId + "/category", new { categoryId = anyId, applyToFutureTransactions = false }, null)).StatusCode);
+            (await SendAsync(client, HttpMethod.Put, TransactionsEndpoint + "/" + anyId + "/category", new { categoryId = anyId, applyToFutureTransactions = false })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,
-            (await SendAsync(client, HttpMethod.Put, TransactionsEndpoint + "/" + anyId + "/transfer", new { isInternalTransfer = true }, null)).StatusCode);
-    }
-
-    // SS §6 : sans le jeton anti-CSRF, aucune opération ne change.
-    [Fact]
-    public async Task WriteRoutesWithoutCsrfTokenChangeNothing()
-    {
-        using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
-        await ConnectAsync(api, user, "stable-1", (1, -4520, "CB CARREFOUR"));
-        var operationId = IdOf(await SearchAsync(user.Client), "CB CARREFOUR");
-        var leisure = CategoryOf(api, user, "Loisirs");
-
-        var category = await SendAsync(user.Client, HttpMethod.Put, TransactionsEndpoint + "/" + operationId + "/category",
-            new { categoryId = leisure.Id, applyToFutureTransactions = true }, null);
-        var transfer = await SendAsync(user.Client, HttpMethod.Put, TransactionsEndpoint + "/" + operationId + "/transfer",
-            new { isInternalTransfer = true }, null);
-
-        Assert.Equal(HttpStatusCode.BadRequest, category.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, transfer.StatusCode);
-        var operation = api.TransactionRepository.SavedTransactions.Single();
-        Assert.Equal(CategoryOf(api, user, "Alimentation").Id, operation.CategoryId);
-        Assert.False(operation.IsInternalTransfer);
-        Assert.Empty(api.TransactionRepository.SavedRules);
+            (await SendAsync(client, HttpMethod.Put, TransactionsEndpoint + "/" + anyId + "/transfer", new { isInternalTransfer = true })).StatusCode);
     }
 
     // GR Comptes : les opérations arrivent à la connexion, les plus récentes d'abord, avec le nom de leur compte et de leur
@@ -153,7 +125,7 @@ public class TransactionEndpointTests
     public async Task SearchGivesTheOperationsAsTheUserSeesThem()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         await ConnectAsync(api, user, "stable-1", (2, -4520, "CB CARREFOUR 02/11"), (1, 250_000, "VIR SALAIRE"));
 
         var response = await user.Client.GetAsync(TransactionsEndpoint);
@@ -177,7 +149,7 @@ public class TransactionEndpointTests
     public async Task SearchCriteriaComeFromTheAddress()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         await ConnectAsync(api, user, "stable-1", (3, -4520, "CB CARREFOUR"), (2, 4520, "REMBOURSEMENT"), (1, -1000, "CB SNCF"));
         var today = DateOnly.FromDateTime(api.Clock.GetUtcNow().UtcDateTime);
 
@@ -192,7 +164,7 @@ public class TransactionEndpointTests
     public async Task UnreadableSearchValuesAreRefusedInFrench()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var amount = await user.Client.GetAsync(TransactionsEndpoint + "?amountInCents=abc<script>");
         var date = await user.Client.GetAsync(TransactionsEndpoint + "?from=pas-une-date");
@@ -209,7 +181,7 @@ public class TransactionEndpointTests
     public async Task SearchCriteriaOutsideTheLimitsAreRefused()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var amount = await user.Client.GetAsync(TransactionsEndpoint + "?amountInCents=0");
         var dates = await user.Client.GetAsync(TransactionsEndpoint + "?from=2026-11-05&to=2026-11-01");
@@ -227,13 +199,13 @@ public class TransactionEndpointTests
     public async Task CategoryChangeAnswersTheChangedOperation()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         await ConnectAsync(api, user, "stable-1", (1, -4520, "CB CARREFOUR 02/11"));
         var operationId = IdOf(await SearchAsync(user.Client), "CB CARREFOUR 02/11");
         var leisure = CategoryOf(api, user, "Loisirs");
 
         var response = await SendAsync(user.Client, HttpMethod.Put, TransactionsEndpoint + "/" + operationId + "/category",
-            new { categoryId = leisure.Id, applyToFutureTransactions = true }, user.CsrfToken);
+            new { categoryId = leisure.Id, applyToFutureTransactions = true });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var operation = await ReadJsonAsync(response);
@@ -251,11 +223,11 @@ public class TransactionEndpointTests
     public async Task IncompleteCategoryRequestIsRefused(string json)
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         await ConnectAsync(api, user, "stable-1", (1, -4520, "CB CARREFOUR"));
         var operationId = IdOf(await SearchAsync(user.Client), "CB CARREFOUR");
 
-        var response = await SendAsync(user.Client, HttpMethod.Put, TransactionsEndpoint + "/" + operationId + "/category", json, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Put, TransactionsEndpoint + "/" + operationId + "/category", json);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(api.TransactionRepository.SavedRules);
@@ -267,19 +239,19 @@ public class TransactionEndpointTests
     public async Task OperationOrCategoryOfAnotherUserIsNotFound()
     {
         using var api = new ApiFactoryWithFakes();
-        var owner = await LogInAsync(api);
-        var stranger = await LogInAsync(api, OtherUserEmail);
+        var owner = LogIn(api);
+        var stranger = LogIn(api, OtherUserEmail);
         await ConnectAsync(api, owner, "stable-1", (1, -4520, "CB CARREFOUR"));
         await ConnectAsync(api, stranger, "stable-2", (1, -1000, "CB SNCF"));
         var ownerOperationId = IdOf(await SearchAsync(owner.Client), "CB CARREFOUR");
         var strangerLeisure = CategoryOf(api, stranger, "Loisirs");
 
         var otherOperation = await SendAsync(stranger.Client, HttpMethod.Put, TransactionsEndpoint + "/" + ownerOperationId + "/category",
-            new { categoryId = strangerLeisure.Id, applyToFutureTransactions = false }, stranger.CsrfToken);
+            new { categoryId = strangerLeisure.Id, applyToFutureTransactions = false });
         var otherCategory = await SendAsync(owner.Client, HttpMethod.Put, TransactionsEndpoint + "/" + ownerOperationId + "/category",
-            new { categoryId = strangerLeisure.Id, applyToFutureTransactions = false }, owner.CsrfToken);
+            new { categoryId = strangerLeisure.Id, applyToFutureTransactions = false });
         var otherTransfer = await SendAsync(stranger.Client, HttpMethod.Put, TransactionsEndpoint + "/" + ownerOperationId + "/transfer",
-            new { isInternalTransfer = true }, stranger.CsrfToken);
+            new { isInternalTransfer = true });
 
         Assert.Equal(HttpStatusCode.NotFound, otherOperation.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, otherCategory.StatusCode);
@@ -305,12 +277,12 @@ public class TransactionEndpointTests
     public async Task RuleForALabelWithoutLetterIsRefused()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         await ConnectAsync(api, user, "stable-1", (1, -4520, "12345"));
         var operationId = IdOf(await SearchAsync(user.Client), "12345");
 
         var response = await SendAsync(user.Client, HttpMethod.Put, TransactionsEndpoint + "/" + operationId + "/category",
-            new { categoryId = CategoryOf(api, user, "Loisirs").Id, applyToFutureTransactions = true }, user.CsrfToken);
+            new { categoryId = CategoryOf(api, user, "Loisirs").Id, applyToFutureTransactions = true });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(ErrorMessages.TransactionLabelWithoutLetter, await ReadFieldErrorAsync(response, "applyToFutureTransactions"));
@@ -321,19 +293,19 @@ public class TransactionEndpointTests
     public async Task TransferMarkAnswersTheMarkedOperation()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         await ConnectAsync(api, user, "stable-1", (1, -50_000, "VIR VERS LIVRET"));
         var address = TransactionsEndpoint + "/" + IdOf(await SearchAsync(user.Client), "VIR VERS LIVRET") + "/transfer";
 
-        var marked = await SendAsync(user.Client, HttpMethod.Put, address, new { isInternalTransfer = true }, user.CsrfToken);
+        var marked = await SendAsync(user.Client, HttpMethod.Put, address, new { isInternalTransfer = true });
         Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
         Assert.True((await ReadJsonAsync(marked)).GetProperty("isInternalTransfer").GetBoolean());
 
-        var empty = await SendAsync(user.Client, HttpMethod.Put, address, "{}", user.CsrfToken);
+        var empty = await SendAsync(user.Client, HttpMethod.Put, address, "{}");
         Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
         Assert.True(api.TransactionRepository.SavedTransactions.Single().IsInternalTransfer);
 
-        var unmarked = await SendAsync(user.Client, HttpMethod.Put, address, new { isInternalTransfer = false }, user.CsrfToken);
+        var unmarked = await SendAsync(user.Client, HttpMethod.Put, address, new { isInternalTransfer = false });
         Assert.False((await ReadJsonAsync(unmarked)).GetProperty("isInternalTransfer").GetBoolean());
     }
 
@@ -342,8 +314,8 @@ public class TransactionEndpointTests
     public async Task BalanceGivesTheTotalOfEveryAccount()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
-        var stranger = await LogInAsync(api, OtherUserEmail);
+        var user = LogIn(api);
+        var stranger = LogIn(api, OtherUserEmail);
         await ConnectAsync(api, user, "stable-1");
         await ConnectAsync(api, user, "stable-2");
         await ConnectAsync(api, stranger, "stable-3");
@@ -375,16 +347,16 @@ public class TransactionEndpointTests
     public async Task ChangesThatNeverSaveAskToRetry()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         await ConnectAsync(api, user, "stable-1", (2, -4520, "CB CARREFOUR"));
         var operationId = IdOf(await SearchAsync(user.Client), "CB CARREFOUR");
         var leisure = CategoryOf(api, user, "Loisirs");
         api.TransactionRepository.Conflicts = DatabaseChangesSavingService.MaximumTries * 2;
 
         var category = await SendAsync(user.Client, HttpMethod.Put, TransactionsEndpoint + "/" + operationId + "/category",
-            new { categoryId = leisure.Id, applyToFutureTransactions = false }, user.CsrfToken);
+            new { categoryId = leisure.Id, applyToFutureTransactions = false });
         var transfer = await SendAsync(user.Client, HttpMethod.Put, TransactionsEndpoint + "/" + operationId + "/transfer",
-            new { isInternalTransfer = true }, user.CsrfToken);
+            new { isInternalTransfer = true });
 
         await AssertProblemTitleAsync(category, HttpStatusCode.Conflict, ErrorMessages.TransactionsChangedMeanwhile);
         await AssertProblemTitleAsync(transfer, HttpStatusCode.Conflict, ErrorMessages.TransactionsChangedMeanwhile);

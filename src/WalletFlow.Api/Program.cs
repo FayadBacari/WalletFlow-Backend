@@ -67,22 +67,8 @@ builder.Logging.AddJsonConsole(options =>
 // L'horloge de l'application : les tests peuvent la remplacer pour vérifier les durées sans attendre.
 builder.Services.AddSingleton(TimeProvider.System);
 
-// Chaque réponse de la connexion et de l'inscription dure au moins ce temps : en dessous, son temps de réponse ne révèle pas si un
-// compte utilise l'adresse (SS §2). Voir MinimumAnswerDurationFilter pour l'inscription, dont l'e-mail dépasse souvent ce temps.
-// Le réglage est lu au démarrage : une valeur illisible empêche l'API de démarrer.
-var minimumDuration = MinimumAnswerDurationFilter.ReadMinimumDuration(builder.Configuration);
-builder.Services.AddSingleton(serviceProvider =>
-    new MinimumAnswerDurationFilter(minimumDuration, serviceProvider.GetRequiredService<TimeProvider>()));
-
-// Hachage des mots de passe, création des jetons et limites par adresse e-mail (SS §2 et §6). Le nombre de calculs Argon2id à
-// la fois se règle selon le serveur (voir ArgonConfiguration).
-builder.Services.AddWalletFlowSecurityTools(ArgonConfiguration.ReadConcurrentComputations(builder.Configuration));
-
-// Les clés qui chiffrent les secrets de double authentification viennent des secrets, jamais du code ni de Git (SS §2 et §7).
-// Sans clé actuelle, aucun compte avec double authentification ne pourrait utiliser son application : l'API refuse donc de
-// démarrer. Les anciennes clés ne servent plus qu'à déchiffrer, le temps que la tâche quotidienne rechiffre tout.
-var totpEncryption = TotpEncryptionSettings.Read(builder.Configuration);
-builder.Services.AddTotpSecretEncryption(totpEncryption.CurrentKeyId, totpEncryption.CurrentKey, totpEncryption.PreviousKeys);
+// Création des jetons des liens envoyés par e-mail (SS §2).
+builder.Services.AddWalletFlowSecurityTools();
 
 // File des e-mails préparés en arrière-plan : le temps de réponse des routes ne révèle aucun compte (SS §2).
 builder.Services.AddEmailQueue();
@@ -174,45 +160,44 @@ builder.Services.AddWalletFlowRateLimiting();
 var reverseProxy = ReverseProxyConfiguration.Read(builder.Configuration);
 builder.Services.Configure<ForwardedHeadersOptions>(reverseProxy.Apply);
 
-// L'utilisateur est reconnu par son cookie de session, gardée côté serveur (SS §3).
-builder.Services
-    .AddAuthentication(UserSessionAuthenticationHandler.SchemeName)
-    .AddScheme<AuthenticationSchemeOptions, UserSessionAuthenticationHandler>(UserSessionAuthenticationHandler.SchemeName, null);
-builder.Services.AddAuthorization();
+// L'utilisateur n'est reconnu que par un jeton de Keycloak (SS §3) : l'API n'a ni cookie ni session. Sans « Keycloak:Issuer »,
+// tout jeton est refusé, et seules les routes publiques répondent (voir WalletFlowAuthentication).
+var keycloakSettings = KeycloakSettings.Read(builder.Configuration, builder.Environment.IsDevelopment());
+builder.Services.AddWalletFlowAuthentication(keycloakSettings);
 
-// Les clés qui signent le jeton anti-CSRF survivent aux redéploiements : hors du développement, elles sont gardées dans le dossier
-// du réglage « DataProtection:KeysFolder », chiffrées avec le certificat de « DataProtection:CertificatePath » et sa clé privée.
-// Sans eux, l'API refuse de démarrer (SS §6 et §7).
-var keysFolder = DataProtectionConfiguration.ReadKeysFolder(builder.Configuration, builder.Environment.IsDevelopment());
-var keysCertificate = DataProtectionConfiguration.ReadCertificate(builder.Configuration, builder.Environment.IsDevelopment());
-builder.Services.AddWalletFlowDataProtection(keysFolder, keysCertificate);
+// L'API d'administration de Keycloak, avec le compte de service de l'API : effacement, sessions, blocage, double
+// authentification et comptes non confirmés (GR Suppression, GR Admin). Sans son secret, chaque appel est refusé.
+if (keycloakSettings?.AdminClientSecret != null)
+{
+    builder.Services.AddKeycloakAccounts(keycloakSettings.Issuer, keycloakSettings.AdminClientId, keycloakSettings.AdminClientSecret);
+}
+else
+{
+    builder.Services.AddKeycloakAccountsNotConfigured();
+}
+builder.Services.AddAuthorization();
 
 // Points de santé pour l'hébergeur : l'API tourne, et la base répond (SS §11). Avec « HealthPort », ils ne répondent que sur ce
 // port, que le proxy ne publie pas (voir HealthPortMiddleware).
 builder.Services.AddWalletFlowHealthChecks();
 var healthPort = HealthConfiguration.ReadHealthPort(builder.Configuration);
 
-// Jeton anti-CSRF fourni par ASP.NET Core (SS §6).
-builder.Services.AddAntiforgery(AntiforgeryConfiguration.ApplyOptions);
-
 // Les contrôleurs reçoivent les requêtes HTTP et appellent la couche Application.
 // Une requête refusée reçoit toujours le même format d'erreur, sans aucun nom interne du code (SS §10).
-// AddControllersWithViews plutôt que AddControllers : le filtre anti-CSRF d'ASP.NET Core en fait partie. L'API n'a aucune vue.
 builder.Services
-    .AddControllersWithViews(options =>
+    .AddControllers(options =>
     {
-        // Toute route demande une session et le jeton anti-CSRF, même si on oublie de le demander :
-        // une route publique doit le dire avec [AllowAnonymous] et [IgnoreAntiforgeryToken] (SS §4 et §6).
+        // Toute route demande un jeton de Keycloak, même si on oublie de le demander : une route publique doit le dire avec
+        // [AllowAnonymous] (SS §4).
         // Chaque contrôleur le redit aussi, avec [Authorize] ou [AllowAnonymous] : CodeQL ne voit pas cette règle commune.
+        // Un compte Keycloak sans profil n'atteint que la création du profil (voir ProfileRequiredFilter), et sans installation
+        // enregistrée, que l'enregistrement de son installation (voir InstallationRequiredFilter).
         options.Filters.Add(new AuthorizeFilter());
-        options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());
+        options.Filters.Add<ProfileRequiredFilter>(ProfileRequiredFilter.OrderOfProfileCheck);
+        options.Filters.Add<InstallationRequiredFilter>(InstallationRequiredFilter.OrderAfterProfileCheck);
 
-        // Le refus d'un jeton anti-CSRF absent ou faux dit au site d'en demander un nouveau. Le filtre est ajouté lui-même, et non
-        // par son type : ASP.NET Core ne lirait pas son rang, qui doit passer avant celui des erreurs sans raison.
-        options.Filters.Add(new CsrfRefusalFilter());
-
-        // Un calcul coûteux refusé parce que le serveur est saturé répond « serveur occupé » (503), dans tous les environnements.
-        options.Filters.Add<ServerBusyExceptionFilter>();
+        // Une panne de Keycloak répond « service indisponible » (503), jamais comme une panne de l'API.
+        options.Filters.Add<KeycloakUnavailableExceptionFilter>();
 
         // Une valeur illisible dans l'adresse, comme « amountInCents=abc », reçoit un message en français
         // qui ne recopie jamais ce que le visiteur a écrit (SS §10).
@@ -277,6 +262,14 @@ if (app.Services.GetRequiredService<IEmailSender>() is EmailSenderNotConfigured)
         + SmtpConfiguration.SectionName + ":… » du serveur SMTP, au lieu d'écrire les e-mails sur le disque.");
 }
 
+// Sans Keycloak configuré, le journal technique le dit dès le démarrage : tout jeton sera refusé.
+if (keycloakSettings == null)
+{
+    app.Logger.LogWarning(
+        "Keycloak n'est pas configuré : les jetons sont refusés, seules les routes publiques répondent. Ajoute « "
+        + KeycloakSettings.IssuerSetting + " » pour les accepter.");
+}
+
 // En développement, sans application Enable Banking configurée, le journal technique le dit dès le démarrage.
 if (bankProviderSettings == null)
 {
@@ -316,9 +309,9 @@ app.UseMiddleware<HttpsOnlyMiddleware>();
 // Applique la limite globale de débit (SS §6), en mémoire, avant toute lecture de la base.
 app.UseRateLimiter();
 
-// Applique la limite de la route par adresse IP, en base (voir RouteLimitMiddleware), avant toute lecture de la session. Puis
-// reconnaît l'utilisateur à partir de son cookie, applique la limite de la route par utilisateur, et le contrôle d'accès
-// (SS §3, §4 et §6).
+// Applique la limite de la route par adresse IP, en base (voir RouteLimitMiddleware), avant toute vérification du jeton. Puis
+// reconnaît l'utilisateur à partir de son jeton de Keycloak, applique la limite de la route par utilisateur, et le contrôle
+// d'accès (SS §3, §4 et §6).
 app.UseMiddleware<RouteLimitMiddleware>(false);
 app.UseAuthentication();
 app.UseMiddleware<RouteLimitMiddleware>(true);
@@ -327,7 +320,7 @@ app.UseAuthorization();
 // Relie chaque route à son contrôleur.
 app.MapControllers();
 
-// Relie les points de santé, ouverts sans session : /health/live et /health/ready.
+// Relie les points de santé, ouverts sans jeton : /health/live et /health/ready.
 app.MapWalletFlowHealthChecks();
 
 await app.RunAsync();

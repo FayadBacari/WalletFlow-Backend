@@ -10,28 +10,14 @@ public enum AccountState
     BeingDeleted   // en_suppression
 }
 
-// Déduit l'état d'un compte (DD §11). Une demande de suppression passe avant tout : le compte est alors inaccessible (GR Suppression).
-// Un compte non confirmé n'est jamais bloqué (SS §2).
+// Déduit l'état d'un profil (DD §11) d'après la base : une demande de suppression passe avant tout, le compte est alors
+// inaccessible (GR Suppression). Le blocage se lit chez Keycloak (voir AdminAccountView). Un profil n'est jamais « non confirmé » :
+// Keycloak confirme l'adresse avant sa création ; cet état ne sert qu'aux inscriptions Keycloak sans profil des statistiques.
 public static class AccountStateRules
 {
-    // Donne l'état du compte à ce moment.
-    public static AccountState FindState(User account, DateTime now)
+    // Donne l'état du profil.
+    public static AccountState FindState(User account)
     {
-        if (account.DeletionRequestedAt != null)
-        {
-            return AccountState.BeingDeleted;
-        }
-
-        if (!account.IsEmailConfirmed)
-        {
-            return AccountState.NotConfirmed;
-        }
-
-        if (account.IsLockedAt(now))
-        {
-            return AccountState.Locked;
-        }
-
-        return AccountState.Active;
+        return account.DeletionRequestedAt != null ? AccountState.BeingDeleted : AccountState.Active;
     }
 }

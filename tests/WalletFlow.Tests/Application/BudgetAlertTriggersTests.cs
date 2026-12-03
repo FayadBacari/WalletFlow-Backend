@@ -29,12 +29,23 @@ public class BudgetAlertTriggersTests
         return services.Alerts.AlertsOf(services.UserId).Where(alert => alert.Kind == AlertKind.BudgetReached).ToList();
     }
 
+    // Donne un libellé qu'aucune règle ne reconnaît, différent à chaque appel : il finit par un seul mot de 32 lettres, le GUID
+    // dont chaque chiffre devient une lettre de g à p. Les chiffres d'un GUID brut séparaient ses lettres en mots courts
+    // (« 3edf9 » donne « EDF ») : environ une fois sur 200, une règle commune comme « EDF » ou « CAF » classait l'opération hors de
+    // « Autres », et le test échouait sans raison.
+    private static string LabelWithoutRule()
+    {
+        var letters = Guid.NewGuid().ToString("N").Select(character => char.IsAsciiDigit(character) ? (char)('g' + (character - '0')) : character);
+
+        return "OPERATION SANS REGLE " + new string(letters.ToArray());
+    }
+
     // Connecte la banque des tests avec un compte, en lui donnant d'abord ces opérations.
     private async Task<BankConnection> ConnectWithTransactionsAsync(string stableId, params (DateOnly Date, long AmountInCents)[] transactions)
     {
         foreach (var transaction in transactions)
         {
-            services.Provider.AddTransaction(stableId, transaction.Date, transaction.AmountInCents, "OPERATION SANS REGLE " + Guid.NewGuid().ToString("N"));
+            services.Provider.AddTransaction(stableId, transaction.Date, transaction.AmountInCents, LabelWithoutRule());
         }
 
         return await services.ConnectAsync(new TestBankAccount(stableId, "Compte courant", "EUR", 100_000));

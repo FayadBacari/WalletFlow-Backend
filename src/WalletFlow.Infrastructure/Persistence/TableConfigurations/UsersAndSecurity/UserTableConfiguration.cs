@@ -22,37 +22,33 @@ public class UserTableConfiguration : IEntityTypeConfiguration<User>
         builder.Property(nameof(User.LastName)).HasColumnName("nom_utilisateur");
         builder.Property(nameof(User.FirstName)).HasColumnName("prenom_utilisateur");
         // L'application n'a pas le droit d'écrire le rôle (MPD, section 8 du script) : il ne s'attribue que depuis le serveur (SS §8).
-        // À l'inscription, EF Core ne l'envoie donc pas, et la base met sa valeur par défaut, utilisateur.
+        // À la création du profil, EF Core ne l'envoie donc pas, et la base met sa valeur par défaut, utilisateur.
         // Toute modification du rôle par le code est refusée par EF Core avant même d'atteindre la base.
         builder.Property(nameof(User.Role)).HasColumnName("role_utilisateur")
             .HasConversion(UserRoleDatabaseCodes.Table.Converter)
             .ValueGeneratedOnAdd()
             .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
-        builder.Property(nameof(User.IsTwoFactorEnabled)).HasColumnName("double_auth_activee");
         builder.Property(nameof(User.NotificationChannel)).HasColumnName("canal_notification")
             .HasConversion(NotificationChannelDatabaseCodes.Table.Converter);
-        builder.Property(nameof(User.LockoutCount)).HasColumnName("nb_blocages");
         builder.Property(nameof(User.DeletionRequestedAt)).HasColumnName("date_demande_suppression");
-        builder.Property(nameof(User.IsEmailConfirmed)).HasColumnName("email_confirme");
-        builder.Property(nameof(User.PasswordHash)).HasColumnName("mot_de_passe_hash");
-        builder.Property(nameof(User.EncryptedTotpSecret)).HasColumnName("secret_totp_chiffre");
-        builder.Property(nameof(User.FailedLoginAttemptCount)).HasColumnName("nb_tentatives_echouees");
-        builder.Property(nameof(User.LockoutEndsAt)).HasColumnName("date_fin_blocage");
         // L'application peut modifier le repère des suggestions, mais pas l'écrire à l'inscription (droits de walletflow_app,
-        // section 8 du script) : EF Core ne l'envoie donc pas à la création du compte, où il reste vide.
+        // section 8 du script) : EF Core ne l'envoie donc pas à la création du profil, où il reste vide.
         builder.Property(nameof(User.LastSuggestionMonth)).HasColumnName("dernier_mois_suggestions")
-            .Metadata.SetBeforeSaveBehavior(PropertySaveBehavior.Ignore);
-        // De même pour le pas du dernier code de l'application : un compte qui s'inscrit n'a pas encore de double authentification.
-        builder.Property(nameof(User.LastAuthenticatorStep)).HasColumnName("dernier_pas_totp")
             .Metadata.SetBeforeSaveBehavior(PropertySaveBehavior.Ignore);
         builder.Property(nameof(User.TermsVersion)).HasColumnName("version_cgu_acceptee");
         builder.Property(nameof(User.TermsAcceptedAt)).HasColumnName("date_acceptation_cgu");
+        // L'application écrit l'identifiant Keycloak à la création du profil, mais n'a pas le droit de le changer (section 8 du
+        // script) : toute modification par le code est refusée par EF Core avant même d'atteindre la base.
+        builder.Property(nameof(User.KeycloakSubject)).HasColumnName("sujet_keycloak")
+            .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
+        // Un profil naît sans alerte de code de secours : l'application peut la modifier, mais pas l'écrire à la création.
+        builder.Property(nameof(User.LastBackupCodeAlertAt)).HasColumnName("date_alerte_code_secours")
+            .Metadata.SetBeforeSaveBehavior(PropertySaveBehavior.Ignore);
 
         // Toute écriture du compte vérifie que personne ne l'a changé depuis sa lecture, quelle que soit la colonne. Par exemple :
-        // - une nouvelle inscription ne remplace pas le mot de passe d'un compte confirmé au même instant ;
-        // - une connexion en cours avec l'ancien mot de passe ne s'enregistre pas après une récupération ;
-        // - une connexion sans code ne s'enregistre pas si la double authentification vient d'être activée ;
-        // - 100 connexions simultanées ne lisent pas toutes « 0 essai » pour écrire toutes « 1 essai ».
+        // - l'effacement ne s'enregistre pas si une connexion vient d'annuler la demande de suppression ;
+        // - deux changements simultanés du canal des alertes ne s'écrasent pas l'un l'autre ;
+        // - le lien du support ne part pas pour un compte qu'une autre requête vient de changer.
         RowVersionConfiguration.AddRowVersion(builder);
     }
 }

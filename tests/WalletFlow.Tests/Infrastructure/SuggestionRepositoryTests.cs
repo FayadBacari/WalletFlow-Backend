@@ -99,8 +99,8 @@ public class SuggestionRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var user = await SaveConfirmedAccountAsync(databaseContext, "test-suggestions-acces@exemple.test");
-        var otherUser = await SaveConfirmedAccountAsync(databaseContext, "test-suggestions-acces-autre@exemple.test");
+        var user = await SaveProfileAsync(databaseContext, "test-suggestions-acces@exemple.test");
+        var otherUser = await SaveProfileAsync(databaseContext, "test-suggestions-acces-autre@exemple.test");
         var own = CreateSuggestion(user.Id);
         var ofOther = CreateSuggestion(otherUser.Id);
         await SaveSuggestionsAsync(databaseContext, own, ofOther);
@@ -120,7 +120,7 @@ public class SuggestionRepositoryTests
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
         var user = await SaveAccountAsync(databaseContext, "test-strategies-economies@exemple.test");
-        var otherUser = await SaveConfirmedAccountAsync(databaseContext, "test-strategies-economies-autre@exemple.test");
+        var otherUser = await SaveProfileAsync(databaseContext, "test-strategies-economies-autre@exemple.test");
         var leisure = await ReadCategoryAsync(databaseContext, user.Id, "Loisirs");
         var accepted = CreateSuggestion(user.Id, status: SuggestionStatus.Accepted);
         var overrun = CreateSuggestion(user.Id, SuggestionRule.CategoryOverrun, leisure.Id, SuggestionStatus.Accepted);
@@ -152,7 +152,7 @@ public class SuggestionRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var user = await SaveConfirmedAccountAsync(databaseContext, "test-strategies-effacement@exemple.test");
+        var user = await SaveProfileAsync(databaseContext, "test-strategies-effacement@exemple.test");
         var accepted = CreateSuggestion(user.Id, status: SuggestionStatus.Accepted);
         await SaveSuggestionsAsync(databaseContext, accepted);
         databaseContext.RealizedSavings.Add(new RealizedSaving { SuggestionId = accepted.Id, Month = October.AddMonths(1), AmountInCents = 2_500 });
@@ -173,7 +173,7 @@ public class SuggestionRepositoryTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var user = await SaveConfirmedAccountAsync(databaseContext, "test-strategies-mesure@exemple.test");
+        var user = await SaveProfileAsync(databaseContext, "test-strategies-mesure@exemple.test");
         var measured = CreateSuggestion(user.Id, status: SuggestionStatus.Accepted);
         var deleted = new SavingsSuggestion
         {
@@ -215,8 +215,8 @@ public class SuggestionRepositoryTests
         var user = new User
         {
             Email = "test-suggestions-repere@exemple.test",
-            PasswordHash = "empreinte-de-test",
-            LastSuggestionMonth = October
+            LastSuggestionMonth = October,
+            KeycloakSubject = Guid.NewGuid()
         };
         databaseContext.Users.Add(user);
         await databaseContext.SaveChangesAsync();
@@ -343,20 +343,19 @@ public class SuggestionRepositoryTests
         Assert.Equal(3_000, (await list.ListAsync(user.Id)).SavedInCents);
     }
 
-    // La tâche de fond trouve les comptes confirmés, hors suppression, qui ont au moins une opération et dont le mois attend
+    // La tâche de fond trouve les comptes hors suppression qui ont au moins une opération et dont le mois attend
     // son calcul, dans l'ordre de leur uuid, à partir de celui qui suit le dernier lu. La base compare les uuid elle-même.
     [Fact]
     public async Task UsersToCalculateAreFoundInUuidOrderAfterTheLastOneRead()
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var first = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-1@exemple.test", true);
-        var second = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-2@exemple.test", true);
-        var unconfirmed = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-3@exemple.test", false);
-        var calculated = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-4@exemple.test", true);
+        var first = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-1@exemple.test");
+        var second = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-2@exemple.test");
+        var calculated = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-4@exemple.test");
         await databaseContext.Users.Where(row => row.Id == calculated.Id)
             .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.LastSuggestionMonth, October));
-        var deleting = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-6@exemple.test", true);
+        var deleting = await SaveUserWithTransactionAsync(databaseContext, "test-suggestions-tache-6@exemple.test");
         await databaseContext.Users.Where(row => row.Id == deleting.Id)
             .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.DeletionRequestedAt, Now));
         var withoutTransaction = await SaveAccountAsync(databaseContext, "test-suggestions-tache-5@exemple.test");
@@ -370,7 +369,6 @@ public class SuggestionRepositoryTests
         var nextMonth = await repository.FindUsersToCalculateAsync(October.AddMonths(1), null, 100_000);
 
         Assert.Equal(ordered, dueUsers.Where(ordered.Contains).ToList());
-        Assert.DoesNotContain(unconfirmed.Id, dueUsers);
         Assert.DoesNotContain(calculated.Id, dueUsers);
         Assert.DoesNotContain(withoutTransaction.Id, dueUsers);
         Assert.DoesNotContain(deleting.Id, dueUsers);
@@ -381,16 +379,10 @@ public class SuggestionRepositoryTests
         Assert.Equal(dueUsers.OrderBy(id => id.ToString(), StringComparer.Ordinal).ToList(), dueUsers);
     }
 
-    // Enregistre un compte, confirmé ou non, avec une connexion et une opération d'octobre.
-    private static async Task<User> SaveUserWithTransactionAsync(WalletFlowDatabaseContext databaseContext, string email, bool isEmailConfirmed)
+    // Enregistre un compte avec une connexion et une opération d'octobre.
+    private static async Task<User> SaveUserWithTransactionAsync(WalletFlowDatabaseContext databaseContext, string email)
     {
         var user = await SaveAccountAsync(databaseContext, email);
-
-        if (!isEmailConfirmed)
-        {
-            await databaseContext.Users.Where(row => row.Id == user.Id)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.IsEmailConfirmed, false));
-        }
 
         var (_, account) = await SaveConnectionAsync(databaseContext, user.Id, "compte-" + Guid.NewGuid().ToString("N"));
         var food = await ReadCategoryAsync(databaseContext, user.Id, "Alimentation");

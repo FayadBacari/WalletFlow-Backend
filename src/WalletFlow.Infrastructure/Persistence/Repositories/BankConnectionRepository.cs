@@ -5,7 +5,7 @@ using WalletFlow.Domain.AccountsAndCategories;
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
 // Lit et écrit les connexions bancaires et leurs comptes dans la base PostgreSQL.
-// Les recherches d'un utilisateur filtrent sur l'utilisateur de la session (SS §4).
+// Les recherches d'un utilisateur filtrent sur l'utilisateur de la requête (SS §4).
 // Les objets lus ici sont suivis par EF Core : l'unité de travail enregistre ce que leurs règles ont changé (voir IDatabaseUnitOfWork).
 public class BankConnectionRepository : IBankConnectionRepository
 {

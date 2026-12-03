@@ -3,7 +3,7 @@ using WalletFlow.Domain.AccountsAndCategories;
 namespace WalletFlow.Application.BankConnections;
 
 // Accès aux connexions bancaires et à leurs comptes. Implémenté dans la couche Infrastructure.
-// Les recherches d'un utilisateur reçoivent l'utilisateur de la session : la connexion d'un autre n'est jamais trouvée (SS §4).
+// Les recherches d'un utilisateur reçoivent l'utilisateur de la requête : la connexion d'un autre n'est jamais trouvée (SS §4).
 // Les objets lus sont suivis, et les méthodes « Prepare… » n'écrivent rien (voir IDatabaseUnitOfWork).
 public interface IBankConnectionRepository
 {

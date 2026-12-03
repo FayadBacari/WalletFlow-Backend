@@ -50,16 +50,16 @@ Les données sont regroupées par domaine. Chaque groupe correspond à une entit
 
 ## 2. Vue d'ensemble
 
-| Section | Domaine                           | Entité pressentie                                                                                                                                     |
-|---------|-----------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 3       | Utilisateur                       | UTILISATEUR                                                                                                                                           |
-| 4       | Sécurité du compte                | CODE_SECOURS, JETON, APPAREIL, SESSION, EVENEMENT_SECURITE, CONNEXION_ATTENTE, SECRET_ATTENTE, AUTORISATION_ATTENTE, ESSAI_LIMITE, VERROU_UTILISATEUR |
-| 5       | Comptes bancaires et transactions | CONNEXION_BANCAIRE, COMPTE_BANCAIRE, TRANSACTION                                                                                                      |
-| 6       | Catégories et classement          | CATEGORIE, REGLE_CLASSEMENT                                                                                                                           |
-| 7       | Économies réalisées               | ECONOMIE_REALISEE                                                                                                                                     |
-| 8       | Stratégies d'économies            | SUGGESTION                                                                                                                                            |
-| 9       | Notifications                     | TYPE_ALERTE, ALERTE, DEMANDE_EMAIL                                                                                                                    |
-| 10      | Support                           | DEMANDE_SUPPORT, REPONSE_SUPPORT                                                                                                                      |
+| Section | Domaine                           | Entité pressentie                                                                           |
+|---------|-----------------------------------|---------------------------------------------------------------------------------------------|
+| 3       | Utilisateur                       | UTILISATEUR                                                                                 |
+| 4       | Sécurité du compte                | JETON, APPAREIL, EVENEMENT_SECURITE, AUTORISATION_ATTENTE, ESSAI_LIMITE, VERROU_UTILISATEUR |
+| 5       | Comptes bancaires et transactions | CONNEXION_BANCAIRE, COMPTE_BANCAIRE, TRANSACTION                                            |
+| 6       | Catégories et classement          | CATEGORIE, REGLE_CLASSEMENT                                                                 |
+| 7       | Économies réalisées               | ECONOMIE_REALISEE                                                                           |
+| 8       | Stratégies d'économies            | SUGGESTION                                                                                  |
+| 9       | Notifications                     | TYPE_ALERTE, ALERTE, DEMANDE_EMAIL                                                          |
+| 10      | Support                           | DEMANDE_SUPPORT, REPONSE_SUPPORT                                                            |
 
 Les sections 11 à 13 complètent le dictionnaire : données calculées, paramètres et données volontairement non collectées.
 
@@ -70,63 +70,37 @@ Les sections 11 à 13 complètent le dictionnaire : données calculées, paramè
 |--------------------------|-----------------------------------|------|--------|--------|-----------------|
 | id_utilisateur           | Identifiant de l'utilisateur      | AN   | 36     | Oui    | SS §4           |
 | email_utilisateur        | Adresse e-mail de connexion       | AN   | 254    | Oui    | GR Auth, SS §5  |
-| mot_de_passe_hash        | Empreinte du mot de passe         | AN   | 255    | Oui    | GR Auth, SS §2  |
 | nom_utilisateur          | Nom de famille                    | AN   | 50     | Non    | GR Perso        |
 | prenom_utilisateur       | Prénom                            | AN   | 50     | Non    | GR Perso        |
 | role_utilisateur         | Rôle                              | AN   | 20     | Oui    | GR Cadre, SS §8 |
-| email_confirme           | Adresse e-mail confirmée          | B    | —      | Oui    | GR Auth         |
-| double_auth_activee      | Double authentification activée   | B    | —      | Oui    | GR Auth, SS §2  |
-| secret_totp_chiffre      | Secret de double authentification | AN   | 255    | Non    | SS §2, §7       |
 | canal_notification       | Canal de réception des alertes    | AN   | 10     | Oui    | GR Notif        |
-| nb_tentatives_echouees   | Tentatives de connexion échouées  | N    | 1      | Oui    | GR Auth, SS §2  |
-| nb_blocages              | Nombre de blocages successifs     | N    | 1      | Oui    | GR Auth         |
-| date_fin_blocage         | Fin du blocage en cours           | DH   | —      | Non    | GR Auth         |
 | date_demande_suppression | Date de la demande de suppression | DH   | —      | Non    | GR Suppression  |
 | dernier_mois_suggestions | Mois des dernières stratégies     | D    | —      | Non    | GR Stratégies   |
-| dernier_pas_totp         | Pas du dernier code accepté       | N    | 19     | Non    | SS §2           |
 | version_cgu_acceptee     | Version des CGU acceptées         | AN   | 20     | Non    | CGU §1          |
 | date_acceptation_cgu     | Date de l'acceptation des CGU     | DH   | —      | Non    | CGU §1          |
+| sujet_keycloak           | Identifiant du compte Keycloak    | AN   | 36     | Oui    | GR Auth, SS §3  |
+| date_alerte_code_secours | Dernier code de secours signalé   | DH   | —      | Non    | GR Notif        |
 
 **Contraintes**
 
 - `id_utilisateur` : UUID, unique.
-- `email_utilisateur` : unique, format valide, enregistrée en minuscules. Format valide : 254 caractères au plus ; avant le @, 1 à 64 lettres et chiffres sans accent ou signes `.`, `_`, `+`, `-`, `'`, sans point au début, à la fin ni en double ; après le @, au moins deux parties séparées par un point, chacune de 1 à 63 lettres, chiffres ou tirets, sans tiret au début ni à la fin ; la dernière partie a au moins 2 caractères et commence par une lettre.
-- `mot_de_passe_hash` : hachage Argon2id (ou bcrypt), jamais en clair. Le mot de passe saisi, normalisé en Unicode NFC, fait 12 à 128 caractères, avec une majuscule, une minuscule, un chiffre et un caractère spécial, sans caractère invisible.
+- `email_utilisateur` : copie de l'adresse que Keycloak a confirmée, format valide, enregistrée en minuscules, mise à jour par chaque jeton et chaque nuit (D9) : deux profils peuvent la porter un moment, quand deux comptes l'échangent. Format valide : 254 caractères au plus ; avant le @, 1 à 64 lettres et chiffres sans accent ou signes `.`, `_`, `+`, `-`, `'`, sans point au début, à la fin ni en double ; après le @, au moins deux parties séparées par un point, chacune de 1 à 63 lettres, chiffres ou tirets, sans tiret au début ni à la fin ; la dernière partie a au moins 2 caractères et commence par une lettre.
 - `nom_utilisateur` : 1 à 50 caractères, sans caractère invisible. Vide si l'utilisateur l'efface.
 - `prenom_utilisateur` : 1 à 50 caractères, sans caractère invisible. Vide si l'utilisateur l'efface.
 - `role_utilisateur` : `utilisateur` ou `administrateur`, `utilisateur` par défaut. Le rôle `administrateur` ne s'attribue que depuis le serveur, jamais depuis l'application.
-- `email_confirme` : faux par défaut. Le compte n'est actif que si cette valeur est vraie. Tant qu'elle est fausse, une nouvelle inscription remplace le mot de passe et le lien, et le compte est effacé une fois son lien expiré. Un compte dont le lien attend encore dans la file d'e-mails (§9.4) n'a pas encore reçu son lien : il reste ; si ce lien n'a jamais pu partir, le compte est effacé après le dernier essai.
-- `double_auth_activee` : faux par défaut. Si vrai, l'utilisateur se connecte aussi avec un code de son application d'authentification ou un code de secours.
-- `secret_totp_chiffre` : chiffré individuellement. Rempli seulement si la double authentification est activée. Commence par le numéro de sa clé, par exemple `k2$` ; sans numéro, c'est la clé 1 (SS §7).
 - `canal_notification` : `email`, `telephone` ou `les_deux`, `email` par défaut.
-- `nb_tentatives_echouees` : de 0 à 5, 0 par défaut. Remis à 0 après une connexion réussie, un lien de déblocage, une récupération réussie, ou au premier essai qui suit la fin d'un blocage.
-- `nb_blocages` : 0 par défaut. Sert à doubler la durée de chaque nouveau blocage. Il s'arrête à 8 : la durée maximale est alors atteinte. Remis à 0 après une connexion réussie.
-- `date_fin_blocage` : vide si le compte n'est pas bloqué.
-- `date_demande_suppression` : vide s'il n'y a pas de demande. Effacement définitif 30 jours après. Une connexion réussie avant l'effacement la vide : la suppression est annulée (GR Suppression).
+- `date_demande_suppression` : vide s'il n'y a pas de demande. Effacement définitif 30 jours après. Une connexion à Keycloak faite après la demande, et avant l'effacement, la vide : la suppression est annulée (GR Suppression).
 - `dernier_mois_suggestions` : premier jour du dernier mois dont les stratégies d'économies ont été calculées, vide avant le premier calcul. Les stratégies d'un mois ne sont calculées qu'une fois (GR Stratégies).
-- `version_cgu_acceptee` et `date_acceptation_cgu` : la version des CGU que l'utilisateur a acceptées en s'inscrivant, en confirmant avoir au moins 18 ans, et la date de cette acceptation. Remplies ensemble, ou vides ensemble pour un compte créé avant leur enregistrement. Une nouvelle inscription d'un compte non confirmé les remplace.
-- `dernier_pas_totp` : pas de temps du dernier code de l'application accepté, c'est-à-dire les secondes depuis 1970 divisées par 30. Positif, et rempli seulement si la double authentification est activée. Un code de ce pas, ou d'un pas plus ancien, est refusé : un code ne sert qu'une fois, même après un redémarrage ou sur un autre serveur. Noté dans la même transaction que l'action que le code autorise, et dès l'activation pour le premier code ; effacé à la désactivation.
+- `version_cgu_acceptee` et `date_acceptation_cgu` : la version des CGU que l'utilisateur a acceptées en créant son profil, en confirmant avoir au moins 18 ans, et la date de cette acceptation. Remplies ensemble, ou vides ensemble pour un compte créé avant leur enregistrement.
+- `sujet_keycloak` : identifiant (`sub`) du compte chez Keycloak, obligatoire et unique. Écrit une seule fois, à la création du profil par `POST api/account/profile` : l'application ne peut jamais le changer. Keycloak garde le mot de passe, la confirmation de l'adresse, la double authentification, les codes de secours et le blocage : la base n'en garde rien.
+- `date_alerte_code_secours` : moment de la connexion par code de secours la plus récente déjà signalée à l'utilisateur, vide sinon. L'API lit ces connexions dans les événements de Keycloak, et n'envoie l'alerte que pour une connexion plus récente : chacune n'est signalée qu'une fois.
 
 
 ## 4. Sécurité du compte
 
 Ces données sont techniques. Elles figurent dans le MCD comme les autres entités.
 
-### 4.1 Codes de secours
-
-| Code                          | Désignation                    | Type | Taille | Oblig. | Source |
-|-------------------------------|--------------------------------|------|--------|--------|--------|
-| id_code_secours               | Identifiant du code de secours | AN   | 36     | Oui    | SS §2  |
-| empreinte_code_secours        | Empreinte du code de secours   | AN   | 255    | Oui    | SS §2  |
-| date_utilisation_code_secours | Date d'utilisation du code     | DH   | —      | Non    | SS §2  |
-
-**Contraintes**
-
-- `id_code_secours` : UUID.
-- `empreinte_code_secours` : haché comme un mot de passe, jamais en clair. 10 codes à usage unique sont remis à l'activation de la double authentification.
-- `date_utilisation_code_secours` : vide tant que le code n'a pas servi. Usage unique.
-
-### 4.2 Jetons (liens envoyés par e-mail)
+### 4.1 Jetons (liens envoyés par e-mail)
 
 | Code                   | Désignation                        | Type | Taille | Oblig. | Source         |
 |------------------------|------------------------------------|------|--------|--------|----------------|
@@ -135,22 +109,20 @@ Ces données sont techniques. Elles figurent dans le MCD comme les autres entit�
 | empreinte_jeton        | Empreinte du jeton                 | AN   | 64     | Oui    | SS §2          |
 | date_expiration_jeton  | Date d'expiration du jeton         | DH   | —      | Oui    | GR Auth, SS §2 |
 | date_utilisation_jeton | Date d'utilisation du jeton        | DH   | —      | Non    | SS §2          |
-| nouvel_email           | Nouvelle adresse à confirmer       | AN   | 254    | Non    | GR Perso       |
 | nb_essais_jeton        | Essais du mot de passe sur ce lien | N    | 1      | Oui    | GR Auth, SS §2 |
 
 **Contraintes**
 
 - `id_jeton` : UUID.
-- `type_jeton` : `confirmation_inscription`, `recuperation_mdp`, `deblocage`, `changement_email` ou `desactivation_double_auth`.
+- `type_jeton` : `desactivation_double_auth`, le lien du support. Keycloak envoie lui-même ses liens d'inscription, de récupération et de changement d'adresse.
 - `empreinte_jeton` : SHA-256, unique. Le jeton lui-même n'est jamais stocké.
-- `date_expiration_jeton` : création + 24 h (inscription, changement d'e-mail, désactivation de la double authentification), + 30 min (récupération), + 1 h (déblocage).
+- `date_expiration_jeton` : création + 24 h.
 - `date_utilisation_jeton` : vide tant que le jeton n'a pas servi. Usage unique.
-- `nouvel_email` : seulement pour le type `changement_email`.
-- `nb_essais_jeton` : de 0 à 5, 0 par défaut, seulement pour les liens qui demandent le mot de passe : `confirmation_inscription`, `changement_email` et `desactivation_double_auth`. Chaque essai compte avant la vérification du mot de passe ; après 5 mauvais mots de passe, le lien ne sert plus (GR Auth, SS §2).
+- `nb_essais_jeton` : de 0 à 5, 0 par défaut. Chaque essai compte avant la vérification du mot de passe par Keycloak ; après 5 mauvais mots de passe, le lien ne sert plus (GR Auth, SS §2).
 
-Seul l'administrateur fait envoyer le lien `desactivation_double_auth` (GR Admin). Il ne sert que si le mot de passe n'a pas changé depuis au moins 7 jours, d'après le journal de sécurité (GR Auth).
+Seul l'administrateur fait envoyer le lien `desactivation_double_auth` (GR Admin). Il ne sert que si le mot de passe n'a pas changé depuis au moins 7 jours, d'après la date que Keycloak en garde (GR Auth).
 
-### 4.3 Appareils
+### 4.2 Appareils
 
 | Code                             | Désignation                          | Type | Taille | Oblig. | Source   |
 |----------------------------------|--------------------------------------|------|--------|--------|----------|
@@ -162,25 +134,11 @@ Seul l'administrateur fait envoyer le lien `desactivation_double_auth` (GR Admin
 **Contraintes**
 
 - `id_appareil` : UUID.
-- `jeton_appareil` : aléatoire et durable, enregistré à la première connexion, dans un cookie sur le web et dans le stockage sécurisé du téléphone dans l'application mobile. Seule son empreinte SHA-256 est stockée. Le cookie dure 1 an, renouvelé à chaque connexion. Une connexion sans ce jeton déclenche l'alerte « nouvel appareil », sauf la toute première connexion du compte (GR Notif).
+- `jeton_appareil` : l'empreinte SHA-256 de l'identifiant d'installation de l'application mobile (un UUID qu'elle tire au hasard et garde) et du compte : un téléphone partagé par deux comptes est un appareil pour chacun. Chaque requête exige une installation enregistrée. Une installation inconnue déclenche l'alerte « nouvel appareil », sauf la toute première du compte (GR Notif).
 - `jeton_push` : fourni par l'application mobile quand l'utilisateur accepte les notifications sur son téléphone. Vide sinon.
-- `date_derniere_connexion_appareil` : la date de la connexion qui a enregistré l'appareil, puis de chaque connexion depuis lui ; elle ne recule jamais. Un compte garde 20 appareils au plus : un nouvel appareil de trop fait oublier le moins récemment utilisé. Un appareil inutilisé depuis 1 an, dont le cookie a donc expiré, est oublié, sauf le plus récemment utilisé du compte : sans lui, la connexion suivante passerait pour la première, et l'alerte « nouvel appareil » ne partirait pas.
+- `date_derniere_connexion_appareil` : la date de la connexion qui a enregistré l'appareil, puis de chaque connexion depuis lui ; elle ne recule jamais. Un compte garde 20 appareils au plus : un nouvel appareil de trop fait oublier le moins récemment utilisé. Un appareil inutilisé depuis 1 an est oublié, sauf le plus récemment utilisé du compte : sans lui, la connexion suivante passerait pour la première, et l'alerte « nouvel appareil » ne partirait pas.
 
-### 4.4 Sessions
-
-| Code                   | Désignation                     | Type | Taille | Oblig. | Source         |
-|------------------------|---------------------------------|------|--------|--------|----------------|
-| id_session             | Identifiant de session          | AN   | 64     | Oui    | SS §3          |
-| date_derniere_activite | Dernière activité de la session | DH   | —      | Oui    | GR Auth, SS §3 |
-| date_creation_session  | Ouverture de la session         | DH   | —      | Oui    | SS §3          |
-
-**Contraintes**
-
-- `id_session` : aléatoire, au moins 128 bits. Nouveau à chaque connexion. Seule son empreinte SHA-256 est stockée.
-- `date_derniere_activite` : la session expire après 30 min sans activité.
-- `date_creation_session` : la session expire aussi 12 heures après son ouverture, même active. Jamais après la dernière activité. Un compte garde 10 sessions au plus : la connexion de trop ferme la moins récemment active.
-
-### 4.5 Journal de sécurité
+### 4.3 Journal de sécurité
 
 | Code                 | Désignation                | Type | Taille | Oblig. | Source     |
 |----------------------|----------------------------|------|--------|--------|------------|
@@ -193,42 +151,34 @@ Seul l'administrateur fait envoyer le lien `desactivation_double_auth` (GR Admin
 **Contraintes**
 
 - `id_evenement` : UUID.
-- `type_evenement` : `connexion`, `blocage`, `deblocage`, `recuperation_mdp`, `changement_mdp`, `changement_email`, `activation_double_auth`, `desactivation_double_auth`, `connexion_banque`, `deconnexion_banque`, `export_donnees`, `demande_suppression`, `action_admin`, `changement_role` ou `acces_refuse`. `connexion_banque` sert aussi au renouvellement de l'autorisation bancaire. `deconnexion_banque` sert aussi à la révocation des banques d'un compte en suppression.
+- `type_evenement` : `connexion`, `blocage`, `deblocage`, `recuperation_mdp`, `changement_mdp`, `changement_email`, `activation_double_auth`, `desactivation_double_auth`, `connexion_banque`, `deconnexion_banque`, `export_donnees`, `demande_suppression`, `annulation_suppression`, `action_admin`, `changement_role` ou `acces_refuse`. `connexion`, `blocage`, `deblocage`, `recuperation_mdp`, `changement_mdp`, `changement_email` et `activation_double_auth` ne sont plus écrits : Keycloak garde ces événements ; ceux d'avant restent jusqu'à leur effacement, un an après. `annulation_suppression` note un jeton de Keycloak, né d'une connexion après la demande, qui annule une demande de suppression. `connexion_banque` sert aussi au renouvellement de l'autorisation bancaire. `deconnexion_banque` sert aussi à la révocation des banques d'un compte en suppression.
 - `resultat_evenement` : `succes` ou `echec`.
 - `date_evenement` : conservé 1 an, puis effacé (SS §11).
 - `adresse_ip_evenement` : IPv4 ou IPv6. Effacée quand le compte de l'utilisateur est supprimé.
 
-Un événement n'est pas toujours rattaché à un utilisateur : une connexion échouée avec une adresse inconnue est enregistrée quand même. Quand un compte est supprimé, ses événements restent, mais sans lien vers l'utilisateur ni adresse IP.
+Un événement n'est pas toujours rattaché à un utilisateur : une recherche de l'administrateur sans compte trouvé est enregistrée quand même. Quand un compte est supprimé, ses événements restent, mais sans lien vers l'utilisateur ni adresse IP.
 
 Une action de l'administrateur (`action_admin`) est rattachée à l'administrateur, et liée aussi au compte sur lequel il agit (SS §8, §11). Aucun autre événement n'a ce lien, qui disparaît quand ce compte est effacé. Ce lien est l'association CONCERNER du MCD. Une recherche de compte est notée même quand aucun compte n'a cette adresse : l'action n'a alors pas de compte visé.
 
 
-### 4.6 Attentes, limites et verrous
+### 4.4 Attentes, limites et verrous
 
 Ces lignes servent la sécurité, et non l'utilisateur : toutes les instances de l'API les partagent, et un redémarrage ne les perd pas. Elles sont effacées avec leur compte, et quand elles n'ont plus cours, par une tâche horaire.
 
-| Code                    | Désignation                                    | Type | Taille | Oblig. | Source     |
-|-------------------------|------------------------------------------------|------|--------|--------|------------|
-| empreinte_jeton_attente | Empreinte du jeton d'une connexion en attente  | AN   | 64     | Oui    | SS §2      |
-| empreinte_mdp_verifie   | Empreinte du mot de passe vérifié              | AN   | 64     | Oui    | SS §2      |
-| nb_codes_essayes        | Codes essayés sur cette connexion              | N    | 1      | Oui    | SS §2, §6  |
-| date_expiration_attente | Fin de l'attente du code                       | DH   | —      | Oui    | SS §2      |
-| secret_chiffre_attente  | Secret d'activation, chiffré                   | AN   | 255    | Oui    | SS §2, §7  |
-| date_expiration_secret  | Fin de l'attente du premier code               | DH   | —      | Oui    | SS §2      |
-| empreinte_state         | Empreinte du paramètre state                   | AN   | 64     | Oui    | SS §7      |
-| nom_banque_attente      | Banque de l'autorisation commencée             | AN   | 100    | Oui    | GR Comptes |
-| date_debut_attente      | Début de l'autorisation commencée              | DH   | —      | Oui    | SS §7      |
-| date_expiration_state   | Fin de l'attente du retour de la banque        | DH   | —      | Oui    | SS §7      |
-| id_essai                | Identifiant d'un essai compté                  | N    | 19     | Oui    | SS §6      |
-| cle_limite              | Empreinte de la limite et de ce qu'elle compte | AN   | 64     | Oui    | SS §6, §7  |
-| date_essai              | Date de l'essai                                | DH   | —      | Oui    | SS §6      |
-| domaine_verrou          | Domaine des écritures verrouillées             | AN   | 10     | Oui    | SS §5      |
-| version_verrou          | Version du verrou                              | N    | 19     | Oui    | SS §5      |
+| Code                  | Désignation                                    | Type | Taille | Oblig. | Source     |
+|-----------------------|------------------------------------------------|------|--------|--------|------------|
+| empreinte_state       | Empreinte du paramètre state                   | AN   | 64     | Oui    | SS §7      |
+| nom_banque_attente    | Banque de l'autorisation commencée             | AN   | 100    | Oui    | GR Comptes |
+| date_debut_attente    | Début de l'autorisation commencée              | DH   | —      | Oui    | SS §7      |
+| date_expiration_state | Fin de l'attente du retour de la banque        | DH   | —      | Oui    | SS §7      |
+| id_essai              | Identifiant d'un essai compté                  | N    | 19     | Oui    | SS §6      |
+| cle_limite            | Empreinte de la limite et de ce qu'elle compte | AN   | 64     | Oui    | SS §6, §7  |
+| date_essai            | Date de l'essai                                | DH   | —      | Oui    | SS §6      |
+| domaine_verrou        | Domaine des écritures verrouillées             | AN   | 10     | Oui    | SS §5      |
+| version_verrou        | Version du verrou                              | N    | 19     | Oui    | SS §5      |
 
 **Contraintes**
 
-- CONNEXION_ATTENTE : une connexion dont le mot de passe est bon, qui attend son code, 5 minutes au plus. Seule l'empreinte SHA-256 de son jeton est gardée. `nb_codes_essayes` va de 0 à 5 : chaque code compte avant sa vérification. `empreinte_mdp_verifie` dit si le mot de passe a changé pendant l'attente.
-- SECRET_ATTENTE : le secret remis à l'utilisateur pour activer la double authentification, chiffré comme `secret_totp_chiffre`, 10 minutes au plus. Un seul par utilisateur : un nouveau remplace le précédent.
 - AUTORISATION_ATTENTE : une autorisation bancaire commencée, qui attend le retour de la banque, 15 minutes au plus, 5 au plus par utilisateur. Seule l'empreinte du paramètre `state` est gardée ; il ne sert qu'une fois, et le `state` d'un autre utilisateur est oublié sans servir. La connexion renouvelée, s'il y en a une, est à l'utilisateur.
 - ESSAI_LIMITE : un essai compté par une limite de débit, dans sa fenêtre glissante. Ni adresse IP ni adresse e-mail en clair : seule l'empreinte SHA-256 de la limite et de ce qu'elle compte. Effacé après un jour.
 - VERROU_UTILISATEUR : `strategies` ou `support`. Les écritures d'un même domaine d'un utilisateur passent une par une : de deux réponses simultanées à une stratégie, la seconde échoue et refait ses contrôles.
@@ -450,8 +400,7 @@ Une alerte est liée à son utilisateur et à son type, et selon son type à une
 |-----------------------|---------------------------|------|--------|--------|-------------------|
 | id_demande_email      | Identifiant de la demande | AN   | 36     | Oui    | SS §4             |
 | type_demande_email    | E-mail à envoyer          | AN   | 30     | Oui    | GR Auth, GR Notif |
-| adresse_email_demande | Adresse visée             | AN   | 254    | Non    | GR Auth, GR Perso |
-| adresse_ip_demande    | Adresse IP de la requête  | AN   | 45     | Non    | SS §11            |
+| adresse_email_demande | Adresse visée             | AN   | 254    | Non    | GR Perso          |
 | date_demande_email    | Date de la demande        | DH   | —      | Oui    | SS §9             |
 | nb_essais_envoi       | Essais d'envoi déjà faits | N    | 1      | Oui    | SS §9             |
 | date_prochain_essai   | Date du prochain essai    | DH   | —      | Oui    | SS §9             |
@@ -459,16 +408,15 @@ Une alerte est liée à son utilisateur et à son type, et selon son type à une
 **Contraintes**
 
 - `id_demande_email` : UUID.
-- `type_demande_email` : `recuperation_mdp`, `deblocage`, `changement_email`, `avis_ancienne_adresse`, `nouvel_appareil`, `changement_mdp`, `desactivation_double_auth`, `utilisation_code_secours`, `lien_double_auth`, `reponse_support`, `alerte`, `demande_suppression`, `annulation_suppression`, `effacement_compte`, `lien_inscription` ou `avis_inscription`.
-- `adresse_email_demande` : seulement quand l'e-mail ne part pas à l'adresse actuelle du compte : l'adresse saisie pour une récupération, la nouvelle adresse à confirmer, l'ancienne adresse prévenue, ou l'adresse du compte effacé. En minuscules, comme l'adresse d'un compte. Une réponse au support lit la sienne dans sa demande.
-- `adresse_ip_demande` : IPv4 ou IPv6, celle de la requête qui a demandé une récupération, pour le journal de sécurité. Vide pour tout autre type.
+- `type_demande_email` : `avis_ancienne_adresse`, `nouvel_appareil`, `desactivation_double_auth`, `utilisation_code_secours`, `lien_double_auth`, `reponse_support`, `alerte`, `demande_suppression`, `annulation_suppression` ou `effacement_compte`. Keycloak envoie lui-même les e-mails de l'inscription, de la récupération, du déblocage et du changement d'adresse.
+- `adresse_email_demande` : seulement quand l'e-mail ne part pas à l'adresse actuelle du compte : l'ancienne adresse prévenue, ou l'adresse du compte effacé. En minuscules, comme l'adresse d'un compte. Une réponse au support lit la sienne dans sa demande.
 - `date_demande_email` : renseignée automatiquement.
 - `nb_essais_envoi` : de 0 à 5, 0 par défaut.
 - `date_prochain_essai` : la date de la demande pour le premier essai ; après un échec, 1 min, 5 min, 30 min, puis 2 h plus tard.
 
 La file d'e-mails est gardée en base : un redémarrage du serveur ne perd aucune demande. Elle ne contient aucun secret : chaque lien est créé au moment de l'envoi. Une demande est effacée dès que l'e-mail est parti, ou après son 5e échec, noté dans le journal technique (SS §9).
 
-Une récupération ne vise aucun compte : elle est mise dans la file avec l'adresse saisie, avant de savoir si un compte l'utilise. Une réponse au support n'en vise pas non plus : elle est liée à sa réponse (§10.2), et part à l'adresse lue dans la demande au moment de l'envoi, celle du compte ou celle du visiteur. L'e-mail d'effacement n'en vise plus : il entre dans la file avec l'effacement du compte, et garde son adresse jusqu'à son envoi. Toute autre demande vise un compte. L'inscription met dans la file le lien qui confirme l'adresse (`lien_inscription`), ou l'avis au propriétaire d'une adresse déjà confirmée (`avis_inscription`) : une nouvelle inscription remplace le lien qui attend encore. Une demande de type `alerte` est liée à son alerte (§9.3). Ces liens sont les associations ATTENDRE, ANNONCER et TRANSMETTRE du MCD.
+Une réponse au support ne vise aucun compte : elle est liée à sa réponse (§10.2), et part à l'adresse lue dans la demande au moment de l'envoi, celle du compte ou celle du visiteur. L'e-mail d'effacement n'en vise plus : il entre dans la file avec l'effacement du compte, et garde son adresse jusqu'à son envoi. Toute autre demande vise un compte. Une demande de type `alerte` est liée à son alerte (§9.3). Ces liens sont les associations ATTENDRE, ANNONCER et TRANSMETTRE du MCD.
 
 
 ## 10. Support
@@ -520,8 +468,7 @@ Ces données ne sont **pas stockées** : elles sont recalculées à chaque affic
 | taux_budget              | depenses_categorie_mois ÷ budget_mensuel × 100            | GR Dépenses    |
 | epargne_mois             | Revenus du mois − dépenses du mois (hors transferts)      | GR Stratégies  |
 | economies_realisees      | Somme des économies réalisées (§7)                        | GR Stratégies  |
-| duree_blocage            | 15 minutes × 2^(nb_blocages − 1), 24 heures au plus       | GR Auth        |
-| etat_compte              | État déduit de trois données (voir ci-dessous)            | GR Auth, SS §8 |
+| etat_compte              | État déduit de la base et de Keycloak (voir ci-dessous)   | GR Auth, SS §8 |
 | date_effacement          | date_demande_suppression + 30 jours                       | GR Suppression |
 | statistiques_admin       | Comptes par état, connexions actives, demandes par état   | GR Admin       |
 
@@ -530,66 +477,65 @@ Ces données ne sont **pas stockées** : elles sont recalculées à chaque affic
 - `depenses_categorie_mois` : total net de la catégorie sur le mois, quand il est négatif : un remboursement réduit la dépense. Un total positif est un revenu.
 - `moyenne_categorie_3_mois` : porte sur les 3 mois complets avant le mois en cours, divisés par 3, et n'existe qu'avec 3 mois complets d'historique. Sert aussi à comparer le mois en cours avec les 3 derniers mois, catégorie par catégorie (GR Dépenses).
 - `taux_budget` : arrondi vers le bas : 80 % n'est atteint qu'une fois 80 % vraiment dépensés.
-- `etat_compte` : vaut `non_confirme`, `actif`, `bloque` ou `en_suppression`, d'après email_confirme, date_fin_blocage et date_demande_suppression, dans cet ordre : `en_suppression` dès qu'une suppression est demandée, sinon `non_confirme`, sinon `bloque` tant que date_fin_blocage n'est pas passée, sinon `actif`.
-- `statistiques_admin` : les comptes par état (`etat_compte`), les connexions bancaires actives et les demandes de support par état. Aucun chiffre ne porte sur l'argent (GR Admin).
+- `etat_compte` : vaut `actif`, `bloque` ou `en_suppression` pour un profil : `en_suppression` dès qu'une suppression est demandée, sinon `bloque` tant que Keycloak bloque le compte, sinon `actif`. `non_confirme` ne compte que les inscriptions Keycloak sans profil : un profil a toujours une adresse confirmée.
+- `statistiques_admin` : les profils actifs et en suppression, les inscriptions Keycloak non confirmées, les blocages des 30 derniers jours chez Keycloak, les connexions bancaires actives et les demandes de support par état. Aucun chiffre ne porte sur l'argent (GR Admin).
 
 
 ## 12. Paramètres de l'application
 
 Ces valeurs sont les mêmes pour tous les utilisateurs. Elles relèvent de la configuration de l'application, pas des données de chaque utilisateur.
 
-Les limites de débit (essais par adresse IP, par adresse e-mail, par utilisateur ou par compte, sur une durée) n'y sont pas : leur seule liste est la stratégie de sécurité (SS §6), pour que deux listes ne puissent pas se contredire.
+Les limites de débit (essais par adresse IP, par utilisateur ou par compte, sur une durée) n'y sont pas : leur seule liste est la stratégie de sécurité (SS §6), pour que deux listes ne puissent pas se contredire. Les paramètres marqués « Keycloak » sont réglés dans le realm de Keycloak, et non dans l'API.
 
-| Paramètre                                    | Valeur                                                    | Source         |
-|----------------------------------------------|-----------------------------------------------------------|----------------|
-| Tentatives de connexion avant blocage        | 5                                                         | GR Auth        |
-| Durée du premier blocage                     | 15 min, doublée à chaque blocage                          | GR Auth        |
-| Durée maximale d'un blocage                  | 24 heures                                                 | GR Auth        |
-| Longueur du mot de passe                     | 12 à 128 caractères                                       | GR Auth, SS §2 |
-| Inactivité avant fermeture de la session     | 30 minutes                                                | GR Auth        |
-| Durée maximale d'une session                 | 12 heures, même active                                    | SS §3          |
-| Sessions par compte                          | 10 au plus                                                | SS §3          |
-| Appareils par compte                         | 20 au plus                                                | SS §3          |
-| Oubli d'un appareil inutilisé                | 1 an, sauf le plus récent du compte                       | SS §3          |
-| Validité du lien de récupération             | 30 minutes                                                | GR Auth        |
-| Validité des liens de confirmation           | 24 heures (inscription, e-mail)                           | SS §2          |
-| Validité du lien de déblocage                | 1 heure                                                   | SS §2          |
-| Lien de désactivation de la double auth.     | 24 heures                                                 | SS §2          |
-| Mot de passe inchangé avant ce lien          | 7 jours au moins                                          | GR Auth        |
-| Mauvais mots de passe sur un lien            | 5, puis il est annulé (inscription, e-mail, double auth.) | GR Auth, SS §2 |
-| Nombre de codes de secours                   | 10                                                        | GR Auth, SS §2 |
-| Rechiffrement des secrets de double auth.    | Chaque jour, avec la clé actuelle                         | SS §7          |
-| Durée d'une autorisation bancaire            | 180 jours au plus                                         | GR Comptes     |
-| Rappel avant la fin de l'autorisation        | 7 jours                                                   | GR Comptes     |
-| Mises à jour en arrière-plan                 | 4 par jour au plus                                        | GR Comptes     |
-| Catégories créées à l'inscription            | 8 (voir §6.1)                                             | GR Dépenses    |
-| Catégories par utilisateur                   | 100 au plus                                               | SS §6          |
-| Pages des opérations et de l'historique      | 50 lignes par page, 200 pages au plus                     | SS §6          |
-| Lectures de la banque à la mise à jour       | 40 secondes en tout                                       | SS §6          |
-| Règles de classement communes                | Liste fournie par l'application                           | GR Dépenses    |
-| Seuil de dépassement d'une catégorie         | Moyenne sur 3 mois + 20 %                                 | GR Stratégies  |
-| Historique minimal (stratégies par moyenne)  | 3 mois                                                    | GR Stratégies  |
-| Seuil d'épargne mensuelle                    | 20 % des revenus                                          | GR Stratégies  |
-| Pause après une stratégie ignorée            | 30 jours                                                  | GR Stratégies  |
-| Calcul des stratégies d'un mois              | À partir du 5 du mois suivant                             | GR Stratégies  |
-| Mesure d'une stratégie acceptée              | Les 3 mois qui suivent le mois évalué                     | GR Stratégies  |
-| Seuils d'alerte de budget                    | 80 % et 100 %, une fois par mois                          | GR Dépenses    |
-| Alertes envoyées tant que le mobile n'existe | Par e-mail                                                | GR Notif       |
-| Essais d'envoi d'un e-mail                   | 5 au plus                                                 | SS §9          |
-| Attente entre deux essais d'envoi            | 1 min, 5 min, 30 min, 2 h                                 | SS §9          |
-| Conservation d'une alerte de budget          | 2 mois après son mois                                     | SS §7          |
-| Conservation d'une alerte de stratégie       | 2 mois après son mois                                     | SS §7          |
-| Conservation d'une demande de support        | 1 an après son envoi                                      | GR Admin       |
-| Durée d'une période de graphique             | 10 ans au plus                                            | SS §6          |
-| Délai avant effacement d'un compte           | 30 jours                                                  | GR Suppression |
-| Passage de l'effacement des comptes          | Toutes les heures                                         | GR Suppression |
-| Effacement d'un compte non confirmé          | À l'expiration de son lien                                | GR Auth        |
-| Conservation des sauvegardes                 | 30 jours                                                  | SS §7          |
-| Conservation du journal de sécurité          | 1 an                                                      | SS §11         |
+| Paramètre                                     | Valeur                                                            | Source         |
+|-----------------------------------------------|-------------------------------------------------------------------|----------------|
+| Tentatives de connexion avant blocage         | 5 (Keycloak)                                                      | GR Auth        |
+| Durée du premier blocage                      | 15 min, allongée à chaque blocage (Keycloak)                      | GR Auth        |
+| Durée maximale d'un blocage                   | 24 heures (Keycloak)                                              | GR Auth        |
+| Remise à zéro du compteur d'échecs            | Connexion réussie par mot de passe, ou 1 an sans échec (Keycloak) | GR Auth, SS §2 |
+| Longueur du mot de passe                      | 12 à 128 caractères (Keycloak)                                    | GR Auth, SS §2 |
+| Mots de passe interdits                       | Les 100 000 plus utilisés, liste du NCSC (Keycloak)               | SS §2          |
+| Inactivité avant fermeture de la session      | 30 minutes (Keycloak)                                             | GR Auth        |
+| Durée maximale d'une session                  | 12 heures, même active (Keycloak)                                 | SS §3          |
+| Appareils par compte                          | 20 au plus                                                        | SS §3          |
+| Oubli d'un appareil inutilisé                 | 1 an, sauf le plus récent du compte                               | SS §3          |
+| Validité du lien de récupération              | 30 minutes (Keycloak)                                             | GR Auth        |
+| Validité du lien de confirmation de l'adresse | 24 heures (Keycloak)                                              | SS §2          |
+| Lien de désactivation de la double auth.      | 24 heures                                                         | SS §2          |
+| Mot de passe inchangé avant ce lien           | 7 jours au moins                                                  | GR Auth        |
+| Mauvais mots de passe sur le lien du support  | 5, puis il est annulé                                             | GR Auth, SS §2 |
+| Nombre de codes de secours                    | 12 (Keycloak, D4)                                                 | GR Auth, SS §2 |
+| Durée d'une autorisation bancaire             | 180 jours au plus                                                 | GR Comptes     |
+| Rappel avant la fin de l'autorisation         | 7 jours                                                           | GR Comptes     |
+| Mises à jour en arrière-plan                  | 4 par jour au plus                                                | GR Comptes     |
+| Catégories créées à l'inscription             | 8 (voir §6.1)                                                     | GR Dépenses    |
+| Catégories par utilisateur                    | 100 au plus                                                       | SS §6          |
+| Pages des opérations et de l'historique       | 50 lignes par page, 200 pages au plus                             | SS §6          |
+| Lectures de la banque à la mise à jour        | 40 secondes en tout                                               | SS §6          |
+| Règles de classement communes                 | Liste fournie par l'application                                   | GR Dépenses    |
+| Seuil de dépassement d'une catégorie          | Moyenne sur 3 mois + 20 %                                         | GR Stratégies  |
+| Historique minimal (stratégies par moyenne)   | 3 mois                                                            | GR Stratégies  |
+| Seuil d'épargne mensuelle                     | 20 % des revenus                                                  | GR Stratégies  |
+| Pause après une stratégie ignorée             | 30 jours                                                          | GR Stratégies  |
+| Calcul des stratégies d'un mois               | À partir du 5 du mois suivant                                     | GR Stratégies  |
+| Mesure d'une stratégie acceptée               | Les 3 mois qui suivent le mois évalué                             | GR Stratégies  |
+| Seuils d'alerte de budget                     | 80 % et 100 %, une fois par mois                                  | GR Dépenses    |
+| Alertes envoyées tant que le mobile n'existe  | Par e-mail                                                        | GR Notif       |
+| Essais d'envoi d'un e-mail                    | 5 au plus                                                         | SS §9          |
+| Attente entre deux essais d'envoi             | 1 min, 5 min, 30 min, 2 h                                         | SS §9          |
+| Conservation d'une alerte de budget           | 2 mois après son mois                                             | SS §7          |
+| Conservation d'une alerte de stratégie        | 2 mois après son mois                                             | SS §7          |
+| Conservation d'une demande de support         | 1 an après son envoi                                              | GR Admin       |
+| Durée d'une période de graphique              | 10 ans au plus                                                    | SS §6          |
+| Délai avant effacement d'un compte            | 30 jours                                                          | GR Suppression |
+| Passage de l'effacement des comptes           | Toutes les heures                                                 | GR Suppression |
+| Effacement d'une inscription non confirmée    | Chez Keycloak, une heure après l'expiration de son lien           | GR Auth        |
+| Conservation des sauvegardes                  | 30 jours                                                          | SS §7          |
+| Conservation du journal de sécurité           | 1 an                                                              | SS §11         |
 
 
 ## 13. Données volontairement non collectées
 
 - **IBAN et numéro de compte** : même si le prestataire les fournit, ils ne sont pas enregistrés (SS §7).
 - **Identifiants et mot de passe de la banque** : l'utilisateur s'identifie sur la page de sa banque (GR Comptes, SS §7).
-- **Mots de passe, jetons et codes de secours en clair** : seules leurs empreintes sont stockées (SS §2).
+- **Mots de passe, secrets de double authentification et codes de secours** : Keycloak les garde, l'API n'en stocke rien. Des jetons des liens et des installations, l'API ne garde que l'empreinte (SS §2).

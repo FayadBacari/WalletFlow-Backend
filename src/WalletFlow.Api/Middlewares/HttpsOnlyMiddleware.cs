@@ -6,9 +6,9 @@ using WalletFlow.Api.Configuration;
 namespace WalletFlow.Api.Middlewares;
 
 // Les routes de l'API ne répondent qu'en HTTPS (SS §7). Une requête en HTTP simple est d'abord redirigée vers HTTPS ; sans port
-// HTTPS connu, la redirection ne peut pas se faire, et cette étape refuse la requête, avant les limites, la session et la base.
-// Sans elle, une écriture en HTTP répondait 500, car le cookie du jeton anti-CSRF exige HTTPS, et une lecture avec un cookie de
-// session répondait en clair. Les points de santé restent ouverts en HTTP : l'hébergeur les sonde depuis son réseau privé.
+// HTTPS connu, la redirection ne peut pas se faire, et cette étape refuse la requête, avant les limites, le jeton et la base.
+// Sans elle, une requête en HTTP enverrait son jeton de Keycloak, et recevrait sa réponse, en clair. Les points de santé restent
+// ouverts en HTTP : l'hébergeur les sonde depuis son réseau privé.
 public class HttpsOnlyMiddleware
 {
     private readonly RequestDelegate next;

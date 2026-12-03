@@ -26,13 +26,4 @@ public class InvisibleCharactersTests
     {
         Assert.False(InvisibleCharacters.AreIn(text));
     }
-
-    // .NET lisait un morceau de caractère mal formé comme un caractère spécial : il ne peut plus compléter un mot de passe.
-    [Fact]
-    public void PasswordWithLoneSurrogateIsRefused()
-    {
-        var password = "Abcdefghij1" + (char)0xD800;
-
-        Assert.False(PasswordRules.IsValid(PasswordRules.Normalize(password)));
-    }
 }
