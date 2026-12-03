@@ -7,41 +7,41 @@
   - **Visiteur** : personne non connectée.
   - **Utilisateur** : personne inscrite et connectée.
   - **Administrateur** : gère le support et les comptes bloqués.
+- Les comptes sont gérés par le service d'identité de WalletFlow : inscription, connexion, mot de passe, double authentification et passkeys. Le reste de l'application ne voit et ne garde aucun mot de passe.
 
 
 ## Interface et Authentification
 
 - Le visiteur peut se rendre sur la page d'accueil de l'application.
-- Le visiteur peut s'inscrire sur la plateforme de l'application.
-- Le visiteur peut se connecter à l'application.
+- Le visiteur peut s'inscrire avec son adresse e-mail. Il choisit son mot de passe en ouvrant le lien de confirmation.
+- Le visiteur peut se connecter avec son adresse e-mail et son mot de passe, ou avec une passkey si son appareil le permet.
 - Le visiteur peut demander à retrouver son mot de passe s'il le perd.
 - L'utilisateur peut se déconnecter.
-- L'utilisateur peut activer la double authentification avec une application d'authentification. Il reçoit alors 10 codes de secours.
-- Pour activer la double authentification, l'utilisateur saisit son mot de passe, puis un premier code de son application. Elle n'est active qu'après ce code.
-- Si la double authentification est activée, la connexion demande aussi un code de l'application ou un code de secours. Une connexion n'est réussie qu'après ce code.
-- Avec la double authentification, au 5e essai, le compte se bloque, même avec le bon mot de passe. Le bon code de double authentification permet encore d'entrer, et lève le blocage.
-- L'utilisateur peut désactiver la double authentification avec son mot de passe et un code de l'application ou un code de secours. En la réactivant, il reçoit 10 nouveaux codes de secours.
-- L'utilisateur dispose de 5 tentatives de connexion avant que son compte soit bloqué.
-- Le blocage est temporaire : 15 minutes la première fois, puis la durée double à chaque nouveau blocage, sans dépasser 24 heures.
-- Le compteur de blocages repart à zéro après une connexion réussie.
-- L'utilisateur reçoit un e-mail avec un lien pour débloquer son compte sans attendre. Ce lien remet le compteur de tentatives à zéro, mais ne connecte pas l'utilisateur.
+- À sa première connexion, l'utilisateur accepte les conditions d'utilisation et déclare être majeur. Son espace WalletFlow n'est créé qu'après.
 - Le compte n'est actif qu'après confirmation de l'adresse e-mail, par un lien envoyé à l'inscription.
-- Pour confirmer son adresse, le visiteur ouvre le lien reçu par e-mail et saisit le mot de passe choisi à l'inscription.
-- Tant que l'adresse n'est pas confirmée, une nouvelle inscription remplace le mot de passe et envoie un nouveau lien. L'ancien lien ne fonctionne plus.
-- Si l'e-mail d'inscription ne peut pas partir, le visiteur est invité à réessayer plus tard.
-- Un compte non confirmé est effacé une fois son lien expiré.
+- Si l'e-mail de confirmation ne peut pas partir, l'application invite à le redemander plus tard avec « Mot de passe oublié ».
+- Tant que l'adresse n'est pas confirmée, le lien peut être renvoyé, au plus une fois toutes les 30 secondes, ou redemandé avec « Mot de passe oublié ».
+- Un compte non confirmé est effacé 24 heures après l'inscription.
+- Une inscription dont l'adresse est confirmée, mais dont le mot de passe n'a jamais été choisi, est effacée 7 jours après l'inscription.
 - Le mot de passe contient de 12 à 128 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial.
+- L'utilisateur peut ajouter une passkey à son compte, et la retirer.
+- L'utilisateur peut activer la double authentification avec une application d'authentification. Il reçoit alors 12 codes de secours.
+- Pour activer ou désactiver la double authentification, ou pour gérer ses passkeys, l'utilisateur confirme d'abord son identité. La double authentification n'est active qu'après un premier code de son application.
+- Désactiver la double authentification retire l'application d'authentification et les codes de secours.
+- En réactivant la double authentification, l'utilisateur reçoit 12 nouveaux codes de secours.
+- Si la double authentification est activée, la connexion par mot de passe demande aussi un code de l'application ou un code de secours. Une connexion par passkey n'en demande pas.
+- L'utilisateur dispose de 5 tentatives de connexion avant que son compte soit bloqué. Un mauvais code de double authentification compte aussi comme une tentative.
+- Le blocage est temporaire : 15 minutes la première fois, puis 15 minutes de plus à chaque nouveau blocage, sans dépasser 24 heures. Pendant le blocage, même le bon mot de passe et le bon code ne permettent pas d'entrer. Une passkey permet encore d'entrer pendant le blocage : elle ne se devine pas.
+- Le compteur de tentatives repart à zéro après une connexion réussie par mot de passe, ou après un an sans nouvel échec. Une connexion par passkey ne le change pas.
+- L'utilisateur est prévenu par e-mail quand son compte est bloqué. Pour le débloquer avant la fin du blocage, il contacte le support.
 - La récupération du mot de passe se fait par un lien à usage unique, valable 30 minutes. Le mot de passe n'est jamais envoyé par e-mail.
-- Une récupération réussie débloque aussi le compte.
-- Si l'adresse n'est pas encore confirmée, l'e-mail de récupération invite à s'inscrire à nouveau.
 - Après une récupération, l'utilisateur se connecte avec son nouveau mot de passe.
 - Une récupération du mot de passe ne désactive pas la double authentification.
 - Si l'utilisateur a perdu son téléphone et ses codes de secours, le support peut envoyer à l'adresse de son compte un lien qui désactive la double authentification. Le lien demande le mot de passe, et ne marche que si celui-ci n'a pas changé depuis au moins 7 jours. Toutes les sessions du compte se ferment alors.
 - Après 5 mauvais mots de passe, ce lien est annulé : il faut en redemander un au support.
 - En cas d'échec de connexion, le message est le même, que l'adresse e-mail existe ou non (« Identifiants incorrects »), pour ne pas révéler quels comptes existent.
-- Si le mot de passe est juste mais que l'adresse n'est pas confirmée, l'application invite à la confirmer.
-- Les pages « mot de passe oublié » et « inscription » affichent aussi le même message, que l'adresse existe ou non.
-- La session se ferme automatiquement après 30 minutes d'inactivité.
+- La page « mot de passe oublié » affiche le même message, que l'adresse existe ou non. L'inscription, elle, indique qu'une adresse est déjà utilisée.
+- La session se ferme automatiquement après 30 minutes d'inactivité, et au plus tard 12 heures après la connexion.
 
 
 ## Comptes Bancaires
@@ -130,8 +130,7 @@
 - L'utilisateur peut effacer son nom et son prénom.
 - L'utilisateur peut télécharger toutes ses données dans un fichier (droit à la portabilité prévu par le RGPD).
 - Le fichier contient toutes les données que l'utilisateur voit dans l'application, sans les montants calculés à partir d'elles, et sans aucun mot de passe, code ni secret de connexion, ni le journal de sécurité.
-- Changer le mot de passe ou l'adresse e-mail, ou télécharger ses données, demande de saisir le mot de passe actuel.
-- Si la double authentification est activée, changer le mot de passe ou l'adresse e-mail, ou télécharger ses données, demande aussi un code de l'application ou un code de secours.
+- Changer le mot de passe ou l'adresse e-mail, ou télécharger ses données, demande de confirmer son identité : le mot de passe, et un code de l'application ou un code de secours si la double authentification est activée, ou une passkey.
 - La nouvelle adresse e-mail doit être confirmée par un lien. L'ancienne adresse reçoit un message qui prévient du changement.
 - Pour confirmer sa nouvelle adresse, l'utilisateur ouvre le lien reçu et saisit son mot de passe. Tant qu'elle n'est pas confirmée, l'ancienne reste valable. Un nouveau lien remplace l'ancien.
 - La demande de changement affiche le même message, que la nouvelle adresse soit libre ou déjà utilisée.
@@ -149,7 +148,7 @@
 - L'administrateur retrouve un compte par son adresse exacte, avec son état. Il ne peut pas parcourir la liste des utilisateurs.
 - L'administrateur doit avoir activé la double authentification pour utiliser l'administration.
 - L'administrateur ne voit ni les comptes bancaires, ni les transactions, ni les soldes des utilisateurs. Chacune de ses actions qui change quelque chose, et chacune de ses recherches de compte, est enregistrée dans le journal de sécurité.
-- L'administrateur peut voir des statistiques globales et anonymes : les comptes par état, les connexions bancaires actives et les demandes de support par état. Aucun chiffre ne porte sur l'argent.
+- L'administrateur peut voir des statistiques globales et anonymes : les comptes par état, les blocages des 30 derniers jours, les connexions bancaires actives et les demandes de support par état. Aucun chiffre ne porte sur l'argent.
 - Le rôle d'administrateur est attribué ou retiré uniquement par le responsable du projet, depuis le serveur.
 - Les connexions et les actions sensibles sont enregistrées dans un journal de sécurité.
 - L'utilisateur peut contacter le support en cas de problème.
@@ -168,13 +167,12 @@
 - Tant que l'application mobile n'existe pas, toutes les alertes partent par e-mail. Le choix du téléphone est gardé pour plus tard.
 - Les alertes restent générales : elles ne contiennent aucun montant.
 - La toute première connexion d'un compte ne déclenche pas l'alerte de nouvel appareil.
-- L'alerte de compte bloqué est l'e-mail qui contient le lien de déblocage.
 
 
 ## Suppression
 
 - L'utilisateur peut supprimer son compte.
-- La suppression demande de saisir le mot de passe, et un code si la double authentification est activée, puis de confirmer.
+- La suppression demande de confirmer son identité : le mot de passe, et un code si la double authentification est activée, ou une passkey, puis de confirmer.
 - La demande de suppression révoque aussi l'autorisation donnée à la banque. Les comptes et les transactions restent jusqu'à l'effacement, sans mise à jour.
 - Après la demande, l'utilisateur a 30 jours pour changer d'avis : se reconnecter annule la suppression. Il retrouve alors toutes ses données, et n'a qu'à renouveler l'autorisation de sa banque. Passé ce délai, toutes ses données sont effacées définitivement, y compris des sauvegardes au plus tard 30 jours après. Dans le journal de sécurité, ses événements perdent son identifiant et son adresse IP.
 - Un e-mail confirme la demande de suppression, un autre son annulation, et un dernier l'effacement définitif.
