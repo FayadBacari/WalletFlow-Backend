@@ -190,7 +190,15 @@ public class ConcurrentBankRequestsTests
                 await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
                 Assert.False(await databaseContext.BankConnections.AnyAsync(row => row.Id == connectionId));
                 Assert.Contains(oldSessionId, api.BankProvider.RevokedSessions);
-                Assert.Contains(newSession.SessionId, api.BankProvider.RevokedSessions);
+
+                // La session du renouvellement n'existe chez le prestataire qu'une fois son code échangé. Une déconnexion passée avant
+                // efface l'autorisation en attente avec la connexion : le renouvellement s'arrête alors avant l'échange, sans rien
+                // ouvrir. Toute session ouverte, elle, doit être révoquée.
+                var renewalCodeExchanged = !api.BankProvider.SessionsByCode.ContainsKey("code-renouvellement-" + round);
+                if (renewalCodeExchanged)
+                {
+                    Assert.Contains(newSession.SessionId, api.BankProvider.RevokedSessions);
+                }
             }
         }
         finally
