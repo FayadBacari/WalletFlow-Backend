@@ -17,7 +17,7 @@ public class SecurityEventRepository : ISecurityEventRepository
 
     // Enregistre tout de suite un événement, seul : rien d'autre ne doit attendre l'unité de travail.
     // Si son compte vient d'être effacé, l'événement est gardé comme ceux d'un compte supprimé : sans identifiant ni adresse IP (GR Suppression).
-    // Si le compte qu'une action de l'administrateur vise vient d'être effacé, l'action est gardée sans lui (DD §4.5).
+    // Si le compte qu'une action de l'administrateur vise vient d'être effacé, l'action est gardée sans lui (DD §4.3).
     // L'écriture ne s'annule jamais, même si le client abandonne sa requête : sinon, il suffirait de raccrocher pour ne laisser
     // aucune trace dans le journal.
     public async Task SaveEventAsync(SecurityEvent securityEvent)
@@ -61,17 +61,6 @@ public class SecurityEventRepository : ISecurityEventRepository
                 throw;
             }
         }
-    }
-
-    // Lit la date du dernier événement réussi de ce type pour ce compte. Le journal garde un an d'événements (SS §11).
-    public async Task<DateTime?> FindLastSuccessAsync(SecurityEventType type, Guid accountId, CancellationToken cancellationToken = default)
-    {
-        return await databaseContext.SecurityEvents.AsNoTracking()
-            .Where(securityEvent =>
-                securityEvent.UserId == accountId
-                && securityEvent.Type == type
-                && securityEvent.Result == SecurityEventResult.Success)
-            .MaxAsync(securityEvent => (DateTime?)securityEvent.OccurredAt, cancellationToken);
     }
 
     // Prépare un événement : il partira avec les autres changements, dans la même transaction, à l'appel de l'unité de travail.

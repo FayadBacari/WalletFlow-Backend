@@ -3,14 +3,8 @@ namespace WalletFlow.Domain.NotificationsAndSupport;
 // L'e-mail qu'une demande de la file doit envoyer (DD §9.4).
 public enum EmailRequestType
 {
-    // Le lien pour choisir un nouveau mot de passe, ou l'invitation à s'inscrire à nouveau (GR Auth).
-    PasswordRecovery,
 
-    // Le lien de déblocage, envoyé quand un essai de connexion bloque le compte : c'est l'alerte « compte bloqué » (GR Notif).
-    AccountUnlock,
 
-    // Le lien qui confirme une nouvelle adresse, ou l'avis à son propriétaire si elle est déjà prise (GR Compte).
-    EmailChange,
 
     // L'avis envoyé à l'ancienne adresse, une fois la nouvelle confirmée (GR Compte).
     EmailChangedNotice,
@@ -18,8 +12,6 @@ public enum EmailRequestType
     // L'alerte d'une connexion depuis un appareil que le compte ne connaissait pas (GR Notif).
     NewDevice,
 
-    // L'alerte d'un changement de mot de passe (GR Notif).
-    PasswordChange,
 
     // L'alerte de la désactivation de la double authentification (GR Notif).
     TwoFactorDeactivation,
@@ -45,9 +37,5 @@ public enum EmailRequestType
     // La confirmation de l'effacement définitif. Le compte n'existe plus : elle garde son adresse jusqu'à l'envoi (DD §9.4).
     AccountErasure,
 
-    // Le lien qui confirme l'adresse d'une inscription, libre ou pas encore confirmée (GR Auth).
-    SignupConfirmationLink,
 
-    // L'avis au propriétaire d'une adresse déjà confirmée : une inscription vient de l'utiliser (SS §2).
-    SignupAttemptNotice
 }

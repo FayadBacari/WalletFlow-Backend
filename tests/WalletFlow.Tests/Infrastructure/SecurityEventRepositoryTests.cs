@@ -177,7 +177,7 @@ public class SecurityEventRepositoryTests
     }
 
     // Le compte qu'une action de l'administrateur vise a pu être effacé entre-temps : l'action est gardée, sans lui, avec
-    // l'administrateur et son adresse IP (DD §4.5).
+    // l'administrateur et son adresse IP (DD §4.3).
     [Fact]
     public async Task AdminActionWhoseTargetWasErasedMeanwhileIsKeptWithoutIt()
     {
@@ -204,7 +204,7 @@ public class SecurityEventRepositoryTests
     }
 
     // L'administrateur qui agit a pu être effacé entre-temps : l'action est gardée comme celles d'un compte supprimé, sans lui ni
-    // son adresse IP, mais avec le compte qu'elle vise (DD §4.5).
+    // son adresse IP, mais avec le compte qu'elle vise (DD §4.3).
     [Fact]
     public async Task AdminActionOfAnErasedAdministratorKeepsItsTarget()
     {
@@ -250,27 +250,5 @@ public class SecurityEventRepositoryTests
         var exception = await Assert.ThrowsAsync<DbUpdateException>(() => databaseContext.SaveChangesAsync());
 
         Assert.True(PostgresErrors.IsConflict(exception));
-    }
-
-    // Le dernier événement réussi d'un type pour un compte : ni un échec, ni un autre type, ni un autre compte ne compte.
-    // Un compte sans un tel événement n'en a pas.
-    [Fact]
-    public async Task LastSuccessIsTheLatestSuccessfulEventOfThisTypeAndAccount()
-    {
-        await using var databaseContext = CreateDatabaseContext();
-        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var account = await BankTestRows.SaveAccountAsync(databaseContext, "test-journal-dernier@exemple.test");
-        var otherAccount = await BankTestRows.SaveAccountAsync(databaseContext, "test-journal-dernier-autre@exemple.test");
-        var repository = new SecurityEventRepository(databaseContext);
-        databaseContext.SecurityEvents.AddRange(
-            new SecurityEvent { Type = SecurityEventType.PasswordChange, Result = SecurityEventResult.Success, OccurredAt = EventDate.AddDays(-10), UserId = account.Id },
-            new SecurityEvent { Type = SecurityEventType.PasswordChange, Result = SecurityEventResult.Success, OccurredAt = EventDate.AddDays(-3), UserId = account.Id },
-            new SecurityEvent { Type = SecurityEventType.PasswordChange, Result = SecurityEventResult.Failure, OccurredAt = EventDate.AddDays(-1), UserId = account.Id },
-            new SecurityEvent { Type = SecurityEventType.Login, Result = SecurityEventResult.Success, OccurredAt = EventDate, UserId = account.Id },
-            new SecurityEvent { Type = SecurityEventType.PasswordChange, Result = SecurityEventResult.Success, OccurredAt = EventDate, UserId = otherAccount.Id });
-        await databaseContext.SaveChangesAsync();
-
-        Assert.Equal(EventDate.AddDays(-3), await repository.FindLastSuccessAsync(SecurityEventType.PasswordChange, account.Id));
-        Assert.Null(await repository.FindLastSuccessAsync(SecurityEventType.PasswordChange, Guid.NewGuid()));
     }
 }

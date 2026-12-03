@@ -17,7 +17,6 @@ public static class ApiErrorConfiguration
     public const string GeneralErrorsKey = "general";
     public const string UnreadableRequestMessage = "La requête n'est pas lisible.";
     public const string InvalidValueMessage = "Cette valeur n'est pas valide.";
-    public const string CsrfRefusalMessage = "Le jeton anti-CSRF manque ou n'est pas valide. Demande un nouveau jeton, puis réessaie.";
     public const string HttpsRequiredMessage = "L'API ne répond qu'en HTTPS. Envoie la requête à son adresse en https://.";
 
     // Le nom de l'extension qu'ASP.NET Core ajoute à toute erreur.
@@ -131,17 +130,6 @@ public static class ApiErrorConfiguration
         }
 
         return CreateBadRequest(context.HttpContext, errors);
-    }
-
-    // Construit le refus d'une écriture sans jeton anti-CSRF valable (SS §6). Son unique erreur a pour clé le champ qui porte
-    // le jeton dans la réponse de GET api/account/csrf-token : le site sait quoi redemander. Le message est le même pour un jeton
-    // absent, inventé ou d'un autre compte : il ne dit rien de plus.
-    public static IActionResult CreateCsrfRefusalAnswer(HttpContext httpContext)
-    {
-        var errors = new ModelStateDictionary();
-        errors.AddModelError(nameof(CsrfTokenResponse.CsrfToken), CsrfRefusalMessage);
-
-        return CreateBadRequest(httpContext, errors);
     }
 
     // Construit le refus d'une requête arrivée en HTTP simple (voir HttpsOnlyMiddleware). Son unique erreur ne vise aucun champ :

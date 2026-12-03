@@ -7,7 +7,7 @@ using WalletFlow.Infrastructure.Persistence.Rows;
 namespace WalletFlow.Infrastructure.Persistence.Repositories;
 
 // Lit et écrit les demandes de support et leurs réponses dans la base PostgreSQL. Chaque lecture d'un utilisateur filtre sur
-// l'utilisateur de la session (SS §4). Les demandes et les réponses lues pour être montrées ne sont pas suivies par EF Core.
+// l'utilisateur de la requête (SS §4). Les demandes et les réponses lues pour être montrées ne sont pas suivies par EF Core.
 public class SupportRequestRepository : ISupportRequestRepository
 {
     private readonly WalletFlowDatabaseContext databaseContext;

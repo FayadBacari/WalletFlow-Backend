@@ -3,7 +3,7 @@ using WalletFlow.Domain.AccountsAndCategories;
 namespace WalletFlow.Application.Transactions;
 
 // Accès aux opérations bancaires et aux règles de classement. Implémenté dans la couche Infrastructure.
-// Les recherches d'un utilisateur reçoivent l'utilisateur de la session : l'opération d'un autre n'est jamais trouvée (SS §4).
+// Les recherches d'un utilisateur reçoivent l'utilisateur de la requête : l'opération d'un autre n'est jamais trouvée (SS §4).
 // Les objets lus sont suivis, sauf mention contraire, et les méthodes « Prepare… » n'écrivent rien (voir IDatabaseUnitOfWork).
 public interface ITransactionRepository
 {

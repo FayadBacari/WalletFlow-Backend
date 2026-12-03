@@ -53,18 +53,17 @@ public class PostgresErrorsTests
         Assert.False(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.BankAccountConnectionForeignKey)));
     }
 
-    // GR Suppression : le compte qu'une connexion, un lien ou un administrateur vient de lire peut être effacé au même instant.
-    // Son nouvel appareil, sa session, son événement du journal et sa demande d'e-mail butent alors sur leur clé : c'est un
-    // conflit. Une clé vers le compte qu'aucune requête sans session n'écrit reste une panne.
+    // GR Suppression : le compte qu'une requête, un lien ou un administrateur vient de lire peut être effacé au même instant.
+    // Son nouvel appareil, son événement du journal et sa demande d'e-mail butent alors sur leur clé : c'est un conflit. Une clé
+    // vers le compte qu'aucune de ces écritures ne touche reste une panne.
     [Fact]
     public void KeysOfAnAccountErasedMeanwhileAreConflicts()
     {
         Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.ForeignKeyViolation, PostgresErrors.DeviceAccountForeignKey)));
-        Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.ForeignKeyViolation, PostgresErrors.SessionAccountForeignKey)));
         Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.ForeignKeyViolation, PostgresErrors.SecurityEventAccountForeignKey)));
         Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.ForeignKeyViolation, PostgresErrors.EmailRequestAccountForeignKey)));
-        Assert.False(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.ForeignKeyViolation, "code_secours_id_utilisateur_fkey")));
-        Assert.False(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.SessionAccountForeignKey)));
+        Assert.False(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.ForeignKeyViolation, "categorie_id_utilisateur_fkey")));
+        Assert.False(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.DeviceAccountForeignKey)));
     }
 
     // Chaque contrainte et chaque index que l'application reconnaît existe dans la vraie base : un nom mal écrit ne reconnaîtrait
@@ -109,10 +108,10 @@ public class PostgresErrorsTests
     [Fact]
     public void OnlyTheUniquenessTakenMeanwhileIsAConflict()
     {
-        Assert.True(PostgresErrors.IsEmailAlreadyUsed(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.EmailUniqueConstraint)));
-        Assert.False(PostgresErrors.IsEmailAlreadyUsed(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.CategoryNameUniqueIndex)));
-        Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.EmailUniqueConstraint)));
+        Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.KeycloakSubjectUniqueConstraint)));
         Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.CategoryNameUniqueIndex)));
+        Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.DeviceTokenUniqueConstraint)));
+        Assert.False(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, "utilisateur_email_utilisateur_key")));
         Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.TransactionExternalIdUniqueConstraint)));
         Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.SuggestionCategoryMonthUniqueIndex)));
         Assert.True(PostgresErrors.IsConflict(CreateSaveError(PostgresErrorCodes.UniqueViolation, PostgresErrors.SuggestionRuleMonthUniqueIndex)));

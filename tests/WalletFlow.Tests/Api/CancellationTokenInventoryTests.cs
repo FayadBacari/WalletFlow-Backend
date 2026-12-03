@@ -4,9 +4,7 @@ using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
 using WalletFlow.Infrastructure.Persistence.Repositories;
 using WalletFlow.Tests.Infrastructure;
-using WalletFlow.Application.AccountSettings;
 using WalletFlow.Application.BankConnections;
-using WalletFlow.Application.TwoFactorAuthentication;
 
 namespace WalletFlow.Tests.Api;
 
@@ -14,7 +12,7 @@ namespace WalletFlow.Tests.Api;
 // d'annulation de la requête, et chaque méthode publique asynchrone de l'Application, comme chaque méthode d'interface qui
 // renvoie une tâche, en accepte un. L'analyseur CA2016, en erreur dans .editorconfig, oblige ensuite à le transmettre jusqu'à
 // EF Core. Seules les écritures qui doivent se faire même si le client raccroche n'en prennent pas : la trace de sa tentative au
-// journal de sécurité, l'essai compté d'une connexion en attente, le state bancaire consommé, le secret d'activation oublié.
+// journal de sécurité et le state bancaire consommé.
 public class CancellationTokenInventoryTests
 {
     private static readonly HashSet<string> NonCancellableWrites = new HashSet<string>
@@ -23,12 +21,7 @@ public class CancellationTokenInventoryTests
         nameof(SecurityJournalService) + "." + nameof(SecurityJournalService.SaveAdminActionNowAsync),
         nameof(ISecurityEventRepository) + "." + nameof(ISecurityEventRepository.SaveEventAsync),
         nameof(ForeignAccessJournalService) + "." + nameof(ForeignAccessJournalService.RecordIfForeignAsync),
-        nameof(AccountIdentityCheckingService) + "." + nameof(AccountIdentityCheckingService.RecordRefusalAsync),
-        nameof(WaitingLogins) + "." + nameof(WaitingLogins.StartAsync),
-        nameof(WaitingLogins) + "." + nameof(WaitingLogins.TryCountCodeAttemptAsync),
-        nameof(WaitingLogins) + "." + nameof(WaitingLogins.ForgetAsync),
-        nameof(BankAuthorizationStates) + "." + nameof(BankAuthorizationStates.TryTakeAsync),
-        nameof(ActivationSecrets) + "." + nameof(ActivationSecrets.ForgetWaitingAsync)
+        nameof(BankAuthorizationStates) + "." + nameof(BankAuthorizationStates.TryTakeAsync)
     };
 
     // Les méthodes publiques qui renvoient une tâche, déclarées par ce type lui-même.
@@ -51,7 +44,7 @@ public class CancellationTokenInventoryTests
             .SelectMany(FindAsyncMethods)
             .ToList();
 
-        Assert.True(actions.Count > 50);
+        Assert.True(actions.Count >= 45, "L'inventaire n'a trouvé que " + actions.Count + " actions : il ne regarde plus les bonnes.");
         Assert.All(actions, action => Assert.True(AcceptsToken(action), action.DeclaringType!.Name + "." + action.Name + " ne reçoit pas le jeton."));
     }
 

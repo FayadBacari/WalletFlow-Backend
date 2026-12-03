@@ -131,31 +131,20 @@ public class AdministrationRepositoryTests
         Assert.True(PostgresErrors.IsConflict(exception));
     }
 
-    // Les statistiques comptent les comptes par état comme la règle du domaine, les connexions actives et les demandes par état.
-    // Une demande de suppression passe avant tout : un compte bloqué ou non confirmé qui part est compté « en suppression ».
+    // Les statistiques comptent les profils par état comme la règle du domaine, les connexions actives et les demandes par état.
+    // Un profil qui a demandé sa suppression est compté « en suppression », les autres « actifs ».
     [Fact]
     public async Task StatisticsCountEachStateLikeTheDomainRule()
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
         var repository = new AdministrationRepository(databaseContext);
-        var before = await repository.CountStatisticsAsync(Now);
-        var active = new User { Email = "test-stat-actif@exemple.test", PasswordHash = "empreinte", IsEmailConfirmed = true };
+        var before = await repository.CountStatisticsAsync();
+        var active = new User { Email = "test-stat-actif@exemple.test", KeycloakSubject = Guid.NewGuid() };
         databaseContext.Users.AddRange(
             active,
-            new User { Email = "test-stat-non-confirme@exemple.test", PasswordHash = "empreinte" },
-            new User { Email = "test-stat-bloque@exemple.test", PasswordHash = "empreinte", IsEmailConfirmed = true, LockoutEndsAt = Now.AddMinutes(10) },
-            new User { Email = "test-stat-fin-blocage@exemple.test", PasswordHash = "empreinte", IsEmailConfirmed = true, LockoutEndsAt = Now },
-            new User { Email = "test-stat-suppression@exemple.test", PasswordHash = "empreinte", IsEmailConfirmed = true, DeletionRequestedAt = Now.AddDays(-1) },
-            new User
-            {
-                Email = "test-stat-bloque-suppression@exemple.test",
-                PasswordHash = "empreinte",
-                IsEmailConfirmed = true,
-                LockoutEndsAt = Now.AddMinutes(10),
-                DeletionRequestedAt = Now.AddDays(-1)
-            },
-            new User { Email = "test-stat-non-confirme-suppression@exemple.test", PasswordHash = "empreinte", DeletionRequestedAt = Now.AddDays(-1) });
+            new User { Email = "test-stat-actif-2@exemple.test", KeycloakSubject = Guid.NewGuid() },
+            new User { Email = "test-stat-suppression@exemple.test", DeletionRequestedAt = Now.AddDays(-1), KeycloakSubject = Guid.NewGuid() });
         databaseContext.BankConnections.AddRange(
             new BankConnection { ExternalConnectionId = "stat-" + Guid.NewGuid(), BankName = "Banque", AuthorizationExpiresAt = Now.AddDays(90), UserId = active.Id },
             new BankConnection
@@ -174,15 +163,13 @@ public class AdministrationRepositoryTests
             new SupportRequest { Message = "d", Status = SupportRequestStatus.Resolved, SentAt = Now, UserId = active.Id }
         });
 
-        var after = await repository.CountStatisticsAsync(Now);
+        var after = await repository.CountStatisticsAsync();
 
         Assert.Equal(
             before with
             {
-                NotConfirmedAccounts = before.NotConfirmedAccounts + 1,
                 ActiveAccounts = before.ActiveAccounts + 2,
-                LockedAccounts = before.LockedAccounts + 1,
-                AccountsBeingDeleted = before.AccountsBeingDeleted + 3,
+                AccountsBeingDeleted = before.AccountsBeingDeleted + 1,
                 ActiveBankConnections = before.ActiveBankConnections + 1,
                 SentRequests = before.SentRequests + 2,
                 RequestsInProgress = before.RequestsInProgress + 1,

@@ -23,7 +23,7 @@ public class ConcurrentAlertRequestsTests
     // Enregistre pour de vrai un compte confirmé avec ses 8 catégories, une connexion et un compte bancaire de 100,00 €.
     private static async Task<(User Account, BankAccount BankAccount)> SaveAccountAsync(string email)
     {
-        var account = new User { Email = email, PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+        var account = new User { Email = email, KeycloakSubject = Guid.NewGuid() };
         var connection = new BankConnection
         {
             ExternalConnectionId = "session-" + Guid.NewGuid(),

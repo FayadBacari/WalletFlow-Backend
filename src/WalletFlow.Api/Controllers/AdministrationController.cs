@@ -8,20 +8,21 @@ using WalletFlow.Application.Administration;
 
 namespace WalletFlow.Api.Controllers;
 
-// Administration (GR Admin, SS §8). Chaque route demande une session, que [Authorize] redit, et le jeton anti-CSRF, comme
-// toute route (voir Program.cs), puis le filtre AdministratorOnlyFilter la réserve à l'administrateur qui a activé la double
+// Administration (GR Admin, SS §8). Chaque route demande un jeton de Keycloak, que [Authorize] redit, comme toute route (voir
+// Program.cs), puis le filtre AdministratorOnlyFilter la réserve à l'administrateur qui a activé la double
 // authentification. L'administrateur ne voit ni compte bancaire, ni opération, ni solde : seulement l'adresse et l'état
 // d'un compte, les demandes de support et des statistiques sans argent. Il agit sur tous les comptes : un identifiant reçu ici
 // n'est jamais celui « d'un autre ».
 [ApiController]
 [Route("api/admin")]
 [Authorize]
-[ServiceFilter(typeof(AdministratorOnlyFilter), Order = AdministratorOnlyFilter.OrderAfterCsrfCheck)]
+[ServiceFilter(typeof(AdministratorOnlyFilter), Order = AdministratorOnlyFilter.OrderAfterInstallationCheck)]
 public class AdministrationController : ControllerBase
 {
     public const string TwoFactorLinkSentMessage = "Le lien part à l'adresse du compte. Il est valable 24 heures.";
 
     private readonly AdminAccountSearchService searchService;
+    private readonly AdminSignupDeletionService signupDeletionService;
     private readonly AdminAccountUnlockService unlockService;
     private readonly AdminTwoFactorLinkService twoFactorLinkService;
     private readonly AdminSupportService supportService;
@@ -30,40 +31,69 @@ public class AdministrationController : ControllerBase
     // Reçoit les cas d'utilisation de l'administration.
     public AdministrationController(
         AdminAccountSearchService searchService,
+        AdminSignupDeletionService signupDeletionService,
         AdminAccountUnlockService unlockService,
         AdminTwoFactorLinkService twoFactorLinkService,
         AdminSupportService supportService,
         AdminStatisticsService statisticsService)
     {
         this.searchService = searchService;
+        this.signupDeletionService = signupDeletionService;
         this.unlockService = unlockService;
         this.twoFactorLinkService = twoFactorLinkService;
         this.supportService = supportService;
         this.statisticsService = statisticsService;
     }
 
-    // POST api/admin/accounts/search : le compte qui utilise exactement cette adresse, ou null. Aucune liste de comptes :
+    // POST api/admin/accounts/search : le compte qui utilise exactement cette adresse ; pour un compte Keycloak qui ne s'est jamais
+    // connecté à l'application, l'inscription ; sinon null. Aucune liste de comptes :
     // l'administrateur ne peut pas parcourir les utilisateurs. Chaque recherche est notée au journal. L'adresse cherchée passe
-    // dans le corps de la requête, jamais dans l'adresse de la route, qui finit dans les journaux d'un proxy (SS §7). Et comme
-    // toute écriture, une recherche notée au journal demande le jeton anti-CSRF, qu'un lien piégé n'a pas (SS §6).
+    // dans le corps de la requête, jamais dans l'adresse de la route, qui finit dans les journaux d'un proxy (SS §7). Un lien
+    // piégé ne peut pas la lancer : elle demande le jeton de Keycloak, qu'un navigateur n'envoie jamais de lui-même (SS §6).
     [HttpPost("accounts/search")]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<AdminAccountSearchResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> SearchAccount(AdminAccountSearchRequest request, CancellationToken cancellationToken = default)
     {
-        var result = await searchService.SearchAsync(SessionClaims.ReadUserId(User), request.Email, HttpContext.Connection.RemoteIpAddress, cancellationToken);
+        var result = await searchService.SearchAsync(ProfileClaims.ReadUserId(User), request.Email, HttpContext.Connection.RemoteIpAddress, cancellationToken);
 
         if (result is AdminAccountSearchResult.Found found)
         {
-            return Ok(new AdminAccountSearchResponse(CreateResponse(found.Account)));
+            return Ok(new AdminAccountSearchResponse(CreateResponse(found.Account), null));
+        }
+
+        if (result is AdminAccountSearchResult.SignupFound signupFound)
+        {
+            var signup = signupFound.Signup;
+            return Ok(new AdminAccountSearchResponse(null, new AdminSignupResponse(signup.KeycloakId, signup.Email, signup.IsEmailConfirmed, signup.SignedUpAt)));
         }
 
         if (result is AdminAccountSearchResult.NotFound)
         {
-            return Ok(new AdminAccountSearchResponse(null));
+            return Ok(new AdminAccountSearchResponse(null, null));
         }
 
         return AnswerFieldRefused(nameof(AdminAccountSearchRequest.Email), ErrorMessages.InvalidEmailAddress);
+    }
+
+    // DELETE api/admin/signups/{keycloakId} : efface chez Keycloak un compte qui ne s'est jamais connecté à l'application. Un
+    // compte qui a un profil ne s'efface pas d'ici (409).
+    [HttpDelete("signups/{keycloakId:guid}")]
+    [RequestSizeLimit(RequestSizeConfiguration.MaximumAdministrationRequestBytes)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.IdentityServiceUnavailableDescription)]
+    public async Task<IActionResult> DeleteSignup(Guid keycloakId, CancellationToken cancellationToken = default)
+    {
+        var result = await signupDeletionService.DeleteAsync(ProfileClaims.ReadUserId(User), keycloakId, HttpContext.Connection.RemoteIpAddress, cancellationToken);
+
+        return result switch
+        {
+            AdminSignupDeletionResult.Deleted => NoContent(),
+            AdminSignupDeletionResult.NotFound => Problem(statusCode: StatusCodes.Status404NotFound),
+            _ => Problem(statusCode: StatusCodes.Status409Conflict, title: ErrorMessages.SignupHasProfile)
+        };
     }
 
     // POST api/admin/accounts/{accountId}/unlock : débloque le compte, comme le lien de déblocage.
@@ -74,7 +104,7 @@ public class AdministrationController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> UnlockAccount(Guid accountId, CancellationToken cancellationToken = default)
     {
-        var result = await unlockService.UnlockAsync(SessionClaims.ReadUserId(User), accountId, HttpContext.Connection.RemoteIpAddress, cancellationToken);
+        var result = await unlockService.UnlockAsync(ProfileClaims.ReadUserId(User), accountId, HttpContext.Connection.RemoteIpAddress, cancellationToken);
 
         return result switch
         {
@@ -94,7 +124,7 @@ public class AdministrationController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> SendTwoFactorLink(Guid accountId, CancellationToken cancellationToken = default)
     {
-        var result = await twoFactorLinkService.SendAsync(SessionClaims.ReadUserId(User), accountId, HttpContext.Connection.RemoteIpAddress, cancellationToken);
+        var result = await twoFactorLinkService.SendAsync(ProfileClaims.ReadUserId(User), accountId, HttpContext.Connection.RemoteIpAddress, cancellationToken);
 
         return result switch
         {
@@ -157,7 +187,7 @@ public class AdministrationController : ControllerBase
     public async Task<IActionResult> AnswerSupportRequest(Guid requestId, AdminAnswerRequest request, CancellationToken cancellationToken = default)
     {
         var result = await supportService.AnswerAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             requestId,
             request.Content,
             HttpContext.Connection.RemoteIpAddress,
@@ -180,7 +210,7 @@ public class AdministrationController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ResolveSupportRequest(Guid requestId, CancellationToken cancellationToken = default)
     {
-        var result = await supportService.ResolveAsync(SessionClaims.ReadUserId(User), requestId, HttpContext.Connection.RemoteIpAddress, cancellationToken);
+        var result = await supportService.ResolveAsync(ProfileClaims.ReadUserId(User), requestId, HttpContext.Connection.RemoteIpAddress, cancellationToken);
 
         return result switch
         {
@@ -191,7 +221,8 @@ public class AdministrationController : ControllerBase
         };
     }
 
-    // GET api/admin/statistics : les comptes par état, les connexions bancaires actives et les demandes par état.
+    // GET api/admin/statistics : les comptes par état, les blocages des 30 derniers jours, les connexions bancaires actives et les
+    // demandes par état.
     [HttpGet("statistics")]
     [ProducesResponseType<AdminStatisticsResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ReadStatistics(CancellationToken cancellationToken = default)
@@ -202,8 +233,8 @@ public class AdministrationController : ControllerBase
             new AccountsByStateResponse(
                 statistics.NotConfirmedAccounts,
                 statistics.ActiveAccounts,
-                statistics.LockedAccounts,
                 statistics.AccountsBeingDeleted),
+            statistics.RecentLockouts,
             statistics.ActiveBankConnections,
             new SupportRequestsByStatusResponse(
                 statistics.SentRequests,

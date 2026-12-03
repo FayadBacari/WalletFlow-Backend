@@ -1,5 +1,6 @@
 using System.Net;
 using WalletFlow.Application.Emails;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.UserAccounts;
@@ -15,6 +16,7 @@ namespace WalletFlow.Application.Administration;
 public class AdminTwoFactorLinkService
 {
     private readonly IUserAccountRepository accountRepository;
+    private readonly IKeycloakAccounts keycloakAccounts;
     private readonly IEmailRequestRepository emailRequests;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
@@ -23,12 +25,14 @@ public class AdminTwoFactorLinkService
     // Reçoit l'accès aux comptes, la file d'e-mails, l'enregistrement avec réessai, le journal et l'horloge.
     public AdminTwoFactorLinkService(
         IUserAccountRepository accountRepository,
+        IKeycloakAccounts keycloakAccounts,
         IEmailRequestRepository emailRequests,
         DatabaseChangesSavingService savingService,
         SecurityJournalService securityJournal,
         TimeProvider clock)
     {
         this.accountRepository = accountRepository;
+        this.keycloakAccounts = keycloakAccounts;
         this.emailRequests = emailRequests;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
@@ -55,13 +59,15 @@ public class AdminTwoFactorLinkService
             return PreparedChanges<AdminTwoFactorLinkResult>.NothingToSave(new AdminTwoFactorLinkResult.NotFound());
         }
 
-        if (!account.IsTwoFactorEnabled)
+        // La double authentification et la date du mot de passe se lisent chez Keycloak.
+        var now = clock.GetUtcNow().UtcDateTime;
+        var keycloakState = await keycloakAccounts.FindAsync(account.KeycloakSubject, cancellationToken);
+        if (keycloakState?.IsTwoFactorEnabled != true)
         {
             return PreparedChanges<AdminTwoFactorLinkResult>.NothingToSave(new AdminTwoFactorLinkResult.TwoFactorNotEnabled());
         }
 
-        var now = clock.GetUtcNow().UtcDateTime;
-        if (!await securityJournal.IsPasswordOldEnoughForSupportLinkAsync(account.Id, cancellationToken))
+        if (keycloakState.PasswordSetAt == null || !TwoFactorAuthenticationRules.IsPasswordOldEnoughForSupportLink(keycloakState.PasswordSetAt, now))
         {
             return PreparedChanges<AdminTwoFactorLinkResult>.NothingToSave(new AdminTwoFactorLinkResult.PasswordChangedRecently());
         }

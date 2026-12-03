@@ -4,11 +4,6 @@ namespace WalletFlow.Api.Contracts;
 // c'est ici, à la frontière HTTP, que chaque résultat reçoit sa phrase.
 public static class ErrorMessages
 {
-    // Le même message quelle que soit la raison du refus : il ne dit jamais si le compte existe (GR Auth).
-    public const string WrongCredentials = "Identifiants incorrects";
-
-    // Le serveur refuse un calcul coûteux qu'il ne peut pas faire tout de suite : la requête n'a rien changé, et peut être refaite.
-    public const string ServerBusy = "Le serveur est très demandé. Réessaie dans quelques secondes.";
 
     public const string EmailNotConfirmed =
         "Ton adresse e-mail n'est pas encore confirmée. Ouvre le lien reçu par e-mail, ou inscris-toi à nouveau pour en recevoir un autre.";
@@ -19,49 +14,15 @@ public static class ErrorMessages
     public const string TermsNotAccepted = "Accepte les conditions générales d'utilisation pour créer ton compte.";
     public const string AdultNotConfirmed = "WalletFlow est réservé aux personnes d'au moins 18 ans : confirme-le pour créer ton compte.";
 
-    public const string PasswordBreaksRules =
-        "Le mot de passe doit contenir de 12 à 128 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial, sans caractère invisible.";
-
-    // Un mot de passe des fuites connues : les attaquants l'essaient en premier, sur tous les sites (SS §2).
-    public const string BreachedPassword =
-        "Ce mot de passe apparaît dans une fuite de données connue : il serait parmi les premiers essayés. Choisis-en un autre.";
-
-    public const string ConfirmationLinkNoLongerValid = "Ce lien n'est plus valable. Inscris-toi à nouveau pour en recevoir un autre.";
-
-    public const string WrongConfirmationPassword = "Ce n'est pas le mot de passe choisi à l'inscription. Si tu l'as oublié, inscris-toi à nouveau.";
-
-    public const string UnlockLinkNoLongerValid = "Ce lien n'est plus valable. Si ton compte est encore bloqué, utilise « Mot de passe oublié ».";
-
-    public const string RecoveryLinkNoLongerValid = "Ce lien n'est plus valable. Demande un nouveau lien avec « Mot de passe oublié ».";
-
     // Le mot de passe actuel, redemandé avant une action sensible (SS §2), ou à la confirmation d'une nouvelle adresse.
     public const string WrongCurrentPassword = "Ce mot de passe n'est pas le bon.";
 
-    public const string TwoFactorAlreadyEnabled = "La double authentification est déjà activée.";
-
-    public const string ActivationMustRestart = "Cette activation n'est plus valable. Recommence depuis le début.";
-
-    public const string WrongTwoFactorCode = "Ce code n'est pas bon. Vérifie-le, ou attends le code suivant.";
-
-    // Le même message pour un mauvais mot de passe et pour un mauvais code : une session volée ne peut pas servir à tester des mots de passe un par un.
-    public const string WrongPasswordOrCode = "Le mot de passe ou le code n'est pas bon.";
-
     public const string TwoFactorNotEnabled = "La double authentification n'est pas activée.";
-
-    public const string LoginMustRestart = "Cette connexion n'est plus valable. Reconnecte-toi.";
 
     public const string PersonalNameBreaksRules =
         "Ce champ contient de 1 à 50 caractères, sans caractère invisible. Laisse-le vide pour l'effacer.";
 
     public const string AccountChangedMeanwhile = "Ton compte vient de changer. Réessaie.";
-
-    public const string SameEmailAddress = "C'est déjà l'adresse de ton compte.";
-
-    public const string EmailChangeLinkNoLongerValid =
-        "Ce lien n'est plus valable. Demande un nouveau changement d'adresse depuis ton compte.";
-
-    // Seul le propriétaire de la boîte mail, qui a aussi le mot de passe du compte, peut lire ce message (voir EmailChangeConfirmationService).
-    public const string EmailAlreadyUsed = "Cette adresse est déjà utilisée par un autre compte.";
 
     public const string CategoryNameBreaksRules = "Le nom d'une catégorie contient de 1 à 50 caractères, sans caractère invisible.";
 
@@ -143,6 +104,25 @@ public static class ErrorMessages
 
     // SS §8 : l'administration est réservée à l'administrateur, qui doit avoir activé la double authentification.
     public const string AdministratorOnly = "Cette page est réservée à l'administrateur.";
+
+    // Jetons de Keycloak (SS §3) : les clés de « errors » qui disent à l'application quoi faire.
+    public const string ProfileRequiredKey = "profileRequired";
+    public const string ProfileRequired =
+        "Ton espace WalletFlow n'est pas encore créé : accepte les conditions générales d'utilisation pour continuer.";
+    public const string ReauthenticationRequiredKey = "reauthenticationRequired";
+    public const string ReauthenticationRequired = "Reconnecte-toi pour continuer.";
+    public const string InstallationRequiredKey = "installationRequired";
+    public const string InstallationRequired =
+        "Cet appareil n'est pas encore enregistré pour ton compte : l'application doit l'enregistrer avant de continuer.";
+    public const string InstallationIdInvalid = "L'identifiant d'installation doit être un UUID non nul.";
+    public const string SignupHasProfile =
+        "Ce compte s'est connecté à l'application entre-temps : il a maintenant un espace, que seule sa propre demande de suppression efface.";
+    public const string AccountBeingErasedKey = "accountBeingErased";
+    public const string AccountBeingErased =
+        "Ton compte est en cours d'effacement : la suppression demandée il y a 30 jours ne peut plus être annulée.";
+    public const string IdentityServiceUnavailable = "Le service de connexion ne répond pas. Réessaie dans quelques minutes.";
+    public const string KeycloakEmailNotConfirmed = "Confirme d'abord ton adresse e-mail avec le lien reçu, puis reconnecte-toi.";
+    public const string KeycloakEmailInvalid = "L'adresse e-mail de ton compte ne peut pas être utilisée par WalletFlow. Écris au support.";
 
     public const string AdministratorTwoFactorRequired = "Active la double authentification pour utiliser l'administration.";
 

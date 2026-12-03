@@ -1,19 +1,22 @@
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.UserAccounts;
 using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Application.Administration;
 
-// Cas d'utilisation : vérifie, à chaque requête d'administration, que l'utilisateur de la session est administrateur et qu'il a
-// activé la double authentification (GR Admin, SS §4 et §8). Le rôle est relu en base à chaque fois : un rôle retiré par
-// fn_changer_role ne sert plus dès la requête suivante, même dans une session déjà ouverte.
+// Cas d'utilisation : vérifie, à chaque requête d'administration, que l'utilisateur du jeton est administrateur et qu'il a
+// activé la double authentification chez Keycloak (GR Admin, SS §4 et §8). Le rôle est relu en base à chaque fois : un rôle
+// retiré par fn_changer_role ne sert plus dès la requête suivante, même avec un jeton déjà donné.
 public class AdministratorAccessService
 {
     private readonly IUserAccountRepository accountRepository;
+    private readonly IKeycloakAccounts keycloakAccounts;
 
     // Reçoit l'accès aux comptes.
-    public AdministratorAccessService(IUserAccountRepository accountRepository)
+    public AdministratorAccessService(IUserAccountRepository accountRepository, IKeycloakAccounts keycloakAccounts)
     {
         this.accountRepository = accountRepository;
+        this.keycloakAccounts = keycloakAccounts;
     }
 
     // Dit si l'utilisateur peut utiliser l'administration. Un compte qui n'existe plus n'est pas administrateur.
@@ -26,7 +29,8 @@ public class AdministratorAccessService
             return AdministratorAccess.NotAdministrator;
         }
 
-        if (!account.IsTwoFactorEnabled)
+        // Le rôle reste en base, donné depuis le serveur (GR Admin) ; la double authentification se lit chez Keycloak.
+        if ((await keycloakAccounts.FindAsync(account.KeycloakSubject, cancellationToken))?.IsTwoFactorEnabled != true)
         {
             return AdministratorAccess.TwoFactorRequired;
         }

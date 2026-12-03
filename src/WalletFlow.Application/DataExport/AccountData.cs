@@ -6,7 +6,7 @@ using WalletFlow.Domain.UsersAndSecurity;
 namespace WalletFlow.Application.DataExport;
 
 // Toutes les données d'un compte que l'utilisateur voit dans l'application, lues au même instant de la base (GR Compte, SS §6).
-// Aucun secret : ni empreinte de mot de passe, ni secret de double authentification, ni code de secours, ni jeton, ni session,
+// Aucun secret : ni empreinte de mot de passe, ni secret de double authentification, ni code de secours, ni jeton,
 // ni identifiant chez le prestataire bancaire. Ni le journal de sécurité, qui peut garder l'adresse IP d'un inconnu. Les appareils
 // n'y sont pas : l'application n'en montre rien, ils ne gardent que des jetons. Chaque liste a un ordre fixe.
 public record AccountData(

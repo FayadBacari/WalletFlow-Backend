@@ -5,26 +5,11 @@ using static WalletFlow.Tests.Infrastructure.LocalTestDatabase;
 
 namespace WalletFlow.Tests.Infrastructure;
 
-// Les empreintes de session et d'appareil sont des CHAR(64), comme celle des jetons (MPD §1.1).
+// Les empreintes des appareils sont des CHAR(64), comme celle des jetons (MPD §1.1).
 // EF Core doit les chercher avec ce type : avec du texte, PostgreSQL convertirait la colonne et n'utiliserait plus son index.
-// Chaque requête connectée cherche sa session : sans index, elle parcourrait toute la table.
+// Chaque requête connectée cherche son installation : sans index, elle parcourrait toute la table.
 public class HashColumnsUseIndexTests
 {
-    [Fact]
-    public async Task SessionSearchUsesThePrimaryKeyOfItsTable()
-    {
-        await using var databaseContext = CreateDatabaseContext();
-        await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        await ForbidFullTableScansAsync(databaseContext);
-
-        var sessionHash = new string('a', 64);
-        await using var command = databaseContext.UserSessions
-            .Where(row => row.Id == sessionHash)
-            .CreateDbCommand();
-
-        Assert.Contains("session_pkey", await ReadQueryPlanAsync(command));
-    }
-
     [Fact]
     public async Task DeviceSearchUsesTheUniqueIndexOfItsToken()
     {

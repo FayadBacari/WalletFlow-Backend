@@ -11,7 +11,7 @@ using WalletFlow.Domain.AccountsAndCategories;
 namespace WalletFlow.Api.Controllers;
 
 // Téléchargement de toutes ses données par l'utilisateur connecté (GR Compte, droit à la portabilité du RGPD ; SS §2 et §6).
-// Cette route demande une session, que [Authorize] redit, et le jeton anti-CSRF, comme toute route (voir Program.cs).
+// Cette route demande un jeton de Keycloak, que [Authorize] redit, comme toute route (voir Program.cs).
 [ApiController]
 [Route("api/account")]
 [Authorize]
@@ -27,24 +27,34 @@ public class DataExportController : ControllerBase
         this.exportService = exportService;
     }
 
-    // POST api/account/export : le mot de passe, et le code si la double authentification est activée, donnent le fichier de
-    // toutes les données du compte, à enregistrer sous « walletflow-donnees-AAAA-MM-JJ.json ». Le fichier se télécharge
-    // directement, il n'est jamais envoyé par e-mail, et rien ne doit le garder en cache (SS §6). POST et non GET : la requête
-    // porte le mot de passe, et chaque téléchargement est noté au journal.
+    // POST api/account/export : donne le fichier de toutes les données du compte, à enregistrer sous
+    // « walletflow-donnees-AAAA-MM-JJ.json », avec un jeton né d'une connexion à Keycloak de moins de 5 minutes. Le fichier se
+    // télécharge directement, il n'est jamais envoyé par e-mail, et rien ne doit le garder en cache (SS §6). POST et non GET :
+    // chaque téléchargement est noté au journal.
     [HttpPost("export")]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumAccountRequestBytes)]
     [ProducesResponseType<DataExportFile>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.ServerBusyDescription)]
-    public async Task<IActionResult> Export(DataExportRequest request, CancellationToken cancellationToken = default)
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.IdentityServiceUnavailableDescription)]
+    public async Task<IActionResult> Export(CancellationToken cancellationToken = default)
     {
+        var loginAt = KeycloakTokenChecks.ReadAuthenticationTime(User);
+        if (loginAt == null)
+        {
+            return this.AnswerReauthenticationRequired();
+        }
+
         var result = await exportService.ExportAsync(new DataExportAttempt
         {
-            UserId = SessionClaims.ReadUserId(User),
-            Password = request.Password,
-            Code = request.Code,
+            UserId = ProfileClaims.ReadUserId(User),
+            KeycloakLoginAt = loginAt.Value,
             IpAddress = HttpContext.Connection.RemoteIpAddress
         },
         cancellationToken);
+
+        if (result is DataExportResult.ReauthenticationRequired)
+        {
+            return this.AnswerReauthenticationRequired();
+        }
 
         if (result is DataExportResult.Exported exported)
         {
@@ -62,25 +72,7 @@ public class DataExportController : ControllerBase
             return this.AnswerTooManyRequests(RetryDelays.DataExport);
         }
 
-        if (result is DataExportResult.TooManyPasswordChecks)
-        {
-            return this.AnswerTooManyRequests(RetryDelays.PasswordChecks);
-        }
-
-        if (result is DataExportResult.AccountGone)
-        {
-            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: UserSessionAuthenticationHandler.LoginRequiredMessage);
-        }
-
-        if (result is DataExportResult.WrongPassword)
-        {
-            ModelState.AddModelError(nameof(DataExportRequest.Password), ErrorMessages.WrongCurrentPassword);
-            return ValidationProblem();
-        }
-
-        // Le même message pour les deux champs : l'erreur ne dit pas lequel est faux.
-        ModelState.AddModelError(ApiErrorConfiguration.GeneralErrorsKey, ErrorMessages.WrongPasswordOrCode);
-        return ValidationProblem();
+        return Problem(statusCode: StatusCodes.Status401Unauthorized, title: WalletFlowAuthentication.LoginRequiredMessage);
     }
 
     // Donne le fichier tel que l'utilisateur le télécharge.

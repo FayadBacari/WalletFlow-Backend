@@ -20,7 +20,7 @@ public class ConcurrentSuggestionRequestsTests
     // stratégies (voir StrategyTestRows).
     private static async Task<User> SaveAccountWithDataAsync(string email, DateOnly month)
     {
-        var account = new User { Email = email, PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+        var account = new User { Email = email, KeycloakSubject = Guid.NewGuid() };
         await using (var databaseContext = LocalTestDatabase.CreateDatabaseContext())
         {
             databaseContext.Add(account);

@@ -10,8 +10,8 @@ using WalletFlow.Application.Transactions;
 namespace WalletFlow.Api.Controllers;
 
 // Opérations bancaires de l'utilisateur connecté : la recherche, le changement de catégorie et la marque de transfert
-// (GR Comptes et GR Dépenses). Ces routes demandent une session, que [Authorize] redit, et le jeton anti-CSRF, comme toute
-// route (voir Program.cs). L'opération ou la catégorie d'un autre utilisateur répond 404,
+// (GR Comptes et GR Dépenses). Ces routes demandent un jeton de Keycloak, que [Authorize] redit, comme toute route (voir
+// Program.cs). L'opération ou la catégorie d'un autre utilisateur répond 404,
 // comme une adresse qui n'existe pas : rien ne dit qu'elle existe (SS §4).
 [ApiController]
 [Route("api/transactions")]
@@ -45,7 +45,7 @@ public class TransactionsController : ControllerBase
     {
         var page = request.Page ?? 1;
         var result = await searchService.SearchAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             request.Text,
             request.AmountInCents,
             request.From,
@@ -92,7 +92,7 @@ public class TransactionsController : ControllerBase
     public async Task<IActionResult> ChangeCategory(Guid transactionId, TransactionCategoryRequest request, CancellationToken cancellationToken = default)
     {
         var result = await categoryChangeService.ChangeAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             transactionId,
             request.CategoryId,
             request.ApplyToFutureTransactions,
@@ -132,7 +132,7 @@ public class TransactionsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> MarkTransfer(Guid transactionId, TransactionTransferRequest request, CancellationToken cancellationToken = default)
     {
-        var result = await transferService.MarkAsync(SessionClaims.ReadUserId(User), transactionId, request.IsInternalTransfer, cancellationToken);
+        var result = await transferService.MarkAsync(ProfileClaims.ReadUserId(User), transactionId, request.IsInternalTransfer, cancellationToken);
 
         if (result is TransactionTransferResult.Marked marked)
         {
@@ -152,7 +152,7 @@ public class TransactionsController : ControllerBase
     private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
             resourceId);

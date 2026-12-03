@@ -13,11 +13,10 @@ Le choix de PostgreSQL ne vient pas des règles de gestion : il a été fait au 
 |---------------------------|--------------------|-----------------------------------------------------------------------------------------------|
 | AN 36 (UUID)              | UUID               | Identifiants, générés par `gen_random_uuid()`                                                 |
 | AN n                      | VARCHAR(n)         | Textes                                                                                        |
-| AN 64 (empreinte SHA-256) | CHAR(64)           | `empreinte_jeton`, `jeton_appareil`, `id_session`                                             |
-| AN 45 (adresse IP)        | INET               | `adresse_ip_evenement`, `adresse_ip_demande`, format IPv4 ou IPv6 vérifié                     |
+| AN 64 (empreinte SHA-256) | CHAR(64)           | `empreinte_jeton`, `jeton_appareil`                                                           |
+| AN 45 (adresse IP)        | INET               | `adresse_ip_evenement`, format IPv4 ou IPv6 vérifié                                           |
 | N (montant, 10 chiffres)  | INTEGER            | Montants en centimes                                                                          |
-| N 1, N 3                  | SMALLINT           | `nb_tentatives_echouees`, `nb_blocages`, `nb_essais_envoi`, `nb_essais_jeton`, `seuil_alerte` |
-| N 19 (pas de temps)       | BIGINT             | `dernier_pas_totp`, en pas de 30 secondes depuis 1970                                         |
+| N 1, N 3                  | SMALLINT           | `nb_essais_envoi`, `nb_essais_jeton`, `seuil_alerte`                                          |
 | N 19 (référence)          | BIGINT             | `montant_reference`, en centimes : une somme du mois, qui peut dépasser un montant            |
 | D                         | DATE               | `date_transaction`, `mois_suggestion`, `mois_economie`                                        |
 | DH                        | TIMESTAMPTZ        | Dates et heures, avec fuseau horaire                                                          |
@@ -67,48 +66,35 @@ BEGIN;
 
 -- 1. Utilisateur et sécurité du compte (GR Auth, GR Perso, SS §2, §3, §11)
 
+-- Chaque profil est relié à un compte Keycloak, qui garde le mot de passe, la confirmation de l'adresse, la double
+-- authentification et le blocage (SS §2 et §3).
 CREATE TABLE utilisateur (
     id_utilisateur           UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    email_utilisateur        VARCHAR(254) NOT NULL UNIQUE,
-    mot_de_passe_hash        VARCHAR(255) NOT NULL,
+    email_utilisateur        VARCHAR(254) NOT NULL,
     nom_utilisateur          VARCHAR(50),
     prenom_utilisateur       VARCHAR(50),
     role_utilisateur         VARCHAR(20)  NOT NULL DEFAULT 'utilisateur',
-    email_confirme           BOOLEAN      NOT NULL DEFAULT FALSE,
-    double_auth_activee      BOOLEAN      NOT NULL DEFAULT FALSE,
-    secret_totp_chiffre      VARCHAR(255),
     canal_notification       VARCHAR(10)  NOT NULL DEFAULT 'email',
-    nb_tentatives_echouees   SMALLINT     NOT NULL DEFAULT 0,
-    nb_blocages              SMALLINT     NOT NULL DEFAULT 0,
-    date_fin_blocage         TIMESTAMPTZ,
     date_demande_suppression TIMESTAMPTZ,
     dernier_mois_suggestions DATE,
-    dernier_pas_totp         BIGINT,
     version_cgu_acceptee     VARCHAR(20),
     date_acceptation_cgu     TIMESTAMPTZ,
+    sujet_keycloak           UUID         NOT NULL UNIQUE,
+    date_alerte_code_secours TIMESTAMPTZ,
     CONSTRAINT ck_utilisateur_email CHECK (email_utilisateur = lower(email_utilisateur)),
     CONSTRAINT ck_utilisateur_nom CHECK (char_length(nom_utilisateur) >= 1),
     CONSTRAINT ck_utilisateur_prenom CHECK (char_length(prenom_utilisateur) >= 1),
     CONSTRAINT ck_utilisateur_role CHECK (role_utilisateur IN ('utilisateur', 'administrateur')),
-    CONSTRAINT ck_utilisateur_totp CHECK (double_auth_activee = (secret_totp_chiffre IS NOT NULL)),
     CONSTRAINT ck_utilisateur_canal CHECK (
         canal_notification IN ('email', 'telephone', 'les_deux')),
     CONSTRAINT ck_utilisateur_mois_suggestions CHECK (EXTRACT(DAY FROM dernier_mois_suggestions) = 1),
-    CONSTRAINT ck_utilisateur_tentatives CHECK (nb_tentatives_echouees BETWEEN 0 AND 5),
-    CONSTRAINT ck_utilisateur_blocages CHECK (nb_blocages BETWEEN 0 AND 8),
-    CONSTRAINT ck_utilisateur_pas_totp CHECK (dernier_pas_totp IS NULL OR (double_auth_activee AND dernier_pas_totp > 0)),
-    CONSTRAINT ck_utilisateur_mot_de_passe CHECK (char_length(mot_de_passe_hash) >= 1),
     CONSTRAINT ck_utilisateur_version_cgu CHECK (char_length(version_cgu_acceptee) >= 1),
     CONSTRAINT ck_utilisateur_cgu CHECK ((version_cgu_acceptee IS NULL) = (date_acceptation_cgu IS NULL))
 );
 
-CREATE TABLE code_secours (
-    id_code_secours               UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    empreinte_code_secours        VARCHAR(255) NOT NULL,
-    date_utilisation_code_secours TIMESTAMPTZ,
-    id_utilisateur                UUID         NOT NULL
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE
-);
+-- L'adresse d'un profil n'est qu'une copie de celle de Keycloak (décision D9) : deux copies peuvent la porter un moment, quand
+-- deux comptes l'échangent. Elle n'est donc pas unique.
+CREATE INDEX ix_utilisateur_email ON utilisateur (email_utilisateur);
 
 CREATE TABLE jeton (
     id_jeton               UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -116,19 +102,12 @@ CREATE TABLE jeton (
     empreinte_jeton        CHAR(64)     NOT NULL UNIQUE,
     date_expiration_jeton  TIMESTAMPTZ  NOT NULL,
     date_utilisation_jeton TIMESTAMPTZ,
-    nouvel_email           VARCHAR(254),
     nb_essais_jeton        SMALLINT     NOT NULL DEFAULT 0,
     id_utilisateur         UUID         NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    CONSTRAINT ck_jeton_type CHECK (type_jeton IN (
-        'confirmation_inscription', 'recuperation_mdp', 'deblocage', 'changement_email',
-        'desactivation_double_auth')),
-    CONSTRAINT ck_jeton_nouvel_email CHECK (
-        (type_jeton = 'changement_email') = (nouvel_email IS NOT NULL)),
-    CONSTRAINT ck_jeton_nouvel_email_minuscules CHECK (nouvel_email = lower(nouvel_email)),
+    CONSTRAINT ck_jeton_type CHECK (type_jeton IN ('desactivation_double_auth')),
     CONSTRAINT ck_jeton_essais CHECK (nb_essais_jeton BETWEEN 0 AND 5),
-    CONSTRAINT ck_jeton_essais_type CHECK (
-        nb_essais_jeton = 0 OR type_jeton IN ('confirmation_inscription', 'changement_email', 'desactivation_double_auth'))
+    CONSTRAINT ck_jeton_essais_type CHECK (nb_essais_jeton = 0 OR type_jeton IN ('desactivation_double_auth'))
 );
 
 -- Un appareil inutilisé depuis un an est oublié, sauf le plus récent du compte ; un compte en garde 20 au plus (SS §3).
@@ -139,16 +118,6 @@ CREATE TABLE appareil (
     id_utilisateur                   UUID         NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
     date_derniere_connexion_appareil TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-
--- Une session expire après 30 minutes sans activité, et 12 heures après sa création ; un compte en garde 10 au plus (SS §3).
-CREATE TABLE session (
-    id_session             CHAR(64)     PRIMARY KEY,
-    date_derniere_activite TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    id_utilisateur         UUID         NOT NULL
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    date_creation_session  TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    CONSTRAINT ck_session_dates CHECK (date_creation_session <= date_derniere_activite)
 );
 
 CREATE TABLE evenement_securite (
@@ -164,31 +133,10 @@ CREATE TABLE evenement_securite (
     CONSTRAINT ck_evenement_type CHECK (type_evenement IN (
         'connexion', 'blocage', 'deblocage', 'recuperation_mdp', 'changement_mdp',
         'changement_email', 'activation_double_auth', 'desactivation_double_auth',
-        'connexion_banque', 'deconnexion_banque', 'export_donnees', 'demande_suppression',
+        'connexion_banque', 'deconnexion_banque', 'export_donnees', 'demande_suppression', 'annulation_suppression',
         'action_admin', 'changement_role', 'acces_refuse')),
     CONSTRAINT ck_evenement_resultat CHECK (resultat_evenement IN ('succes', 'echec')),
     CONSTRAINT ck_evenement_vise CHECK (type_evenement = 'action_admin' OR id_utilisateur_vise IS NULL)
-);
-
--- Une connexion dont le mot de passe est bon attend son code 5 minutes au plus, avec 5 codes au plus (SS §2). Elle garde
--- l'empreinte SHA-256 de l'empreinte du mot de passe vérifié : un changement de mot de passe pendant l'attente l'annule.
-CREATE TABLE connexion_attente (
-    empreinte_jeton_attente CHAR(64)    PRIMARY KEY,
-    empreinte_mdp_verifie   CHAR(64)    NOT NULL,
-    nb_codes_essayes        SMALLINT    NOT NULL DEFAULT 0,
-    date_expiration_attente TIMESTAMPTZ NOT NULL,
-    id_utilisateur          UUID        NOT NULL
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    CONSTRAINT ck_connexion_attente_codes CHECK (nb_codes_essayes BETWEEN 0 AND 5)
-);
-
--- Le secret d'une activation de la double authentification attend son premier code 10 minutes au plus, chiffré comme
--- celui d'un compte activé (SS §2 et §7).
-CREATE TABLE secret_attente (
-    id_utilisateur         UUID         PRIMARY KEY
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    secret_chiffre_attente VARCHAR(255) NOT NULL,
-    date_expiration_secret TIMESTAMPTZ  NOT NULL
 );
 
 -- Les essais comptés par les limites de débit (SS §6), dans une fenêtre glissante. La clé est une empreinte : la table ne
@@ -431,19 +379,15 @@ CREATE TABLE reponse_support (
     CONSTRAINT ck_reponse_contenu CHECK (char_length(contenu_reponse) >= 1)
 );
 
--- La file d'e-mails (DD §9.4) : aucun secret, chaque lien est créé au moment de l'envoi. Seule une récupération garde
--- l'adresse IP de sa demande : son résultat va au journal de sécurité avec elle. Une récupération ne vise aucun
--- compte : elle entre dans la file avant de savoir si l'adresse en a un. Une réponse au support n'en vise pas non
--- plus : elle part à l'adresse lue dans sa demande au moment de l'envoi. L'e-mail d'effacement n'en vise plus : il
--- entre dans la file avec l'effacement du compte. Tout autre e-mail vise un compte. Seuls la récupération, le lien
--- vers la nouvelle adresse, l'avis à l'ancienne et l'e-mail d'effacement gardent une adresse, en minuscules comme
--- celle du compte. Un e-mail d'alerte, et lui seul, est lié à son alerte ; une réponse au support, et elle seule, à
--- sa réponse.
+-- La file d'e-mails (DD §9.4) : aucun secret, chaque lien est créé au moment de l'envoi. Une réponse au support ne vise
+-- aucun compte : elle part à l'adresse lue dans sa demande au moment de l'envoi. L'e-mail d'effacement n'en vise plus : il
+-- entre dans la file avec l'effacement du compte. Tout autre e-mail vise un compte. Seuls l'avis à l'ancienne adresse et
+-- l'e-mail d'effacement gardent une adresse, en minuscules comme celle du compte. Un e-mail d'alerte, et lui seul, est lié
+-- à son alerte ; une réponse au support, et elle seule, à sa réponse.
 CREATE TABLE demande_email (
     id_demande_email      UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
     type_demande_email    VARCHAR(30)  NOT NULL,
     adresse_email_demande VARCHAR(254),
-    adresse_ip_demande    INET,
     date_demande_email    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     nb_essais_envoi       SMALLINT     NOT NULL DEFAULT 0,
     date_prochain_essai   TIMESTAMPTZ  NOT NULL DEFAULT now(),
@@ -454,30 +398,24 @@ CREATE TABLE demande_email (
     id_reponse            UUID         UNIQUE
         REFERENCES reponse_support (id_reponse) ON DELETE CASCADE,
     CONSTRAINT ck_demande_email_type CHECK (type_demande_email IN (
-        'recuperation_mdp', 'deblocage', 'changement_email', 'avis_ancienne_adresse',
-        'nouvel_appareil', 'changement_mdp', 'desactivation_double_auth', 'utilisation_code_secours',
+        'avis_ancienne_adresse', 'nouvel_appareil', 'desactivation_double_auth', 'utilisation_code_secours',
         'lien_double_auth', 'reponse_support', 'alerte', 'demande_suppression', 'annulation_suppression',
-        'effacement_compte', 'lien_inscription', 'avis_inscription')),
+        'effacement_compte')),
     CONSTRAINT ck_demande_email_essais CHECK (nb_essais_envoi BETWEEN 0 AND 5),
     CONSTRAINT ck_demande_email_compte CHECK (
-        (type_demande_email IN ('recuperation_mdp', 'reponse_support', 'effacement_compte')) = (id_utilisateur IS NULL)),
+        (type_demande_email IN ('reponse_support', 'effacement_compte')) = (id_utilisateur IS NULL)),
     CONSTRAINT ck_demande_email_adresse CHECK (
-        (type_demande_email IN ('recuperation_mdp', 'changement_email', 'avis_ancienne_adresse', 'effacement_compte'))
-        = (adresse_email_demande IS NOT NULL)),
+        (type_demande_email IN ('avis_ancienne_adresse', 'effacement_compte')) = (adresse_email_demande IS NOT NULL)),
     CONSTRAINT ck_demande_email_minuscules CHECK (adresse_email_demande = lower(adresse_email_demande)),
     CONSTRAINT ck_demande_email_alerte CHECK ((type_demande_email = 'alerte') = (id_alerte IS NOT NULL)),
     CONSTRAINT ck_demande_email_reponse CHECK (
-        (type_demande_email = 'reponse_support') = (id_reponse IS NOT NULL)),
-    CONSTRAINT ck_demande_email_ip CHECK (
-        adresse_ip_demande IS NULL OR type_demande_email = 'recuperation_mdp')
+        (type_demande_email = 'reponse_support') = (id_reponse IS NOT NULL))
 );
 
 -- 5. Index sur les clés étrangères et les recherches fréquentes
 
-CREATE INDEX ix_code_secours_utilisateur ON code_secours (id_utilisateur);
 CREATE INDEX ix_jeton_utilisateur ON jeton (id_utilisateur);
 CREATE INDEX ix_appareil_utilisateur ON appareil (id_utilisateur);
-CREATE INDEX ix_session_utilisateur ON session (id_utilisateur);
 CREATE INDEX ix_evenement_utilisateur ON evenement_securite (id_utilisateur);
 CREATE INDEX ix_evenement_vise ON evenement_securite (id_utilisateur_vise);
 CREATE INDEX ix_evenement_date ON evenement_securite (date_evenement);
@@ -496,9 +434,6 @@ CREATE INDEX ix_demande_statut_date ON demande_support (statut_demande, date_dem
 CREATE INDEX ix_reponse_demande ON reponse_support (id_demande);
 CREATE INDEX ix_demande_email_utilisateur ON demande_email (id_utilisateur);
 CREATE INDEX ix_demande_email_essai ON demande_email (date_prochain_essai);
-CREATE INDEX ix_connexion_attente_utilisateur ON connexion_attente (id_utilisateur);
-CREATE INDEX ix_connexion_attente_expiration ON connexion_attente (date_expiration_attente);
-CREATE INDEX ix_secret_attente_expiration ON secret_attente (date_expiration_secret);
 CREATE INDEX ix_autorisation_attente_utilisateur ON autorisation_attente (id_utilisateur);
 CREATE INDEX ix_autorisation_attente_connexion ON autorisation_attente (id_connexion_renouvelee);
 CREATE INDEX ix_autorisation_attente_expiration ON autorisation_attente (date_expiration_state);
@@ -578,22 +513,26 @@ $$;
 
 -- SS §8 : le rôle d'un utilisateur ne change que par cette fonction, lancée avec un compte administrateur de
 -- PostgreSQL. Elle ne donne aucun droit de plus : elle s'exécute avec les droits de celui qui la lance, et
--- l'application ne peut pas la lancer (section 8). Elle refuse un compte non confirmé et un rôle que le compte a
--- déjà, et écrit le changement au journal de sécurité.
+-- l'application ne peut pas la lancer (section 8). Elle refuse un rôle que le compte a déjà, et écrit le changement au
+-- journal de sécurité. Elle refuse aussi une adresse que portent plusieurs comptes : la copie de l'adresse d'un profil
+-- Keycloak n'est pas unique (D9), et deviner le compte pourrait donner le rôle à quelqu'un d'autre.
 CREATE FUNCTION fn_changer_role(adresse VARCHAR, nouveau_role VARCHAR) RETURNS void LANGUAGE plpgsql
     SET search_path = public, pg_temp AS $$
 DECLARE
     compte      UUID;
     role_actuel VARCHAR;
 BEGIN
-    SELECT id_utilisateur, role_utilisateur INTO compte, role_actuel
-    FROM public.utilisateur
-    WHERE email_utilisateur = lower(adresse) AND email_confirme
-    FOR UPDATE;
-
-    IF compte IS NULL THEN
-        RAISE EXCEPTION 'Aucun compte confirmé n''utilise l''adresse %', adresse;
-    END IF;
+    BEGIN
+        SELECT id_utilisateur, role_utilisateur INTO STRICT compte, role_actuel
+        FROM public.utilisateur
+        WHERE email_utilisateur = lower(adresse)
+        FOR UPDATE;
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            RAISE EXCEPTION 'Aucun compte n''utilise l''adresse %', adresse;
+        WHEN TOO_MANY_ROWS THEN
+            RAISE EXCEPTION 'Plusieurs comptes utilisent l''adresse % : aucun rôle ne change. Une adresse changée chez Keycloak se recopie au plus tard la nuit suivante.', adresse;
+    END;
 
     IF role_actuel = nouveau_role THEN
         RAISE EXCEPTION 'Ce compte a déjà le rôle %', nouveau_role;
@@ -652,16 +591,12 @@ REVOKE INSERT, UPDATE, DELETE ON type_alerte FROM walletflow_app;
 REVOKE UPDATE, DELETE ON evenement_securite FROM walletflow_app;
 REVOKE INSERT, UPDATE ON utilisateur FROM walletflow_app;
 GRANT INSERT (
-    id_utilisateur, email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur,
-    email_confirme, double_auth_activee, secret_totp_chiffre, canal_notification,
-    nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression,
-    version_cgu_acceptee, date_acceptation_cgu)
+    id_utilisateur, email_utilisateur, nom_utilisateur, prenom_utilisateur, canal_notification, date_demande_suppression,
+    version_cgu_acceptee, date_acceptation_cgu, sujet_keycloak)
     ON utilisateur TO walletflow_app;
 GRANT UPDATE (
-    email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur,
-    email_confirme, double_auth_activee, secret_totp_chiffre, canal_notification,
-    nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression,
-    dernier_mois_suggestions, dernier_pas_totp, version_cgu_acceptee, date_acceptation_cgu)
+    email_utilisateur, nom_utilisateur, prenom_utilisateur, canal_notification, date_demande_suppression,
+    dernier_mois_suggestions, version_cgu_acceptee, date_acceptation_cgu, date_alerte_code_secours)
     ON utilisateur TO walletflow_app;
 REVOKE EXECUTE ON FUNCTION fn_effacer_vieux_evenements() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION fn_effacer_vieux_evenements() TO walletflow_app;
@@ -678,44 +613,42 @@ COMMIT;
 
 **Vérifié par la base de données**
 - Les valeurs possibles, les longueurs minimales et les bornes des montants (contraintes `ck_`).
-- Le secret TOTP rempli seulement quand la double authentification est activée ; la nouvelle adresse seulement pour un jeton de changement d'e-mail ; des essais du mot de passe comptés, 5 au plus, seulement pour les liens qui le demandent : confirmation de l'inscription, changement d'adresse, désactivation de la double authentification (`ck_jeton_essais_type`).
-- Une empreinte de mot de passe jamais vide (`ck_utilisateur_mot_de_passe`) ; la version des CGU acceptées et sa date remplies ensemble (`ck_utilisateur_cgu`, `ck_utilisateur_version_cgu`).
+- Chaque profil relié à un seul compte Keycloak (`sujet_keycloak`, obligatoire et unique) ; un seul type de lien, celui du support qui désactive la double authentification, dont les essais du mot de passe sont comptés, 5 au plus (`ck_jeton_type`, `ck_jeton_essais`, `ck_jeton_essais_type`).
+- La version des CGU acceptées et sa date remplies ensemble (`ck_utilisateur_cgu`, `ck_utilisateur_version_cgu`).
 - Une date de réponse d'une suggestion seulement après sa réponse (`ck_suggestion_date_statut`).
-- Le pas du dernier code TOTP seulement quand la double authentification est activée, et positif (`ck_utilisateur_pas_totp`) ; une session jamais active avant son ouverture (`ck_session_dates`).
 - Pour un dépassement, une référence au moins égale à l'économie (`ck_suggestion_reference`) ; une économie réalisée de 0 à 1 000 000 000 centimes, au premier jour d'un mois, une seule par stratégie et par mois (`ck_economie_montant`, `ck_economie_mois`, clé primaire).
 - Une seule catégorie « Autres » par utilisateur (`ux_categorie_autres`).
 - Une règle de classement qui appartient à l'utilisateur de sa catégorie, et un seul libellé par utilisateur (`fk_regle_categorie`, `ux_regle_libelle`).
 - Une seule suggestion par règle et par mois, et par catégorie pour le dépassement (`ux_suggestion_categorie_mois`, `ux_suggestion_regle_mois`).
 - Une alerte qui ne part qu'une fois, avec exactement ce que son type demande (`ux_alerte_budget`, `ux_alerte_suggestion`, `ux_alerte_autorisation`, `ck_alerte_contenu`).
-- Une demande d'e-mail qui vise un compte, sauf une récupération, une réponse au support ou l'e-mail d'effacement, qui n'en visent aucun, qui ne garde l'adresse IP que pour une récupération (`ck_demande_email_ip`), une adresse, en minuscules, que pour une récupération, un changement d'adresse, l'avis à l'ancienne adresse ou l'e-mail d'effacement, et qui n'est liée à une alerte que pour un e-mail d'alerte, et à une réponse que pour une réponse au support (`ck_demande_email_compte`, `ck_demande_email_adresse`, `ck_demande_email_minuscules`, `ck_demande_email_alerte`, `ck_demande_email_reponse`).
+- Une demande d'e-mail qui vise un compte, sauf une réponse au support ou l'e-mail d'effacement, qui n'en visent aucun, qui ne garde une adresse, en minuscules, que pour l'avis à l'ancienne adresse ou l'e-mail d'effacement, et qui n'est liée à une alerte que pour un e-mail d'alerte, et à une réponse que pour une réponse au support (`ck_demande_email_compte`, `ck_demande_email_adresse`, `ck_demande_email_minuscules`, `ck_demande_email_alerte`, `ck_demande_email_reponse`).
 - Un compte visé seulement pour une action de l'administrateur (`ck_evenement_vise`).
 - Chaque compte et chaque opération reçus de la banque, enregistrés une seule fois (`ux_compte_externe`, `ux_transaction_externe`).
 - Une alerte non désactivable toujours activée (`tg_parametrer_controle`).
 - L'effacement d'un compte utilisateur (`tg_utilisateur_avant_suppression` et les règles ON DELETE).
 - Toutes les fonctions et tous les déclencheurs cherchent les tables temporaires en dernier et nomment le schéma de leurs tables (`SET search_path = public, pg_temp`) : une table temporaire de l'application ne peut ni prendre la place d'une vraie table, ni faire exécuter son code avec les droits du propriétaire du script (fonctions SECURITY DEFINER), ni faire désactiver une alerte de sécurité (`fn_parametrer_controle`).
 - Les essais comptés par les limites de débit : `fn_compter_essai` compte un essai dans une fenêtre glissante, s'il en reste, un à la fois pour une même clé : deux requêtes simultanées, même sur deux instances de l'API, ne dépassent jamais une limite ensemble (SS §6). Seule l'empreinte de la limite et de ce qu'elle compte est gardée.
-- Ce qui attend en base, effacé avec son compte : les connexions qui attendent leur code, 5 essais au plus (`ck_connexion_attente_codes`), les secrets d'activation, chiffrés, et les autorisations bancaires commencées, dont la connexion renouvelée appartient au même utilisateur (`fk_autorisation_connexion`).
+- Ce qui attend en base, effacé avec son compte : les autorisations bancaires commencées, dont la connexion renouvelée appartient au même utilisateur (`fk_autorisation_connexion`).
 - Aucun objet créé par l'application dans le schéma `public` : ni table, ni fonction, ni type (section 8 du script, pour PostgreSQL 13 et 14 ; PostgreSQL 15 le fait déjà).
-- Le pas du dernier code TOTP et le mois des dernières stratégies, que l'application peut changer mais n'écrit jamais à l'inscription (droits de `walletflow_app`).
-- Le rôle d'un utilisateur, que l'application ne peut ni choisir ni changer, et le journal de sécurité, auquel elle ne peut qu'ajouter des événements (droits de `walletflow_app`, section 8 du script). Seule la fonction `fn_effacer_vieux_evenements` efface les événements de plus d'un an. Le rôle ne change que par la fonction `fn_changer_role`, lancée avec le compte administrateur de PostgreSQL : elle refuse un compte non confirmé ou qui a déjà ce rôle, et écrit le changement au journal (SS §8).
+- Le mois des dernières stratégies et la date de la dernière alerte de code de secours, que l'application peut changer mais n'écrit jamais à la création du profil (droits de `walletflow_app`).
+- Le rôle d'un utilisateur, que l'application ne peut ni choisir ni changer, et le journal de sécurité, auquel elle ne peut qu'ajouter des événements (droits de `walletflow_app`, section 8 du script). Seule la fonction `fn_effacer_vieux_evenements` efface les événements de plus d'un an. Le rôle ne change que par la fonction `fn_changer_role`, lancée avec le compte administrateur de PostgreSQL : elle refuse un compte qui a déjà ce rôle, et une adresse que portent plusieurs profils, et écrit le changement au journal (SS §8).
 
 **Vérifié par l'application**
 - L'appartenance au même utilisateur : la catégorie d'une transaction et son compte (SS §4).
-- Une seule réponse par stratégie, et un calcul du mois qui ne la croise pas : chaque réponse et chaque calcul écrivent le verrou des stratégies de l'utilisateur (`verrou_utilisateur`, domaine `strategies`) en vérifiant sa version (`xmin`) ; de deux écritures simultanées, la seconde échoue et refait ses contrôles (SS §5). Les autres écritures du compte, comme une connexion, ne gênent pas ce verrou. Les demandes de support d'un utilisateur passent de même une par une (domaine `support`).
+- Une seule réponse par stratégie, et un calcul du mois qui ne la croise pas : chaque réponse et chaque calcul écrivent le verrou des stratégies de l'utilisateur (`verrou_utilisateur`, domaine `strategies`) en vérifiant sa version (`xmin`) ; de deux écritures simultanées, la seconde échoue et refait ses contrôles (SS §5). Les autres écritures du compte, comme un changement du canal des alertes, ne gênent pas ce verrou. Les demandes de support d'un utilisateur passent de même une par une (domaine `support`).
 - Une économie réalisée seulement pour une stratégie acceptée, au plus égale à son économie mensuelle, et mesurée une fois pour chacun des 3 mois qui suivent son mois évalué (GR Stratégies).
 - La catégorie « Autres » ni renommée ni supprimée, et les transactions d'une catégorie déplacées dans « Autres » avant sa suppression (GR Dépenses).
 - La création des 8 catégories par défaut, dans la même transaction SQL que l'utilisateur (cardinalité 1,n de DISPOSER).
-- Le hachage des mots de passe et des codes de secours, et le chiffrement du secret TOTP, avant l'enregistrement (SS §2). Le secret chiffré porte le numéro de sa clé, et une tâche quotidienne le rechiffre avec la clé actuelle (SS §7).
-- Un code TOTP qui ne sert qu'une fois : son pas est comparé à `dernier_pas_totp` et noté dans la transaction SQL de l'action qu'il autorise, qui réécrit la ligne de l'utilisateur en vérifiant sa version (`xmin`) : de deux requêtes avec le même code, la seconde échoue, relit le compte et refuse (SS §2).
-- Les plafonds : 10 sessions et 20 appareils par compte, la connexion de trop fermant la session la moins récemment active et le nouvel appareil de trop faisant oublier le moins récemment utilisé (SS §3).
-- Les durées : expiration des jetons, fermeture des sessions après 30 minutes d'inactivité ou 12 heures après leur ouverture, oubli des appareils inutilisés depuis un an sauf le plus récent de chaque compte, mise à jour des comptes jusqu'à 4 fois par jour, rappel 7 jours avant la fin d'une autorisation bancaire, effacement des comptes 30 jours après la demande, effacement des comptes non confirmés une fois leur lien expiré, effacement des demandes de support un an après leur envoi, avec leurs réponses, conservation du journal un an (la tâche appelle `fn_effacer_vieux_evenements`). Ce sont des tâches planifiées.
+- Rien de l'identité : Keycloak garde et vérifie le mot de passe, la confirmation de l'adresse, la double authentification, les codes de secours et le blocage. L'API n'en lit que le jeton qu'il signe, et ce que donne son API d'administration (SS §2 et §3).
+- Le plafond de 20 appareils par compte, le nouvel appareil de trop faisant oublier le moins récemment utilisé (SS §3).
+- Les durées : expiration des jetons, oubli des appareils inutilisés depuis un an sauf le plus récent de chaque compte, mise à jour des comptes jusqu'à 4 fois par jour, rappel 7 jours avant la fin d'une autorisation bancaire, effacement des comptes 30 jours après la demande, effacement chez Keycloak des inscriptions non confirmées une fois leur lien expiré, effacement des demandes de support un an après leur envoi, avec leurs réponses, conservation du journal un an (la tâche appelle `fn_effacer_vieux_evenements`). Ce sont des tâches planifiées.
 - Le calcul des stratégies une fois par mois, la pause de 30 jours après une stratégie ignorée, l'effacement des stratégies dépassées et la mesure des économies, au moment du calcul (GR Stratégies). Une stratégie ignorée est aussi effacée à la fin de sa pause par la tâche des stratégies, même sans calcul.
 - Les alertes : la préférence de l'utilisateur, le passage des seuils de budget après chaque changement des dépenses du mois ou du budget, et l'effacement de l'alerte d'une connexion quand son autorisation est renouvelée (GR Notif, GR Dépenses, GR Comptes).
 - La file d'e-mails : les essais d'envoi, 5 au plus (1 min, 5 min, 30 min, puis 2 h d'attente), et l'effacement d'une demande une fois l'e-mail parti. L'effacement des alertes de budget et de stratégie deux mois après leur mois, et le calcul des stratégies de chaque utilisateur à partir du 5, avec son alerte, sont des tâches planifiées (SS §7, §9).
 - La révocation de l'autorisation chez le prestataire, quand l'utilisateur déconnecte une banque ou demande la suppression de son compte (GR Comptes, GR Suppression).
 - Le support : une demande passe « en cours » à chaque réponse, même si elle était « résolue », et seul l'administrateur y répond ou la passe « résolue ». Chaque réponse part par e-mail, à l'adresse lue dans la demande au moment de l'envoi (GR Admin).
-- L'administration : la double authentification activée pour l'administrateur, la recherche d'un compte par son adresse exacte seulement, et le lien qui désactive la double authentification. Ce lien ne sert que si le mot de passe n'a pas changé depuis au moins 7 jours, d'après les événements `changement_mdp` réussis du journal, et ferme alors toutes les sessions du compte. Chaque essai du mot de passe y est enregistré avant sa vérification, en vérifiant la version du jeton (`xmin`) : même lancés en même temps, 5 essais au plus sont vérifiés (GR Admin, GR Auth). Les liens de confirmation de l'inscription et de changement d'adresse comptent leurs essais de la même façon.
-- L'effacement de ce qui n'a plus cours : les attentes expirées et les essais de plus d'un jour, par une tâche horaire.
+- L'administration : la double authentification activée pour l'administrateur, la recherche d'un compte par son adresse exacte seulement, et le lien qui désactive la double authentification. Ce lien ne sert que si le mot de passe n'a pas changé depuis au moins 7 jours, d'après la date que Keycloak en garde, et Keycloak ferme alors toutes les sessions du compte. Chaque essai du mot de passe y est enregistré avant sa vérification, en vérifiant la version du jeton (`xmin`) : même lancés en même temps, 5 essais au plus sont vérifiés (GR Admin, GR Auth).
+- L'effacement de ce qui n'a plus cours : les autorisations bancaires expirées et les essais de plus d'un jour, par une tâche horaire.
 
 
 ## 4. Mise en place
@@ -723,4 +656,4 @@ COMMIT;
 1. Créer une base vide, puis y lancer `database/migrate.sh` avec un compte administrateur de PostgreSQL : les migrations de `database/migrations` y passent dans l'ordre, et donnent exactement le schéma de la section 2. Une base existante ne reçoit que ce qui lui manque. Une base créée avant cet outil par le script de la section 2 s'adopte une seule fois avec `database/migrate.sh --baseline`.
 2. Définir le mot de passe de `walletflow_app` à part, par exemple avec `ALTER ROLE walletflow_app PASSWORD '…'`, et le ranger dans les secrets de l'application (SS §7).
 3. Configurer l'application pour qu'elle se connecte avec `walletflow_app`, jamais avec le compte administrateur.
-4. Une fois le compte du responsable créé et confirmé dans l'application, lui donner le rôle d'administrateur avec le compte administrateur de PostgreSQL : `SELECT fn_changer_role('adresse du compte', 'administrateur');` (SS §8).
+4. Une fois le compte du responsable créé chez Keycloak, et son profil créé dans l'application, lui donner le rôle d'administrateur avec le compte administrateur de PostgreSQL : `SELECT fn_changer_role('adresse du compte', 'administrateur');` (SS §8).

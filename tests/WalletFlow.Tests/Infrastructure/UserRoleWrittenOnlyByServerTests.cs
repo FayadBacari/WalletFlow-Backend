@@ -14,7 +14,7 @@ public class UserRoleWrittenOnlyByServerTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var newAccount = new User { Email = "test-role-par-defaut@exemple.test", PasswordHash = "empreinte-de-test" };
+        var newAccount = new User { Email = "test-role-par-defaut@exemple.test", KeycloakSubject = Guid.NewGuid() };
 
         databaseContext.Users.Add(newAccount);
         await databaseContext.SaveChangesAsync();
@@ -29,7 +29,7 @@ public class UserRoleWrittenOnlyByServerTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var newAccount = new User { Email = "test-role-admin@exemple.test", PasswordHash = "empreinte-de-test", Role = UserRole.Administrator };
+        var newAccount = new User { Email = "test-role-admin@exemple.test", Role = UserRole.Administrator, KeycloakSubject = Guid.NewGuid() };
 
         databaseContext.Users.Add(newAccount);
         var exception = await Assert.ThrowsAsync<DbUpdateException>(() => databaseContext.SaveChangesAsync());
@@ -43,7 +43,7 @@ public class UserRoleWrittenOnlyByServerTests
     {
         await using var databaseContext = CreateDatabaseContext();
         await using var transaction = await databaseContext.Database.BeginTransactionAsync();
-        var existingAccount = new User { Email = "test-role-change@exemple.test", PasswordHash = "empreinte-de-test" };
+        var existingAccount = new User { Email = "test-role-change@exemple.test", KeycloakSubject = Guid.NewGuid() };
         databaseContext.Users.Add(existingAccount);
         await databaseContext.SaveChangesAsync();
 

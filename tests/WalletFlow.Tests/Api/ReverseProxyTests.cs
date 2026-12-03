@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using WalletFlow.Api.Configuration;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -22,27 +22,29 @@ public class ReverseProxyTests
         });
     }
 
-    // Envoie une connexion ratée depuis cette adresse, avec cet en-tête X-Forwarded-For, et renvoie l'adresse notée au journal.
+    // Fait demander les statistiques de l'administration par un utilisateur qui n'est pas administrateur, depuis cette adresse et
+    // avec cet en-tête X-Forwarded-For. L'accès refusé est noté au journal : renvoie l'adresse notée.
     private static async Task<IPAddress?> ReadJournalAddressAsync(
         ApiFactoryWithFakes api,
         WebApplicationFactory<Program> server,
         string socketAddress,
         string forwardedFor)
     {
+        var (account, subject, installation) = AddTokenAccount(api, "utilisateur-" + Guid.NewGuid().ToString("N") + "@exemple.test");
         var client = server.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        SendTokenFrom(client, api, subject, account.Email, installation);
         client.DefaultRequestHeaders.Add(VisitorAddressStartupFilter.VisitorAddressHeader, socketAddress);
         client.DefaultRequestHeaders.Add("X-Forwarded-For", forwardedFor);
 
-        await SendLoginRequestAsync(client, Email, WrongPassword);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin/statistics")).StatusCode);
 
-        return api.SecurityEventRepository.SavedSecurityEvents.Last().IpAddress;
+        return api.SecurityEventRepository.SavedSecurityEvents.Last(securityEvent => securityEvent.UserId == account.Id).IpAddress;
     }
 
     [Fact]
     public async Task ClientAddressIsReadFromADeclaredProxyOnly()
     {
         using var api = new ApiFactoryWithFakes();
-        await AddAccountAsync(api);
         using var server = CreateApiBehindProxy(api);
 
         Assert.Equal(IPAddress.Parse("203.0.113.50"), await ReadJournalAddressAsync(api, server, "10.0.0.5", "203.0.113.50"));
@@ -55,7 +57,6 @@ public class ReverseProxyTests
     public async Task WithoutDeclaredProxyOnlyALocalProxyIsBelieved()
     {
         using var api = new ApiFactoryWithFakes();
-        await AddAccountAsync(api);
 
         Assert.Equal(IPAddress.Parse("198.51.100.9"), await ReadJournalAddressAsync(api, api, "198.51.100.9", "203.0.113.52"));
         Assert.Equal(IPAddress.Parse("203.0.113.53"), await ReadJournalAddressAsync(api, api, "127.0.0.1", "203.0.113.53"));

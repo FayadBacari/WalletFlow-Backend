@@ -3,8 +3,8 @@ using Microsoft.AspNetCore.Mvc.ActionConstraints;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Configuration;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
+using static WalletFlow.Tests.Api.ApiTestValues;
 using WalletFlow.Api.Filters;
 
 namespace WalletFlow.Tests.Api;
@@ -21,24 +21,20 @@ public class BankRateLimitTests
         "POST api/bank-connections/finish", "DELETE api/bank-connections/{connectionId:guid}"
     };
 
-    // Ajoute un compte, le connecte dans un nouveau navigateur, et renvoie ce navigateur.
-    private static async Task<HttpClient> LogInAsync(ApiFactoryWithFakes api, string email = Email)
+    // Ajoute un compte, le connecte par un jeton de Keycloak, et renvoie son client.
+    private static HttpClient LogIn(ApiFactoryWithFakes api, string email = Email)
     {
-        await AddAccountAsync(api, email);
-        var client = CreateBrowserClient(api);
-        await LogInThenGetCsrfTokenAsync(client, email);
-
-        return client;
+        return LogInWithToken(api, email).Client;
     }
 
-    // Le 21e appel de l'heure reçoit « trop de requêtes », et seulement pour cette session : une autre session appelle encore,
-    // et la même session lit encore ses connexions, qui n'appellent pas le prestataire.
+    // Le 21e appel de l'heure reçoit « trop de requêtes », et seulement pour cet utilisateur : un autre utilisateur appelle
+    // encore, et le même lit encore ses connexions, qui n'appellent pas le prestataire.
     [Fact]
-    public async Task TwentyFirstBankCallOfTheHourIsRefusedForThisSessionOnly()
+    public async Task TwentyFirstBankCallOfTheHourIsRefusedForThisUserOnly()
     {
         using var api = new ApiFactoryWithFakes();
-        var client = await LogInAsync(api);
-        var otherClient = await LogInAsync(api, OtherUserEmail);
+        var client = LogIn(api);
+        var otherClient = LogIn(api, OtherUserEmail);
 
         for (var callNumber = 1; callNumber <= 20; callNumber++)
         {

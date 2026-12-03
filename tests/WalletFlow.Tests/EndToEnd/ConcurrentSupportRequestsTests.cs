@@ -25,7 +25,7 @@ public class ConcurrentSupportRequestsTests
 
         try
         {
-            var account = new User { Email = email, PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+            var account = new User { Email = email, KeycloakSubject = Guid.NewGuid() };
             await using (var setupContext = LocalTestDatabase.CreateDatabaseContext())
             {
                 setupContext.Users.Add(account);

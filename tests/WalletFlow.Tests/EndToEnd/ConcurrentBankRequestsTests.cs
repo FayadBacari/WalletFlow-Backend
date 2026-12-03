@@ -21,7 +21,7 @@ public class ConcurrentBankRequestsTests
     // Enregistre pour de vrai un compte confirmé.
     private static async Task<User> SaveAccountAsync(string email)
     {
-        var account = new User { Email = email, PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+        var account = new User { Email = email, KeycloakSubject = Guid.NewGuid() };
 
         await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
         databaseContext.Users.Add(account);

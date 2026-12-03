@@ -4,30 +4,17 @@
 | UTILISATEUR              | Clé    |
 |--------------------------|--------|
 | **id_utilisateur**       | PK     |
-| email_utilisateur        | Unique |
-| mot_de_passe_hash        |        |
+| email_utilisateur        |        |
 | nom_utilisateur          |        |
 | prenom_utilisateur       |        |
 | role_utilisateur         |        |
-| email_confirme           |        |
-| double_auth_activee      |        |
-| secret_totp_chiffre      |        |
 | canal_notification       |        |
-| nb_tentatives_echouees   |        |
-| nb_blocages              |        |
-| date_fin_blocage         |        |
 | date_demande_suppression |        |
 | dernier_mois_suggestions |        |
-| dernier_pas_totp         |        |
 | version_cgu_acceptee     |        |
 | date_acceptation_cgu     |        |
-
-| CODE_SECOURS                  | Clé              |
-|-------------------------------|------------------|
-| **id_code_secours**           | PK               |
-| empreinte_code_secours        |                  |
-| date_utilisation_code_secours |                  |
-| #id_utilisateur               | FK → UTILISATEUR |
+| sujet_keycloak           | Unique |
+| date_alerte_code_secours |        |
 
 | JETON                  | Clé              |
 |------------------------|------------------|
@@ -36,7 +23,6 @@
 | empreinte_jeton        | Unique           |
 | date_expiration_jeton  |                  |
 | date_utilisation_jeton |                  |
-| nouvel_email           |                  |
 | nb_essais_jeton        |                  |
 | #id_utilisateur        | FK → UTILISATEUR |
 
@@ -47,13 +33,6 @@
 | jeton_push                       |                  |
 | date_derniere_connexion_appareil |                  |
 | #id_utilisateur                  | FK → UTILISATEUR |
-
-| SESSION                | Clé              |
-|------------------------|------------------|
-| **id_session**         | PK               |
-| date_derniere_activite |                  |
-| date_creation_session  |                  |
-| #id_utilisateur        | FK → UTILISATEUR |
 
 | EVENEMENT_SECURITE   | Clé                           |
 |----------------------|-------------------------------|
@@ -156,7 +135,6 @@
 | **id_demande_email**  | PK                                        |
 | type_demande_email    |                                           |
 | adresse_email_demande |                                           |
-| adresse_ip_demande    |                                           |
 | date_demande_email    |                                           |
 | nb_essais_envoi       |                                           |
 | date_prochain_essai   |                                           |
@@ -179,20 +157,6 @@
 | contenu_reponse |                      |
 | date_reponse    |                      |
 | #id_demande     | FK → DEMANDE_SUPPORT |
-
-| CONNEXION_ATTENTE           | Clé              |
-|-----------------------------|------------------|
-| **empreinte_jeton_attente** | PK               |
-| empreinte_mdp_verifie       |                  |
-| nb_codes_essayes            |                  |
-| date_expiration_attente     |                  |
-| #id_utilisateur             | FK → UTILISATEUR |
-
-| SECRET_ATTENTE         | Clé                  |
-|------------------------|----------------------|
-| **#id_utilisateur**    | PK, FK → UTILISATEUR |
-| secret_chiffre_attente |                      |
-| date_expiration_secret |                      |
 
 | AUTORISATION_ATTENTE     | Clé                                                        |
 |--------------------------|------------------------------------------------------------|
@@ -217,10 +181,8 @@
 
 | Relation             | Clé étrangère           | Référence          | Obligatoire  | Association  |
 |----------------------|-------------------------|--------------------|--------------|--------------|
-| CODE_SECOURS         | id_utilisateur          | UTILISATEUR        | Oui          | OBTENIR      |
 | JETON                | id_utilisateur          | UTILISATEUR        | Oui          | DEMANDER     |
 | APPAREIL             | id_utilisateur          | UTILISATEUR        | Oui          | UTILISER     |
-| SESSION              | id_utilisateur          | UTILISATEUR        | Oui          | OUVRIR       |
 | EVENEMENT_SECURITE   | id_utilisateur          | UTILISATEUR        | Non          | TRACER       |
 | EVENEMENT_SECURITE   | id_utilisateur_vise     | UTILISATEUR        | Non          | CONCERNER    |
 | CONNEXION_BANCAIRE   | id_utilisateur          | UTILISATEUR        | Oui          | AUTORISER    |
@@ -244,8 +206,6 @@
 | DEMANDE_EMAIL        | id_reponse              | REPONSE_SUPPORT    | Non (unique) | TRANSMETTRE  |
 | DEMANDE_SUPPORT      | id_utilisateur          | UTILISATEUR        | Non          | EMETTRE      |
 | REPONSE_SUPPORT      | id_demande              | DEMANDE_SUPPORT    | Oui          | REPONDRE     |
-| CONNEXION_ATTENTE    | id_utilisateur          | UTILISATEUR        | Oui          | PATIENTER    |
-| SECRET_ATTENTE       | id_utilisateur          | UTILISATEUR        | Oui          | ACTIVER      |
 | AUTORISATION_ATTENTE | id_utilisateur          | UTILISATEUR        | Oui          | COMMENCER    |
 | AUTORISATION_ATTENTE | id_connexion_renouvelee | CONNEXION_BANCAIRE | Non          | RENOUVELER   |
 | VERROU_UTILISATEUR   | id_utilisateur          | UTILISATEUR        | Oui          | VERROUILLER  |

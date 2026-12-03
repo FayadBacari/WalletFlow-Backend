@@ -1,0 +1,21 @@
+# Keycloak de test du job « Image Docker » de la CI (.github/workflows/ci.yml), lancé avec compose.yaml :
+#   docker compose --file compose.yaml --file .github/keycloak-https.yaml up --detach --wait keycloak
+# Le même Keycloak qu'en développement, avec sa base, Mailpit et le realm du dépôt, mais en HTTPS : l'API en production refuse
+# un émetteur de jetons en HTTP (SS §3). Le certificat de localhost et sa clé viennent du dossier KEYCLOAK_TLS_FOLDER, où la CI
+# les crée, signés par une autorité jetable. L'adresse publique devient https://localhost:8443 : c'est l'émetteur que portent
+# les jetons, et l'adresse où l'API lit les clés de Keycloak. Les points de santé (port 9000, jamais publié) restent en HTTP,
+# pour la sonde de compose.yaml : sinon, ils suivraient le HTTPS de Keycloak.
+services:
+  keycloak:
+    command:
+      - start-dev
+      - --import-realm
+      - --https-certificate-file=/opt/keycloak/conf/tls/keycloak.pem
+      - --https-certificate-key-file=/opt/keycloak/conf/tls/keycloak.key
+      - --http-management-scheme=http
+    environment:
+      KC_HOSTNAME: https://localhost:8443
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ${KEYCLOAK_TLS_FOLDER:?Donne KEYCLOAK_TLS_FOLDER}:/opt/keycloak/conf/tls:ro

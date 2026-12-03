@@ -1,6 +1,6 @@
 namespace WalletFlow.Domain.UsersAndSecurity;
 
-// Nature d'un événement du journal de sécurité (type_evenement, DD §4.5).
+// Nature d'un événement du journal de sécurité (type_evenement, DD §4.3).
 public enum SecurityEventType
 {
     Login,                 // connexion
@@ -15,6 +15,7 @@ public enum SecurityEventType
     BankDisconnection,     // deconnexion_banque
     DataExport,            // export_donnees
     DeletionRequest,       // demande_suppression
+    DeletionCancellation,  // annulation_suppression
     AdminAction,           // action_admin
     RoleChange,            // changement_role
     AccessDenied           // acces_refuse

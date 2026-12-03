@@ -45,16 +45,13 @@ public class AccountDeletionRepositoryTests
             await databaseContext.Alerts.CountAsync(alert => alert.UserId == userId),
             await databaseContext.SupportRequests.CountAsync(request => request.UserId == userId),
             await databaseContext.SupportResponses.CountAsync(response => response.SupportRequestId == rows.Request.Id),
-            await databaseContext.UserSessions.CountAsync(session => session.UserId == userId),
             await databaseContext.Devices.CountAsync(device => device.UserId == userId),
             await databaseContext.EmailTokens.CountAsync(token => token.UserId == userId),
-            await databaseContext.BackupCodes.CountAsync(code => code.UserId == userId),
             await databaseContext.EmailRequests.CountAsync(request => request.UserId == userId)
         };
     }
 
-    // Ajoute au compte ce que FullAccountRows n'a pas : une session, un appareil, un lien, un code de secours, un e-mail en
-    // attente et un événement du journal.
+    // Ajoute au compte ce que FullAccountRows n'a pas : un appareil, un lien, un e-mail en attente et un événement du journal.
     private static async Task<SecurityEvent> SaveSecurityRowsAsync(WalletFlowDatabaseContext databaseContext, Guid userId)
     {
         var ownEvent = new SecurityEvent
@@ -66,10 +63,8 @@ public class AccountDeletionRepositoryTests
             UserId = userId
         };
         databaseContext.SecurityEvents.Add(ownEvent);
-        databaseContext.UserSessions.Add(new UserSession { CreatedAt = Now, Id = CreateHash(), LastActivityAt = Now, UserId = userId });
         databaseContext.Devices.Add(new Device { DeviceToken = CreateHash(), UserId = userId, LastUsedAt = Now });
-        databaseContext.EmailTokens.Add(new EmailToken { Type = EmailTokenType.PasswordRecovery, TokenHash = CreateHash(), ExpiresAt = Now.AddMinutes(30), UserId = userId });
-        databaseContext.BackupCodes.Add(new BackupCode { CodeHash = "empreinte-de-code-de-test", UserId = userId });
+        databaseContext.EmailTokens.Add(new EmailToken { Type = EmailTokenType.TwoFactorDeactivation, TokenHash = CreateHash(), ExpiresAt = Now.AddHours(24), UserId = userId });
         databaseContext.EmailRequests.Add(EmailRequest.ForNewDevice(userId, Now));
         await databaseContext.SaveChangesAsync();
         databaseContext.ChangeTracker.Clear();
@@ -145,7 +140,7 @@ public class AccountDeletionRepositoryTests
         Assert.True(await databaseContext.Users.AnyAsync(user => user.Id == saved.Id));
     }
 
-    // SS §7 : la demande efface tous les liens du compte, quel que soit leur type, et seulement les siens.
+    // SS §7 : la demande efface les liens du compte, et seulement les siens.
     [Fact]
     public async Task EveryLinkOfTheAccountIsRemoved()
     {
@@ -154,10 +149,8 @@ public class AccountDeletionRepositoryTests
         var account = await SaveAccountAsync(databaseContext, "test-liens-suppression@exemple.test");
         var other = await SaveAccountAsync(databaseContext, "test-liens-suppression-autre@exemple.test");
         databaseContext.EmailTokens.AddRange(
-            new EmailToken { Type = EmailTokenType.PasswordRecovery, TokenHash = CreateHash(), ExpiresAt = Now.AddMinutes(30), UserId = account.Id },
-            new EmailToken { Type = EmailTokenType.EmailChange, TokenHash = CreateHash(), NewEmail = "nouvelle-suppression@exemple.test", ExpiresAt = Now.AddHours(24), UserId = account.Id },
             new EmailToken { Type = EmailTokenType.TwoFactorDeactivation, TokenHash = CreateHash(), ExpiresAt = Now.AddHours(24), UserId = account.Id },
-            new EmailToken { Type = EmailTokenType.PasswordRecovery, TokenHash = CreateHash(), ExpiresAt = Now.AddMinutes(30), UserId = other.Id });
+            new EmailToken { Type = EmailTokenType.TwoFactorDeactivation, TokenHash = CreateHash(), ExpiresAt = Now.AddHours(24), UserId = other.Id });
         await databaseContext.SaveChangesAsync();
         databaseContext.ChangeTracker.Clear();
 

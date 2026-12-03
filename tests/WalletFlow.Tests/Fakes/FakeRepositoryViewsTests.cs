@@ -9,9 +9,8 @@ using WalletFlow.Application.Security;
 using WalletFlow.Application.Suggestions;
 using WalletFlow.Application.Support;
 using WalletFlow.Application.Transactions;
-using WalletFlow.Application.TwoFactorAuthentication;
 using WalletFlow.Application.UserAccounts;
-using WalletFlow.Application.UserSessions;
+using WalletFlow.Application.Devices;
 using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Api;
@@ -78,7 +77,7 @@ public class FakeRepositoryViewsTests
         Assert.Equal(new List<Category> { keptCategory }, categories.SavedCategories);
     }
 
-    // Dans une portée de l'API, chacun des 13 faux dépôts est une vue distincte de celle de la fabrique, sur la même fausse base :
+    // Dans une portée de l'API, chacun des 12 faux dépôts est une vue distincte de celle de la fabrique, sur la même fausse base :
     // ses données enregistrées sont les mêmes listes.
     [Fact]
     public void EveryRepositoryOfAScopeIsAViewOnTheSameDatabase()
@@ -89,8 +88,7 @@ public class FakeRepositoryViewsTests
         var rootsAndViews = new List<(object Root, object View)>
         {
             (api.AccountRepository, services.GetRequiredService<IUserAccountRepository>()),
-            (api.SessionRepository, services.GetRequiredService<IUserSessionRepository>()),
-            (api.TwoFactorRepository, services.GetRequiredService<ITwoFactorAuthenticationRepository>()),
+            (api.DeviceRepository, services.GetRequiredService<IDeviceRepository>()),
             (api.SecurityEventRepository, services.GetRequiredService<ISecurityEventRepository>()),
             (api.CategoryRepository, services.GetRequiredService<ICategoryRepository>()),
             (api.BankRepository, services.GetRequiredService<IBankConnectionRepository>()),
@@ -117,7 +115,7 @@ public class FakeRepositoryViewsTests
             }
         }
 
-        Assert.True(sharedListCount >= 24, "Seules " + sharedListCount + " listes enregistrées ont été comparées.");
+        Assert.True(sharedListCount >= 22, "Seules " + sharedListCount + " listes enregistrées ont été comparées.");
     }
 
     // Dans une API de test, chaque portée de services a ses propres vues et sa propre unité de travail, et une même portée garde

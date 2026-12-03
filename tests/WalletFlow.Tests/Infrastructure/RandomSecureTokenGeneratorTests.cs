@@ -2,7 +2,6 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.Security;
 
 namespace WalletFlow.Tests.Infrastructure;
@@ -11,34 +10,6 @@ namespace WalletFlow.Tests.Infrastructure;
 public class RandomSecureTokenGeneratorTests
 {
     private readonly RandomSecureTokenGenerator generator = new RandomSecureTokenGenerator();
-
-    [Fact]
-    public void BackupCodeHasTheExpectedFormatAndNeverComesBackTwice()
-    {
-        var backupCodes = new HashSet<string>();
-
-        for (var codeNumber = 1; codeNumber <= 1000; codeNumber++)
-        {
-            var backupCode = generator.GenerateBackupCode();
-
-            Assert.True(TwoFactorAuthenticationRules.HasBackupCodeFormat(backupCode));
-            Assert.True(backupCodes.Add(backupCode));
-        }
-    }
-
-    // Sur 10 000 caractères, chacun des 32 caractères permis doit sortir : un tirage réduit à quelques-uns donnerait des codes faciles à deviner.
-    [Fact]
-    public void EveryAllowedCharacterComesOutOfTheBackupCodes()
-    {
-        var seenCharacters = new HashSet<char>();
-
-        for (var codeNumber = 1; codeNumber <= 1000; codeNumber++)
-        {
-            seenCharacters.UnionWith(generator.GenerateBackupCode());
-        }
-
-        Assert.Equal(32, seenCharacters.Count);
-    }
 
     [Fact]
     public void TokenContainsAtLeast128RandomBitsAndCanBePlacedInLink()

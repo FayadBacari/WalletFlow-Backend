@@ -220,8 +220,7 @@ public class FakeSuggestionRepository : ISuggestionRepository, ITransactionalFak
         foreach (var user in users)
         {
             var hasTransaction = Transactions != null && await Transactions.FindEarliestDateAsync(user.Id, null, cancellationToken) != null;
-            var isDue = user.IsEmailConfirmed
-                && user.DeletionRequestedAt == null
+            var isDue = user.DeletionRequestedAt == null
                 && (user.LastSuggestionMonth == null || user.LastSuggestionMonth < month)
                 && hasTransaction
                 && (afterUserId == null || string.CompareOrdinal(user.Id.ToString(), afterUserId.Value.ToString()) > 0);

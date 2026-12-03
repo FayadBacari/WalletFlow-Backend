@@ -52,17 +52,6 @@ public class EmailRequestRepository : IEmailRequestRepository
         databaseContext.EmailRequests.Remove(request);
     }
 
-    // Prépare la sortie des liens d'inscription qui attendent pour ce compte. EF Core suit ces demandes : si la tâche de fond
-    // vient d'en sortir une, son effacement ne trouve plus la ligne, et l'enregistrement échoue.
-    public async Task PrepareWaitingSignupLinksRemovalAsync(Guid userId, CancellationToken cancellationToken = default)
-    {
-        var waitingLinks = await databaseContext.EmailRequests
-            .Where(request => request.UserId == userId && request.Type == EmailRequestType.SignupConfirmationLink)
-            .ToListAsync(cancellationToken);
-
-        databaseContext.EmailRequests.RemoveRange(waitingLinks);
-    }
-
     // Juste avant un enregistrement : note s'il fait entrer des demandes dans la file.
     private void NoteNewRequests(object? sender, SavingChangesEventArgs eventArgs)
     {

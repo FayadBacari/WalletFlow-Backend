@@ -10,8 +10,8 @@ using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Domain.Suggestions;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Infrastructure;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
-using static WalletFlow.Tests.EndToEnd.RealAccountSteps;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.EndToEnd.KeycloakJourneySteps;
 using static WalletFlow.Tests.EndToEnd.TestAccountCleanup;
 
 namespace WalletFlow.Tests.EndToEnd;
@@ -24,8 +24,8 @@ public class SuggestionJourneyTests
 {
     private const string SuggestionsEndpoint = "/api/suggestions";
 
-    // Envoie cette requête avec le jeton anti-CSRF.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body, string csrfToken)
+    // Envoie cette requête avec le jeton de Keycloak du client.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body)
     {
         var request = new HttpRequestMessage(method, address);
 
@@ -33,8 +33,6 @@ public class SuggestionJourneyTests
         {
             request.Content = JsonContent.Create(body);
         }
-
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
 
         return await client.SendAsync(request);
     }
@@ -50,7 +48,7 @@ public class SuggestionJourneyTests
 
     // Calcule le mois de ce compte comme la tâche horaire. La tâche entière n'est pas lancée : elle toucherait les comptes des
     // autres tests de la base.
-    private static async Task CalculateMonthAsync(ApiFactoryWithRealDatabase api, Guid userId)
+    private static async Task CalculateMonthAsync(ApiFactoryWithKeycloakTokens api, Guid userId)
     {
         await using var scope = api.Services.CreateAsyncScope();
         var calculation = scope.ServiceProvider.GetRequiredService<SuggestionCalculationService>();
@@ -70,19 +68,15 @@ public class SuggestionJourneyTests
     [Fact]
     public async Task SuggestionsLiveTheirWholeLifeThroughTheRealApi()
     {
-        using var api = new ApiFactoryWithRealDatabase();
+        using var api = new ApiFactoryWithKeycloakTokens();
         var emailA = CreateUniqueEmail("parcours-suggestions-a");
         var emailB = CreateUniqueEmail("parcours-suggestions-b");
-        var browserA = CreateBrowser(api);
-        var browserB = CreateBrowser(api);
         var month = SuggestionRules.FindEvaluatedMonth(UsersCalendar.FindToday(DateTimeOffset.UtcNow));
 
         try
         {
-            await RegisterThenConfirmAsync(api, browserA, emailA);
-            await RegisterThenConfirmAsync(api, browserB, emailB);
-            var csrfTokenA = await LogInThenGetCsrfTokenAsync(browserA, emailA);
-            var csrfTokenB = await LogInThenGetCsrfTokenAsync(browserB, emailB);
+            var browserA = await CreateKeycloakUserAsync(api, emailA);
+            var browserB = await CreateKeycloakUserAsync(api, emailB);
             await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
             var accountA = await databaseContext.Users.AsNoTracking().SingleAsync(row => row.Email == emailA);
             var accountB = await databaseContext.Users.AsNoTracking().SingleAsync(row => row.Email == emailB);
@@ -105,13 +99,13 @@ public class SuggestionJourneyTests
             Assert.Equal(StrategyTestRows.OverrunSavings, overrunView.GetProperty("monthlySavingsInCents").GetInt32());
             Assert.Equal(StrategyTestRows.ProposedBudget, overrunView.GetProperty("proposedBudgetInCents").GetInt32());
 
-            var acceptByB = await SendAsync(browserB, HttpMethod.Post, SuggestionsEndpoint + "/" + overrun + "/accept", new { setBudget = true }, csrfTokenB);
-            var ignoreByB = await SendAsync(browserB, HttpMethod.Post, SuggestionsEndpoint + "/" + insufficient + "/ignore", null, csrfTokenB);
+            var acceptByB = await SendAsync(browserB, HttpMethod.Post, SuggestionsEndpoint + "/" + overrun + "/accept", new { setBudget = true });
+            var ignoreByB = await SendAsync(browserB, HttpMethod.Post, SuggestionsEndpoint + "/" + insufficient + "/ignore", null);
             Assert.Equal(HttpStatusCode.NotFound, acceptByB.StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, ignoreByB.StatusCode);
 
-            var acceptByA = await SendAsync(browserA, HttpMethod.Post, SuggestionsEndpoint + "/" + overrun + "/accept", new { setBudget = true }, csrfTokenA);
-            var ignoreByA = await SendAsync(browserA, HttpMethod.Post, SuggestionsEndpoint + "/" + insufficient + "/ignore", null, csrfTokenA);
+            var acceptByA = await SendAsync(browserA, HttpMethod.Post, SuggestionsEndpoint + "/" + overrun + "/accept", new { setBudget = true });
+            var ignoreByA = await SendAsync(browserA, HttpMethod.Post, SuggestionsEndpoint + "/" + insufficient + "/ignore", null);
             Assert.Equal(HttpStatusCode.OK, acceptByA.StatusCode);
             Assert.Equal(HttpStatusCode.NoContent, ignoreByA.StatusCode);
             var acceptance = JsonDocument.Parse(await acceptByA.Content.ReadAsStringAsync()).RootElement;

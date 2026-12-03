@@ -10,7 +10,7 @@ using WalletFlow.Domain.AccountsAndCategories;
 namespace WalletFlow.Api.Controllers;
 
 // Catégories de l'utilisateur connecté : la liste, la création, le nom, le budget et la suppression (GR Dépenses).
-// Ces routes demandent une session, que [Authorize] redit, et le jeton anti-CSRF, comme toute route (voir Program.cs).
+// Ces routes demandent un jeton de Keycloak, que [Authorize] redit, comme toute route (voir Program.cs).
 // La catégorie d'un autre utilisateur répond 404, comme une adresse qui n'existe pas : rien ne dit qu'elle existe (SS §4).
 [ApiController]
 [Route("api/categories")]
@@ -49,7 +49,7 @@ public class CategoriesController : ControllerBase
     [ProducesResponseType<List<CategoryResponse>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> List(CancellationToken cancellationToken = default)
     {
-        var categories = await listService.ListAsync(SessionClaims.ReadUserId(User), cancellationToken);
+        var categories = await listService.ListAsync(ProfileClaims.ReadUserId(User), cancellationToken);
         var responses = new List<CategoryResponse>();
 
         foreach (var category in categories)
@@ -67,7 +67,7 @@ public class CategoriesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Create(CategoryNameRequest request, CancellationToken cancellationToken = default)
     {
-        var result = await creationService.CreateAsync(SessionClaims.ReadUserId(User), request.Name, cancellationToken);
+        var result = await creationService.CreateAsync(ProfileClaims.ReadUserId(User), request.Name, cancellationToken);
 
         if (result is CategoryCreationResult.Created created)
         {
@@ -100,7 +100,7 @@ public class CategoriesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Rename(Guid categoryId, CategoryNameRequest request, CancellationToken cancellationToken = default)
     {
-        var result = await renameService.RenameAsync(SessionClaims.ReadUserId(User), categoryId, request.Name, cancellationToken);
+        var result = await renameService.RenameAsync(ProfileClaims.ReadUserId(User), categoryId, request.Name, cancellationToken);
 
         if (result is CategoryRenameResult.Renamed renamed)
         {
@@ -139,7 +139,7 @@ public class CategoriesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ReplaceBudget(Guid categoryId, CategoryBudgetRequest request, CancellationToken cancellationToken = default)
     {
-        var result = await budgetService.ReplaceAsync(SessionClaims.ReadUserId(User), categoryId, request.MonthlyBudgetInCents, cancellationToken);
+        var result = await budgetService.ReplaceAsync(ProfileClaims.ReadUserId(User), categoryId, request.MonthlyBudgetInCents, cancellationToken);
 
         if (result is CategoryBudgetResult.Changed changed)
         {
@@ -170,7 +170,7 @@ public class CategoriesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(Guid categoryId, CancellationToken cancellationToken = default)
     {
-        var result = await deletionService.DeleteAsync(SessionClaims.ReadUserId(User), categoryId, cancellationToken);
+        var result = await deletionService.DeleteAsync(ProfileClaims.ReadUserId(User), categoryId, cancellationToken);
 
         if (result is CategoryDeletionResult.Deleted)
         {
@@ -195,7 +195,7 @@ public class CategoriesController : ControllerBase
     private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
             resourceId);

@@ -31,13 +31,11 @@ public class EmailTokenRulesTests
         Assert.False(token.CanBeUsedAt(ExpiresAt.AddHours(-1)));
     }
 
-    // Les durées exactes de la SS §2.
+    // La durée exacte de la SS §2 : le lien du support dure 24 heures.
     [Fact]
-    public void LinksLastTheDurationsWrittenInTheSecurityStrategy()
+    public void LinkLastsTheDurationWrittenInTheSecurityStrategy()
     {
-        Assert.Equal(TimeSpan.FromMinutes(30), EmailTokenValidityDurations.PasswordRecoveryLink);
-        Assert.Equal(TimeSpan.FromHours(1), EmailTokenValidityDurations.AccountUnlockLink);
-        Assert.Equal(TimeSpan.FromHours(24), EmailTokenValidityDurations.SignupConfirmationLink);
+        Assert.Equal(TimeSpan.FromHours(24), EmailTokenValidityDurations.TwoFactorDeactivationLink);
     }
 
     // Un lien ne sert qu'une seule fois (SS §2) : le marquer une seconde fois est une erreur du code, jamais un cas normal.

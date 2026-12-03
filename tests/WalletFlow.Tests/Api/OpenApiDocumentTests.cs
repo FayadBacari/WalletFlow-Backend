@@ -3,7 +3,8 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using WalletFlow.Api.Configuration;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -15,9 +16,7 @@ public class OpenApiDocumentTests
     // Les routes appelées sans session (voir UserSessionEndpointTests) : seules la connexion et son code répondent quand même 401.
     private static readonly List<string> PublicPaths = new List<string>
     {
-        "/api/account/confirm-email", "/api/account/confirm-email-change", "/api/account/disable-two-factor",
-        "/api/account/forgot-password", "/api/account/login", "/api/account/login/two-factor", "/api/account/register",
-        "/api/account/reset-password", "/api/account/unlock", "/api/support-requests/visitor"
+        "/api/account/disable-two-factor", "/api/support-requests/visitor"
     };
 
     // Une opération du document : sa méthode, son adresse et sa description.
@@ -81,7 +80,7 @@ public class OpenApiDocumentTests
             Assert.NotEmpty(ReadSchemaName(schema.TryGetProperty("items", out var items) ? items : schema));
         }
 
-        Assert.Equal(57, operations.Count);
+        Assert.Equal(46, operations.Count);
     }
 
     // Une erreur est toujours un « problem details », avec les messages de chaque champ pour une requête refusée.
@@ -123,31 +122,31 @@ public class OpenApiDocumentTests
             Assert.True(retryAfter.GetProperty("required").GetBoolean(), where);
             Assert.Equal("integer", retryAfter.GetProperty("schema").GetProperty("type").GetString());
 
-            Assert.True(codes.Contains(401) == (!isPublic || operation.Path.StartsWith("/api/account/login", StringComparison.Ordinal)), where);
-            Assert.True(codes.Contains(403) == (operation.Path.StartsWith("/api/admin/", StringComparison.Ordinal) || operation.Path == "/api/account/login"), where);
+            Assert.True(codes.Contains(401) == !isPublic, where);
+            Assert.True(codes.Contains(403) == !isPublic, where);
             Assert.True(codes.Contains(413) == isWrite, where);
-            Assert.True(codes.Contains(415) == operation.Content.TryGetProperty("requestBody", out _), where);
-
-            if (isWrite)
-            {
-                var refusal = operation.Responses.GetProperty("400").GetProperty("description").GetString()!;
-                Assert.True(refusal.Contains("csrfToken", StringComparison.Ordinal) == !isPublic, where);
-            }
+            var readsBody = operation.Content.TryGetProperty("requestBody", out _);
+            Assert.True(codes.Contains(415) == readsBody, where);
+            Assert.True(codes.Contains(400) || (!readsBody && ReadQueryValues(operation).Count == 0), where);
         }
     }
 
     // Chaque route représentative annonce exactement les réponses qu'elle peut donner.
     [Theory]
-    [InlineData("post", "/api/categories", "201 400 401 409 413 415 429 500")]
-    [InlineData("get", "/api/categories", "200 401 429 500")]
-    [InlineData("get", "/api/transactions", "200 400 401 429 500")]
-    [InlineData("post", "/api/account/login", "200 400 401 403 413 415 429 500 503")]
-    [InlineData("post", "/api/account/register", "200 400 413 415 429 500 503")]
-    [InlineData("post", "/api/account/logout", "200 400 401 413 429 500")]
-    [InlineData("post", "/api/suggestions/{suggestionId}/accept", "200 400 401 404 409 413 415 429 500")]
-    [InlineData("post", "/api/suggestions/{suggestionId}/ignore", "204 400 401 404 409 413 429 500")]
-    [InlineData("post", "/api/admin/accounts/{accountId}/unlock", "200 400 401 403 404 409 413 429 500")]
-    [InlineData("get", "/api/banks", "200 401 429 500 503")]
+    [InlineData("post", "/api/categories", "201 400 401 403 409 413 415 429 500")]
+    [InlineData("get", "/api/categories", "200 401 403 429 500")]
+    [InlineData("get", "/api/transactions", "200 400 401 403 429 500")]
+    [InlineData("post", "/api/account/disable-two-factor", "200 400 413 415 429 500 503")]
+    [InlineData("post", "/api/support-requests/visitor", "200 400 409 413 415 429 500")]
+    [InlineData("post", "/api/account/delete", "200 401 403 413 429 500 503")]
+    [InlineData("post", "/api/suggestions/{suggestionId}/accept", "200 400 401 403 404 409 413 415 429 500")]
+    [InlineData("post", "/api/suggestions/{suggestionId}/ignore", "204 401 403 404 409 413 429 500")]
+    [InlineData("post", "/api/admin/accounts/{accountId}/unlock", "200 401 403 404 409 413 429 500 503")]
+    [InlineData("get", "/api/banks", "200 401 403 429 500 503")]
+    [InlineData("post", "/api/account/profile", "200 400 401 403 409 413 415 429 500 503")]
+    [InlineData("put", "/api/devices/{installationId}", "204 400 401 403 409 413 429 500")]
+    [InlineData("delete", "/api/account/two-factor", "200 401 403 409 413 429 500 503")]
+    [InlineData("delete", "/api/admin/signups/{keycloakId}", "204 401 403 404 409 413 429 500 503")]
     public async Task OperationAnnouncesExactlyItsResponses(string method, string path, string expectedCodes)
     {
         var operation = (await ReadOperationsAsync()).Single(candidate => candidate.Method == method && candidate.Path == path);
@@ -161,7 +160,7 @@ public class OpenApiDocumentTests
     [InlineData("post", "/api/suggestions/{suggestionId}/accept", "200", "SuggestionAcceptanceResponse")]
     [InlineData("get", "/api/suggestions", "200", "SuggestionListResponse")]
     [InlineData("post", "/api/account/export", "200", "DataExportFile")]
-    [InlineData("post", "/api/account/login/two-factor", "200", "LoginResponse")]
+    [InlineData("post", "/api/account/profile", "200", "AccountProfileResponse")]
     public async Task SuccessNamesItsRealType(string method, string path, string statusCode, string schemaName)
     {
         var operation = (await ReadOperationsAsync()).Single(candidate => candidate.Method == method && candidate.Path == path);
@@ -171,20 +170,20 @@ public class OpenApiDocumentTests
         Assert.Equal(schemaName, ReadSchemaName(schema.TryGetProperty("items", out var items) ? items : schema));
     }
 
-    // Un refus propre à une route garde sa description précise, et l'en-tête Retry-After n'est promis que là où il est toujours là.
+    // Un refus propre à une route garde sa description précise, et l'en-tête Retry-After n'est promis que là où il est toujours là :
+    // sur un 429, jamais sur un 503.
     [Fact]
     public async Task OwnRefusalsKeepTheirPreciseDescription()
     {
         var operations = await ReadOperationsAsync();
-        var login = operations.Single(operation => operation.Method == "post" && operation.Path == "/api/account/login").Responses;
+        var supportLink = operations.Single(operation => operation.Method == "post" && operation.Path == "/api/account/disable-two-factor").Responses;
         var banks = operations.Single(operation => operation.Method == "get" && operation.Path == "/api/banks").Responses;
 
-        Assert.Equal(OpenApiConfiguration.WrongCredentialsDescription, login.GetProperty("401").GetProperty("description").GetString());
-        Assert.Equal(OpenApiConfiguration.EmailNotConfirmedDescription, login.GetProperty("403").GetProperty("description").GetString());
-        Assert.Equal(OpenApiConfiguration.ServerBusyDescription, login.GetProperty("503").GetProperty("description").GetString());
+        Assert.Equal(OpenApiConfiguration.IdentityServiceUnavailableDescription, supportLink.GetProperty("503").GetProperty("description").GetString());
         Assert.Equal(OpenApiConfiguration.BankUnavailableDescription, banks.GetProperty("503").GetProperty("description").GetString());
-        var busyRetry = login.GetProperty("503").GetProperty("headers").GetProperty("Retry-After");
-        Assert.False(busyRetry.TryGetProperty("required", out var required) && required.GetBoolean());
+        Assert.False(supportLink.GetProperty("503").TryGetProperty("headers", out _));
+        var retry = supportLink.GetProperty("429").GetProperty("headers").GetProperty("Retry-After");
+        Assert.True(retry.GetProperty("required").GetBoolean());
     }
 
     // Donne les valeurs qu'une opération lit après le « ? ».
@@ -223,9 +222,7 @@ public class OpenApiDocumentTests
     {
         var operations = await ReadOperationsAsync();
         using var api = new ApiFactoryWithFakes();
-        await AddAccountAsync(api);
-        var client = CreateBrowserClient(api);
-        await SendLoginRequestAsync(client);
+        var client = LogInWithToken(api).Client;
         var checkedCount = 0;
 
         foreach (var operation in operations.Where(operation => operation.Method == "get"))

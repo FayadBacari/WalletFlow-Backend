@@ -6,7 +6,9 @@
 # Il vérifie qu'une base vide migrée a exactement le schéma d'une base neuve créée par le script du MPD, et passe ses tests SQL ;
 # qu'un second lancement ne change rien ; que le rôle de l'API n'a aucun accès à l'historique ; qu'une base créée par le MPD
 # s'adopte avec --baseline ; qu'une nouvelle migration passe en entier, et qu'une migration en échec ne laisse rien ; et qu'une
-# migration modifiée après son passage, mal nommée ou qui ouvre sa propre transaction est refusée.
+# migration modifiée après son passage, mal nommée ou qui ouvre sa propre transaction est refusée ; et que fn_changer_role, que
+# l'API ne peut pas lancer, passe ses tests avec le compte administrateur ; et que la migration 009 refuse un compte du site non
+# relié à Keycloak.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,11 +21,12 @@ empty_db="walletflow_essai_vide_$suffix"
 old_db="walletflow_essai_ancienne_$suffix"
 changed_db="walletflow_essai_changee_$suffix"
 race_db="walletflow_essai_course_$suffix"
+site_db="walletflow_essai_site_$suffix"
 work="$(mktemp -d)"
 
 # Efface les bases et les fichiers du test, quoi qu'il arrive.
 cleanup() {
-    for database in "$fresh_db" "$migrated_db" "$adopted_db" "$empty_db" "$old_db" "$changed_db" "$race_db"; do
+    for database in "$fresh_db" "$migrated_db" "$adopted_db" "$empty_db" "$old_db" "$changed_db" "$race_db" "$site_db"; do
         dropdb --if-exists "$database" 2> /dev/null || true
     done
     rm -rf "$work"
@@ -203,5 +206,35 @@ wait "$second_run" || fail "le second lancement simultané a échoué : $(cat "$
     || fail "les lancements simultanés n'ont pas passé chaque migration une seule fois."
 diff <(schema_of "$fresh_db") <(schema_of "$race_db") > /dev/null || fail "les lancements simultanés n'ont pas donné le schéma du MPD."
 ok "deux lancements simultanés passent chaque migration une seule fois"
+
+# 11. La fonction réservée à l'administrateur de PostgreSQL fait ce qu'elle dit, sur la base migrée : le rôle de l'API ne peut
+# pas la lancer, ses tests passent donc avec le compte administrateur du test.
+psql -X -q -d "$migrated_db" -v ON_ERROR_STOP=1 -f "$root/database/tests/test_fn_changer_role.sql" > "$work/tests-role.txt" 2>&1 \
+    || fail "fn_changer_role ne passe pas ses tests : $(tail -5 "$work/tests-role.txt")"
+ok "fn_changer_role refuse une adresse que portent plusieurs profils"
+
+# 12. La migration 009 retire l'authentification du site : elle refuse de passer tant qu'un compte du site n'est pas relié à
+# Keycloak, sans rien changer. Une fois le compte relié, elle passe, et ses liens et e-mails en attente du site partent avec elle.
+mkdir "$work/avant-009"
+cp "$root/database/migrations/00"[1-8]_*.sql "$work/avant-009/"
+createdb "$site_db"
+migrate "$site_db" "$work/avant-009" > /dev/null
+psql -X -q -d "$site_db" -v ON_ERROR_STOP=1 > /dev/null <<'SQL'
+INSERT INTO utilisateur (id_utilisateur, email_utilisateur, mot_de_passe_hash, email_confirme)
+VALUES ('00000000-0000-4000-8000-000000000009', 'site@exemple.test', 'empreinte', TRUE);
+INSERT INTO jeton (type_jeton, empreinte_jeton, date_expiration_jeton, id_utilisateur)
+VALUES ('recuperation_mdp', repeat('a', 64), now(), '00000000-0000-4000-8000-000000000009');
+INSERT INTO demande_email (type_demande_email, id_utilisateur) VALUES ('changement_mdp', '00000000-0000-4000-8000-000000000009');
+SQL
+expect_refusal "Des comptes du site ne sont pas reliés à Keycloak" "un compte du site non relié" migrate "$site_db" ""
+[ "$(value_of "$site_db" "SELECT count(*) FROM utilisateur WHERE mot_de_passe_hash = 'empreinte'")" = "1" ] \
+    || fail "la migration 009 refusée a changé le compte du site."
+psql -X -q -d "$site_db" -v ON_ERROR_STOP=1 \
+    -c "UPDATE utilisateur SET sujet_keycloak = gen_random_uuid(), mot_de_passe_hash = NULL WHERE email_utilisateur = 'site@exemple.test'"
+migrate "$site_db" "" > /dev/null
+[ "$(value_of "$site_db" "SELECT count(*) FROM jeton")$(value_of "$site_db" "SELECT count(*) FROM demande_email")" = "00" ] \
+    || fail "les liens ou les e-mails du site sont restés après la migration 009."
+diff <(schema_of "$fresh_db") <(schema_of "$site_db") > /dev/null || fail "la base reliée puis migrée n'a pas le schéma du MPD."
+ok "la migration 009 refuse un compte du site non relié, puis passe une fois le compte relié"
 
 echo "Tous les tests des migrations sont passés."

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.Administration;
 using WalletFlow.Application.BankConnections;
 using WalletFlow.Application.Categories;
@@ -12,12 +13,13 @@ using WalletFlow.Application.Security;
 using WalletFlow.Application.Suggestions;
 using WalletFlow.Application.Support;
 using WalletFlow.Application.Transactions;
-using WalletFlow.Application.TwoFactorAuthentication;
 using WalletFlow.Application.UserAccounts;
-using WalletFlow.Application.UserSessions;
+using WalletFlow.Application.Devices;
 using WalletFlow.Application.Notifications;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Tests.Fakes;
+
+using WalletFlow.Tests.EndToEnd;
 
 namespace WalletFlow.Tests.Api;
 
@@ -25,9 +27,11 @@ namespace WalletFlow.Tests.Api;
 public class ApiFactoryWithFakes : WebApplicationFactory<Program>
 {
     public FakeUserAccountRepository AccountRepository { get; } = new FakeUserAccountRepository();
+
+    // Un faux Keycloak, vide, que les tests remplissent ou mettent en panne.
+    public FakeKeycloakAccounts Keycloak { get; } = new FakeKeycloakAccounts();
     public FakeSecurityEventRepository SecurityEventRepository { get; } = new FakeSecurityEventRepository();
-    public FakeUserSessionRepository SessionRepository { get; } = new FakeUserSessionRepository();
-    public FakeTwoFactorAuthenticationRepository TwoFactorRepository { get; } = new FakeTwoFactorAuthenticationRepository();
+    public FakeDeviceRepository DeviceRepository { get; } = new FakeDeviceRepository();
     public FakeCategoryRepository CategoryRepository { get; }
     public FakeBankConnectionRepository BankRepository { get; } = new FakeBankConnectionRepository();
     public FakeTransactionRepository TransactionRepository { get; }
@@ -43,18 +47,12 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
     public FakeDatabaseUnitOfWork UnitOfWork { get; }
     public FakeDatabaseHealth DatabaseHealth { get; } = new FakeDatabaseHealth();
     public FakeEmailSender EmailSender { get; } = new FakeEmailSender();
-    public FakeBreachedPasswordChecker BreachedPasswordChecker { get; } = new FakeBreachedPasswordChecker();
     public FakeTimeProvider Clock { get; } = new FakeTimeProvider();
     public MemoryLoggerProvider LoggerProvider { get; } = new MemoryLoggerProvider();
 
     // Ce que la vraie base garde en attente, et les essais comptés par les limites, sur l'horloge des tests.
     public FakeAttemptCounter AttemptCounter { get; }
-    public FakeWaitingLoginStore WaitingLogins { get; }
-    public FakeWaitingSecretStore WaitingSecrets { get; }
     public FakeBankAuthorizationStore BankAuthorizations { get; }
-
-    // La clé qui chiffre les secrets : les tests n'ont pas besoin de la connaître à l'avance, et aucune clé n'entre dans Git.
-    public string TotpEncryptionKey { get; } = TwoFactorTestTools.CreateEncryptionKey();
 
     // Relie les faux accès à la fausse unité de travail, qui garde leurs changements ensemble.
     // Les catégories créées à l'inscription sont celles que le faux accès aux catégories lit, et les comptes inscrits
@@ -76,13 +74,10 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
             CategoryRepository, BankRepository, SuggestionRepository, SupportRepository);
         EmailRequests = new FakeEmailRequestRepository(EmailWakeUp);
         AttemptCounter = new FakeAttemptCounter(Clock);
-        WaitingLogins = new FakeWaitingLoginStore(Clock);
-        WaitingSecrets = new FakeWaitingSecretStore(Clock);
         BankAuthorizations = new FakeBankAuthorizationStore(Clock, BankRepository.HasConnectionOf);
         UnitOfWork = new FakeDatabaseUnitOfWork(
             AccountRepository,
-            SessionRepository,
-            TwoFactorRepository,
+            DeviceRepository,
             SecurityEventRepository,
             CategoryRepository,
             BankRepository,
@@ -97,7 +92,8 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
     // Remplace les services avant le démarrage de l'API (nom imposé par le framework).
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        TestApiSettings.Apply(builder, TotpEncryptionKey);
+        TestApiSettings.Apply(builder);
+        KeycloakTestTokens.AcceptIn(builder);
 
         builder.ConfigureTestServices(services =>
         {
@@ -107,9 +103,8 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
             services.AddScoped(serviceProvider => new ScopeViews(this));
             services.AddScoped<IDatabaseUnitOfWork>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().UnitOfWork);
             services.AddScoped<IUserAccountRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Accounts);
-            services.AddScoped<IUserSessionRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Sessions);
+            services.AddScoped<IDeviceRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Devices);
             services.AddScoped<ISecurityEventRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().SecurityEvents);
-            services.AddScoped<ITwoFactorAuthenticationRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().TwoFactor);
             services.AddScoped<ICategoryRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Categories);
             services.AddScoped<IBankConnectionRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Banks);
             services.AddScoped<ITransactionRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Transactions);
@@ -119,16 +114,14 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
             services.AddScoped<ISupportRequestRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Support);
             services.AddScoped<IAdministrationRepository>(serviceProvider => serviceProvider.GetRequiredService<ScopeViews>().Administration);
             services.AddSingleton<IDatabaseHealth>(DatabaseHealth);
+            services.AddSingleton<IKeycloakAccounts>(Keycloak);
             services.AddSingleton<IResourceOwnershipRepository>(OwnershipRepository);
             services.AddSingleton<IDataExportRepository>(ExportRepository);
             services.AddSingleton<IAttemptCounter>(AttemptCounter);
-            services.AddSingleton<IWaitingLoginStore>(WaitingLogins);
-            services.AddSingleton<IWaitingSecretStore>(WaitingSecrets);
             services.AddSingleton<IBankAuthorizationStore>(BankAuthorizations);
             services.AddSingleton(EmailWakeUp);
             services.AddSingleton<IBankDataProvider>(BankProvider);
             services.AddSingleton<IEmailSender>(EmailSender);
-            services.AddSingleton<IBreachedPasswordChecker>(BreachedPasswordChecker);
             services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<ILoggerProvider>(LoggerProvider);
             services.AddSingleton<IStartupFilter, VisitorAddressStartupFilter>();
@@ -143,8 +136,7 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
         public ScopeViews(ApiFactoryWithFakes api)
         {
             Accounts = api.AccountRepository.CreateView();
-            Sessions = api.SessionRepository.CreateView();
-            TwoFactor = api.TwoFactorRepository.CreateView();
+            Devices = api.DeviceRepository.CreateView();
             SecurityEvents = api.SecurityEventRepository.CreateView();
             Categories = api.CategoryRepository.CreateView();
             Banks = api.BankRepository.CreateView();
@@ -156,8 +148,7 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
             Administration = api.AdministrationRepository.CreateView();
             UnitOfWork = api.UnitOfWork.CreateView(
                 Accounts,
-                Sessions,
-                TwoFactor,
+                Devices,
                 SecurityEvents,
                 Categories,
                 Banks,
@@ -171,9 +162,7 @@ public class ApiFactoryWithFakes : WebApplicationFactory<Program>
 
         public FakeUserAccountRepository Accounts { get; }
 
-        public FakeUserSessionRepository Sessions { get; }
-
-        public FakeTwoFactorAuthenticationRepository TwoFactor { get; }
+        public FakeDeviceRepository Devices { get; }
 
         public FakeSecurityEventRepository SecurityEvents { get; }
 

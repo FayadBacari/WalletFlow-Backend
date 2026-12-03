@@ -3,7 +3,7 @@ using System.Net;
 namespace WalletFlow.Domain.UsersAndSecurity;
 
 // Ligne du journal de sécurité.
-// Correspond à la table evenement_securite du MPD (DD §4.5). Les dates sont en UTC.
+// Correspond à la table evenement_securite du MPD (DD §4.3). Les dates sont en UTC.
 public class SecurityEvent
 {
     // Constructeur réservé au chargement par EF Core et aux tests : les valeurs « init » de cette classe sont internes au
@@ -12,7 +12,7 @@ public class SecurityEvent
     {
     }
 
-    // Crée un événement du journal (SS §11). Seule une action de l'administrateur vise un compte (DD §4.5).
+    // Crée un événement du journal (SS §11). Seule une action de l'administrateur vise un compte (DD §4.3).
     public SecurityEvent(SecurityEventType type, SecurityEventResult result, DateTime occurredAt, Guid? userId, IPAddress? ipAddress, Guid? targetUserId = null)
     {
         Type = EntityChecks.RequireDefined(type, nameof(type));
@@ -35,7 +35,7 @@ public class SecurityEvent
         return new SecurityEvent(Type, Result, OccurredAt, null, null, TargetUserId) { Id = Id };
     }
 
-    // La même action de l'administrateur, une fois le compte qu'elle visait effacé (DD §4.5).
+    // La même action de l'administrateur, une fois le compte qu'elle visait effacé (DD §4.3).
     public SecurityEvent WithoutTarget()
     {
         return new SecurityEvent(Type, Result, OccurredAt, UserId, IpAddress) { Id = Id };

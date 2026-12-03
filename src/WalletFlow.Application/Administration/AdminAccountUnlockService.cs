@@ -1,4 +1,5 @@
 using System.Net;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.Persistence;
 using WalletFlow.Application.Security;
 using WalletFlow.Application.UserAccounts;
@@ -6,27 +7,27 @@ using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Application.Administration;
 
-// Cas d'utilisation : l'administrateur débloque un compte (GR Admin). Le déblocage fait comme le lien de déblocage : il termine
-// le blocage et redonne ses 5 essais au compte, sans connecter personne (SS §2). Il est noté deux fois au journal : comme un
-// déblocage du compte, et comme une action de l'administrateur sur ce compte (SS §11).
+// Cas d'utilisation : l'administrateur débloque un compte (GR Admin). Le blocage est chez Keycloak, qui le lève, sans connecter
+// personne. Il est noté deux fois au journal : comme un déblocage du compte, et comme une action de l'administrateur sur ce
+// compte (SS §11).
 public class AdminAccountUnlockService
 {
     private readonly IUserAccountRepository accountRepository;
+    private readonly IKeycloakAccounts keycloakAccounts;
     private readonly DatabaseChangesSavingService savingService;
     private readonly SecurityJournalService securityJournal;
-    private readonly TimeProvider clock;
 
-    // Reçoit l'accès aux comptes, l'enregistrement avec réessai, le journal de sécurité et l'horloge.
+    // Reçoit l'accès aux comptes, les comptes de Keycloak, l'enregistrement avec réessai et le journal de sécurité.
     public AdminAccountUnlockService(
         IUserAccountRepository accountRepository,
+        IKeycloakAccounts keycloakAccounts,
         DatabaseChangesSavingService savingService,
-        SecurityJournalService securityJournal,
-        TimeProvider clock)
+        SecurityJournalService securityJournal)
     {
         this.accountRepository = accountRepository;
+        this.keycloakAccounts = keycloakAccounts;
         this.savingService = savingService;
         this.securityJournal = securityJournal;
-        this.clock = clock;
     }
 
     // Débloque le compte s'il est bloqué. Si une autre requête change le compte entre-temps, il est relu et tout recommence.
@@ -38,28 +39,28 @@ public class AdminAccountUnlockService
             cancellationToken);
     }
 
-    // Un passage : lit le compte, vérifie qu'il est bloqué, puis prépare le déblocage et ses deux événements du journal.
+    // Un passage : lit le compte et son blocage chez Keycloak, le lève, puis prépare ses deux événements du journal. Si le
+    // passage recommence, le blocage est déjà levé : la vue relue le dit.
     private async Task<PreparedChanges<AdminAccountUnlockResult>> PrepareUnlockAsync(Guid administratorId, Guid accountId, IPAddress? ipAddress, CancellationToken cancellationToken = default)
     {
         var account = await accountRepository.FindByIdAsync(accountId, cancellationToken);
-
-        if (account == null)
+        var keycloakState = account == null ? null : await keycloakAccounts.FindAsync(account.KeycloakSubject, cancellationToken);
+        if (account == null || keycloakState == null)
         {
             return PreparedChanges<AdminAccountUnlockResult>.NothingToSave(new AdminAccountUnlockResult.NotFound());
         }
 
-        var now = clock.GetUtcNow().UtcDateTime;
-
-        if (!account.IsLockedAt(now))
+        if (!keycloakState.IsLocked)
         {
             return PreparedChanges<AdminAccountUnlockResult>.NothingToSave(new AdminAccountUnlockResult.NotLocked());
         }
 
-        account.Unlock();
+        await keycloakAccounts.UnlockAsync(account.KeycloakSubject, cancellationToken);
         securityJournal.PrepareEvent(SecurityEventType.Unlock, SecurityEventResult.Success, account.Id, ipAddress);
         securityJournal.PrepareAdminAction(administratorId, account.Id, ipAddress);
+        var unlockedState = await keycloakAccounts.FindAsync(account.KeycloakSubject, cancellationToken) ?? keycloakState;
 
         return PreparedChanges<AdminAccountUnlockResult>.SaveThenReturn(
-            new AdminAccountUnlockResult.Unlocked { Account = AdminAccountView.Create(account, now) });
+            new AdminAccountUnlockResult.Unlocked { Account = AdminAccountView.Create(account, unlockedState) });
     }
 }

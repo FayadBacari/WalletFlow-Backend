@@ -4,8 +4,8 @@ using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Domain.AccountsAndCategories;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
+using static WalletFlow.Tests.Api.ApiTestValues;
 using WalletFlow.Api.Filters;
 
 namespace WalletFlow.Tests.Api;
@@ -21,15 +21,13 @@ public class CostlyReadRateLimitTests
         "api/transactions", "api/charts/categories", "api/charts/months", "api/charts/comparison", "api/suggestions"
     };
 
-    // Ajoute un compte avec ses catégories, le connecte dans un nouveau navigateur, et renvoie ce navigateur.
-    private static async Task<HttpClient> LogInAsync(ApiFactoryWithFakes api, string email = Email)
+    // Ajoute un compte avec ses catégories, le connecte par un jeton de Keycloak, et le renvoie.
+    private static TokenUser LogIn(ApiFactoryWithFakes api, string email = Email)
     {
-        var account = await AddAccountAsync(api, email);
-        api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(account.Id));
-        var client = CreateBrowserClient(api);
-        await LogInThenGetCsrfTokenAsync(client, email);
+        var user = LogInWithToken(api, email);
+        api.CategoryRepository.SavedCategories.AddRange(DefaultCategories.CreateForUser(user.Account.Id));
 
-        return client;
+        return user;
     }
 
     // La 61e lecture coûteuse de la minute reçoit « trop de requêtes », quelle que soit la route, et seulement pour cet utilisateur :
@@ -38,8 +36,8 @@ public class CostlyReadRateLimitTests
     public async Task SixtyFirstCostlyReadOfTheMinuteIsRefused()
     {
         using var api = new ApiFactoryWithFakes();
-        var client = await LogInAsync(api);
-        var otherClient = await LogInAsync(api, OtherUserEmail);
+        var client = LogIn(api).Client;
+        var otherClient = LogIn(api, OtherUserEmail).Client;
         var addresses = new List<string> { "/api/suggestions", "/api/charts/comparison", "/api/transactions", "/api/charts/categories?from=2026-11-01&to=2026-11-30" };
 
         for (var readNumber = 0; readNumber < 60; readNumber++)
@@ -56,14 +54,14 @@ public class CostlyReadRateLimitTests
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/categories")).StatusCode);
     }
 
-    // La limite suit l'utilisateur, et non sa session : ouvrir d'autres sessions ne lui donne pas d'autres lectures.
+    // La limite suit l'utilisateur, et non son appareil : un second téléphone ne lui donne pas d'autres lectures.
     [Fact]
-    public async Task SecondSessionOfTheSameUserSharesTheLimit()
+    public async Task SecondDeviceOfTheSameUserSharesTheLimit()
     {
         using var api = new ApiFactoryWithFakes();
-        var client = await LogInAsync(api);
-        var secondSession = CreateBrowserClient(api);
-        await LogInThenGetCsrfTokenAsync(secondSession);
+        var user = LogIn(api);
+        var client = user.Client;
+        var secondSession = LogInOnAnotherDevice(api, user);
 
         for (var readNumber = 0; readNumber < 60; readNumber++)
         {

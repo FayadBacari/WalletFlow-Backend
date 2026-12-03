@@ -1,23 +1,24 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using WalletFlow.Api.BackgroundTasks;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Application.UserAccounts;
 using WalletFlow.Tests.Fakes;
 
 namespace WalletFlow.Tests.Api;
 
-// Vérifie la tâche quotidienne qui efface les comptes non confirmés (GR Auth, MPD §3).
+// Vérifie la tâche quotidienne qui efface chez Keycloak les inscriptions non confirmées (GR Auth).
 public class UnconfirmedAccountsCleanupBackgroundServiceTests
 {
-    // Crée la tâche à tester, branchée sur ce faux accès à la base.
-    private static UnconfirmedAccountsCleanupBackgroundService CreateCleanupTask(
-        FakeUserAccountRepository accountRepository,
-        ILogger<UnconfirmedAccountsCleanupBackgroundService>? logger = null)
+    private readonly FakeTimeProvider clock = new FakeTimeProvider();
+    private readonly FakeKeycloakAccounts keycloak = new FakeKeycloakAccounts();
+
+    // Crée la tâche à tester, branchée sur ce faux Keycloak.
+    private UnconfirmedAccountsCleanupBackgroundService CreateCleanupTask(ILogger<UnconfirmedAccountsCleanupBackgroundService>? logger = null)
     {
-        var clock = new FakeTimeProvider();
         var services = new ServiceCollection();
-        services.AddSingleton<IUserAccountRepository>(accountRepository);
+        services.AddSingleton<IKeycloakAccounts>(keycloak);
         services.AddSingleton<TimeProvider>(clock);
         services.AddScoped<UnconfirmedAccountsCleanupService>();
         var serviceProvider = services.BuildServiceProvider();
@@ -30,47 +31,40 @@ public class UnconfirmedAccountsCleanupBackgroundServiceTests
             logger ?? NullLogger<UnconfirmedAccountsCleanupBackgroundService>.Instance);
     }
 
-    // La panne est notée dans le journal technique : sans cela, personne ne saurait que l'effacement échoue.
-    [Fact]
-    public async Task DatabaseFailureIsWrittenInTheTechnicalLog()
+    // Ajoute au faux Keycloak une inscription non confirmée depuis 30 heures, et rend son identifiant.
+    private Guid AddExpiredSignup()
     {
-        var accountRepository = new FakeUserAccountRepository { FailsDuringCleanup = true };
+        return keycloak.Add(Guid.NewGuid(), "inscription@exemple.test", isEmailConfirmed: false, createdAt: clock.GetUtcNow().UtcDateTime.AddHours(-30)).Subject;
+    }
+
+    // Un passage efface chez Keycloak l'inscription dont le lien a expiré.
+    [Fact]
+    public async Task OnePassErasesTheExpiredSignups()
+    {
+        var signup = AddExpiredSignup();
+
+        await CreateCleanupTask().RunPassAsync();
+
+        Assert.Equal([signup], keycloak.Deleted);
+    }
+
+    // Keycloak en panne : la panne est notée en avertissement, sans arrêter l'API, et le passage suivant efface l'inscription.
+    [Fact]
+    public async Task KeycloakDownIsWrittenThenTheNextPassErases()
+    {
+        var signup = AddExpiredSignup();
+        keycloak.IsDown = true;
         var loggerProvider = new MemoryLoggerProvider();
         using var loggerFactory = new LoggerFactory(new ILoggerProvider[] { loggerProvider });
-        var cleanupTask = CreateCleanupTask(
-            accountRepository,
-            new Logger<UnconfirmedAccountsCleanupBackgroundService>(loggerFactory));
+        var cleanupTask = CreateCleanupTask(new Logger<UnconfirmedAccountsCleanupBackgroundService>(loggerFactory));
 
+        await cleanupTask.RunPassAsync();
+        keycloak.IsDown = false;
         await cleanupTask.RunPassAsync();
 
         Assert.Contains(loggerProvider.Messages, message =>
-            message.StartsWith("Error", StringComparison.Ordinal) && message.Contains("a échoué"));
-    }
-
-    [Fact]
-    public async Task OneCleanupAsksTheDatabaseToDeleteTheExpiredAccounts()
-    {
-        var accountRepository = new FakeUserAccountRepository();
-        var cleanupTask = CreateCleanupTask(accountRepository);
-
-        await cleanupTask.RunPassAsync();
-
-        Assert.Single(accountRepository.CleanupDates);
-    }
-
-    // Une panne de la base ne doit pas arrêter l'API : la tâche réessaiera au prochain passage.
-    [Fact]
-    public async Task DatabaseFailureDoesNotStopTheCleanupTask()
-    {
-        var accountRepository = new FakeUserAccountRepository { FailsDuringCleanup = true };
-        var cleanupTask = CreateCleanupTask(accountRepository);
-
-        await cleanupTask.RunPassAsync();
-
-        accountRepository.FailsDuringCleanup = false;
-        await cleanupTask.RunPassAsync();
-
-        Assert.Single(accountRepository.CleanupDates);
+            message.StartsWith("Warning", StringComparison.Ordinal) && message.Contains("Keycloak ne répond pas"));
+        Assert.Equal([signup], keycloak.Deleted);
     }
 
     // La tâche tourne une fois par jour : le test ne peut pas attendre un jour pour le vérifier.
@@ -85,18 +79,14 @@ public class UnconfirmedAccountsCleanupBackgroundServiceTests
     public async Task CleanupTaskRunsWhenTheApiStarts()
     {
         using var api = new ApiFactoryWithFakes();
+        var signup = api.Keycloak.Add(Guid.NewGuid(), "inscription@exemple.test", isEmailConfirmed: false, createdAt: api.Clock.GetUtcNow().UtcDateTime.AddHours(-30)).Subject;
         api.CreateClient();
 
-        for (var checkNumber = 1; checkNumber <= 100; checkNumber++)
+        for (var checkNumber = 1; checkNumber <= 100 && api.Keycloak.Deleted.IsEmpty; checkNumber++)
         {
-            if (api.AccountRepository.CleanupDates.Count > 0)
-            {
-                break;
-            }
-
             await Task.Delay(TimeSpan.FromMilliseconds(50));
         }
 
-        Assert.NotEmpty(api.AccountRepository.CleanupDates);
+        Assert.Equal([signup], api.Keycloak.Deleted);
     }
 }

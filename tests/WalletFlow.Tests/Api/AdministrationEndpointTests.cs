@@ -12,45 +12,48 @@ using WalletFlow.Api.Filters;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.RecoveryRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
+using static WalletFlow.Tests.Api.ApiTestValues;
 
 namespace WalletFlow.Tests.Api;
 
-// Vérifie les routes de l'administration (GR Admin, SS §4, §6 et §8) dans la vraie API, avec une fausse base : elles sont réservées
-// à l'administrateur qui a activé la double authentification, et chacune fait ce qu'elle dit.
+// Vérifie les routes de l'administration (GR Admin, SS §4, §6 et §8) dans la vraie API, avec une fausse base et un faux Keycloak :
+// elles sont réservées à l'administrateur qui a activé la double authentification, et chacune fait ce qu'elle dit.
 public class AdministrationEndpointTests
 {
     private const string OtherEmail = "autre@exemple.test";
     private const string SearchEndpoint = "/api/admin/accounts/search";
 
-    // Un utilisateur connecté : son navigateur, son jeton anti-CSRF et son compte.
-    private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account);
+    // Un utilisateur connecté par un jeton de Keycloak, comme l'application : son client et son compte.
+    private sealed record LoggedInUser(HttpClient Client, User Account);
 
     // Une requête d'administration : sa méthode, son adresse et son corps JSON s'il en a un.
     private sealed record AdminRequest(HttpMethod Method, string Address, object? Body);
 
-    // Connecte l'administrateur, avec la double authentification activée.
-    private static async Task<LoggedInUser> LogInAdministratorAsync(ApiFactoryWithFakes api)
+    // Connecte l'administrateur par un jeton, avec la double authentification activée chez Keycloak.
+    private static LoggedInUser LogInAdministrator(ApiFactoryWithFakes api)
     {
-        var activated = await AddActivatedAccountAsync(api);
-        EntityValues.WriteProperty(activated.UserAccount, nameof(User.Role), UserRole.Administrator);
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInWithCodeThenGetCsrfTokenAsync(api, client, activated.Secret);
+        var administrator = LogInWithToken(api, Email, UserRole.Administrator, withKeycloakTwoFactor: true);
 
-        return new LoggedInUser(client, csrfToken, activated.UserAccount);
+        return new LoggedInUser(administrator.Client, administrator.Account);
     }
 
-    // Connecte un compte avec son mot de passe seul, avec ce rôle.
-    private static async Task<LoggedInUser> LogInWithPasswordAsync(ApiFactoryWithFakes api, UserRole role)
+    // Connecte par un jeton un compte avec ce rôle, sans double authentification chez Keycloak.
+    private static LoggedInUser LogInWithRole(ApiFactoryWithFakes api, UserRole role)
     {
-        var account = await AddAccountAsync(api, OtherEmail);
-        EntityValues.WriteProperty(account, nameof(User.Role), role);
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client, OtherEmail);
+        var user = LogInWithToken(api, OtherEmail, role);
 
-        return new LoggedInUser(client, csrfToken, account);
+        return new LoggedInUser(user.Client, user.Account);
+    }
+
+    // Garde un profil avec cette adresse, et son compte chez Keycloak : avec la double authentification si le test la demande, et
+    // un mot de passe choisi il y a 30 jours.
+    private static TokenUser AddAccount(ApiFactoryWithFakes api, string email, bool withTwoFactor = false)
+    {
+        var user = LogInWithToken(api, email, withKeycloakTwoFactor: withTwoFactor);
+        api.Keycloak.Get(user.Subject)!.PasswordSetAt = api.Clock.GetUtcNow().UtcDateTime.AddDays(-30);
+
+        return user;
     }
 
     // Toutes les requêtes d'administration, une par route, sur ces identifiants.
@@ -69,8 +72,8 @@ public class AdministrationEndpointTests
         };
     }
 
-    // Envoie cette requête depuis ce navigateur, avec ce jeton anti-CSRF s'il y en a un.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, AdminRequest request, string? csrfToken)
+    // Envoie cette requête depuis ce client.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, AdminRequest request)
     {
         var message = new HttpRequestMessage(request.Method, request.Address);
 
@@ -79,17 +82,12 @@ public class AdministrationEndpointTests
             message.Content = JsonContent.Create(request.Body);
         }
 
-        if (csrfToken != null)
-        {
-            message.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
-        }
-
         return await client.SendAsync(message);
     }
 
     private static async Task<HttpResponseMessage> SendAsync(LoggedInUser user, HttpMethod method, string address, object? body = null)
     {
-        return await SendAsync(user.Client, new AdminRequest(method, address, body), user.CsrfToken);
+        return await SendAsync(user.Client, new AdminRequest(method, address, body));
     }
 
     private static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response)
@@ -122,8 +120,8 @@ public class AdministrationEndpointTests
 
     // --- Accès
 
-    // Chaque route sous api/admin porte le filtre qui la réserve à l'administrateur, après le jeton anti-CSRF : une nouvelle route
-    // ne peut pas l'oublier.
+    // Chaque route sous api/admin porte le filtre qui la réserve à l'administrateur, après les contrôles du profil et de
+    // l'installation : une nouvelle route ne peut pas l'oublier.
     [Fact]
     public void EveryAdministrationRouteIsReservedToTheAdministrator()
     {
@@ -133,16 +131,16 @@ public class AdministrationEndpointTests
             .Where(route => route.AttributeRouteInfo!.Template!.StartsWith("api/admin", StringComparison.Ordinal))
             .ToList();
 
-        Assert.Equal(8, administrationRoutes.Count);
+        Assert.Equal(9, administrationRoutes.Count);
         Assert.All(administrationRoutes, route => Assert.Contains(
             route.FilterDescriptors,
             filter => filter.Filter is ServiceFilterAttribute serviceFilter
                 && serviceFilter.ServiceType == typeof(AdministratorOnlyFilter)
-                && serviceFilter.Order > new AutoValidateAntiforgeryTokenAttribute().Order));
+                && serviceFilter.Order == AdministratorOnlyFilter.OrderAfterInstallationCheck));
     }
 
     [Fact]
-    public async Task AdministrationNeedsASession()
+    public async Task AdministrationNeedsAToken()
     {
         using var api = new ApiFactoryWithFakes();
 
@@ -157,13 +155,13 @@ public class AdministrationEndpointTests
     public async Task UserWhoIsNotAdministratorIsRefusedEverywhereAndJournaled()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithPasswordAsync(api, UserRole.User);
+        var user = LogInWithRole(api, UserRole.User);
         var request = AddRequest(api, user.Account);
         var requests = CreateOneRequestPerRoute(user.Account.Id, request.Id);
 
         foreach (var adminRequest in requests)
         {
-            var response = await SendAsync(user.Client, adminRequest, user.CsrfToken);
+            var response = await SendAsync(user.Client, adminRequest);
 
             await AssertProblemTitleAsync(response, HttpStatusCode.Forbidden, ErrorMessages.AdministratorOnly);
         }
@@ -180,54 +178,12 @@ public class AdministrationEndpointTests
     public async Task AdministratorWithoutTwoFactorIsAskedToActivateIt()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInWithPasswordAsync(api, UserRole.Administrator);
+        var administrator = LogInWithRole(api, UserRole.Administrator);
 
         var response = await SendAsync(administrator, HttpMethod.Get, "/api/admin/statistics");
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Forbidden, ErrorMessages.AdministratorTwoFactorRequired);
         Assert.Equal(0, CountAccessDenied(api, administrator.Account));
-    }
-
-    // SS §6 : sans le jeton anti-CSRF, aucune action de l'administrateur ne passe, pas même une recherche, qui écrit au journal.
-    [Fact]
-    public async Task AdministrationWritesNeedTheCsrfToken()
-    {
-        using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
-        var request = AddRequest(api, null);
-
-        var response = await SendAsync(
-            administrator.Client,
-            new AdminRequest(HttpMethod.Post, "/api/admin/support-requests/" + request.Id + "/responses", new { content = "Réponse" }),
-            null);
-
-        var search = await SendAsync(administrator.Client, new AdminRequest(HttpMethod.Post, SearchEndpoint, new { email = OtherEmail }), null);
-
-        await CsrfRefusalAssertions.AssertCsrfRefusalAsync(response);
-        Assert.Empty(api.SupportRepository.SavedResponses);
-        await CsrfRefusalAssertions.AssertCsrfRefusalAsync(search);
-        Assert.DoesNotContain(api.SecurityEventRepository.SavedSecurityEvents, securityEvent => securityEvent.Type == SecurityEventType.AdminAction);
-    }
-
-    // Le jeton anti-CSRF est vérifié avant le rôle : une écriture sans lui est refusée sans lire le compte, et rien n'est noté au
-    // journal. Un site qui fait envoyer ces écritures par le navigateur d'un utilisateur ne remplit pas son journal d'accès refusés.
-    [Fact]
-    public async Task CsrfTokenIsCheckedBeforeTheRole()
-    {
-        using var api = new ApiFactoryWithFakes();
-        var user = await LogInWithPasswordAsync(api, UserRole.User);
-        var request = AddRequest(api, user.Account);
-        var writes = CreateOneRequestPerRoute(user.Account.Id, request.Id).Where(adminRequest => adminRequest.Method == HttpMethod.Post).ToList();
-
-        foreach (var write in writes)
-        {
-            var response = await SendAsync(user.Client, write, null);
-
-            await CsrfRefusalAssertions.AssertCsrfRefusalAsync(response);
-        }
-
-        Assert.Equal(5, writes.Count);
-        Assert.Equal(0, CountAccessDenied(api, user.Account));
     }
 
     // --- Comptes
@@ -238,8 +194,8 @@ public class AdministrationEndpointTests
     public async Task AdministratorFindsAnAccountByItsExactAddress()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
-        var account = await AddAccountAsync(api, OtherEmail);
+        var administrator = LogInAdministrator(api);
+        var account = AddAccount(api, OtherEmail).Account;
 
         var found = await SendAsync(administrator, HttpMethod.Post, SearchEndpoint, new { email = "Autre@Exemple.test" });
         var missing = await SendAsync(administrator, HttpMethod.Post, SearchEndpoint, new { email = "autre@exemple.tes" });
@@ -252,34 +208,33 @@ public class AdministrationEndpointTests
             (foundAccount.GetProperty("id").GetGuid(), foundAccount.GetProperty("email").GetString(),
                 foundAccount.GetProperty("state").GetString(), foundAccount.GetProperty("isTwoFactorEnabled").GetBoolean()));
         Assert.Equal(4, foundAccount.EnumerateObject().Count());
+        Assert.Equal(JsonValueKind.Null, (await ReadJsonAsync(found)).GetProperty("signup").ValueKind);
         Assert.Equal(JsonValueKind.Null, (await ReadJsonAsync(missing)).GetProperty("account").ValueKind);
+        Assert.Equal(JsonValueKind.Null, (await ReadJsonAsync(missing)).GetProperty("signup").ValueKind);
         Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
         Assert.True((await ReadJsonAsync(malformed)).GetProperty("errors").TryGetProperty("email", out _));
     }
 
-    // L'état d'un compte porte son nom du site : non confirmé, actif, bloqué ou en suppression.
+    // L'état d'un compte porte son nom du site : actif, bloqué chez Keycloak, ou en suppression. Un profil n'est jamais « non
+    // confirmé » : Keycloak confirme l'adresse avant sa création.
     [Theory]
-    [InlineData("notConfirmed")]
     [InlineData("active")]
     [InlineData("locked")]
     [InlineData("beingDeleted")]
     public async Task SearchGivesTheStateOfTheAccountByItsName(string stateName)
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
-        var account = await AddAccountAsync(api, OtherEmail);
+        var administrator = LogInAdministrator(api);
+        var user = AddAccount(api, OtherEmail);
         var now = api.Clock.GetUtcNow().UtcDateTime;
 
         switch (stateName)
         {
-            case "notConfirmed":
-                EntityValues.WriteProperty(account, nameof(User.IsEmailConfirmed), false);
-                break;
             case "locked":
-                EntityValues.WriteProperty(account, nameof(User.LockoutEndsAt), (DateTime?)now.AddMinutes(15));
+                api.Keycloak.Get(user.Subject)!.IsLocked = true;
                 break;
             case "beingDeleted":
-                EntityValues.WriteProperty(account, nameof(User.DeletionRequestedAt), (DateTime?)now.AddDays(-1));
+                user.Account.RequestDeletion(now.AddDays(-1));
                 break;
         }
 
@@ -288,13 +243,16 @@ public class AdministrationEndpointTests
         Assert.Equal(stateName, (await ReadJsonAsync(found)).GetProperty("account").GetProperty("state").GetString());
     }
 
-    // Le déblocage répond avec le compte débloqué ; un compte qui n'est pas bloqué, ou inconnu, est refusé.
+    // Le déblocage lève le blocage chez Keycloak et répond avec le compte débloqué ; un compte qui n'est pas bloqué, ou inconnu,
+    // est refusé.
     [Fact]
     public async Task AdministratorUnlocksALockedAccount()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
-        var account = await AddLockedAccountAsync(api, OtherEmail, 1, api.Clock.GetUtcNow().UtcDateTime.AddMinutes(15));
+        var administrator = LogInAdministrator(api);
+        var user = AddAccount(api, OtherEmail);
+        api.Keycloak.Get(user.Subject)!.IsLocked = true;
+        var account = user.Account;
 
         var unlocked = await SendAsync(administrator, HttpMethod.Post, "/api/admin/accounts/" + account.Id + "/unlock");
         var again = await SendAsync(administrator, HttpMethod.Post, "/api/admin/accounts/" + account.Id + "/unlock");
@@ -302,27 +260,23 @@ public class AdministrationEndpointTests
 
         Assert.Equal(HttpStatusCode.OK, unlocked.StatusCode);
         Assert.Equal("active", (await ReadJsonAsync(unlocked)).GetProperty("state").GetString());
+        Assert.Equal([user.Subject], api.Keycloak.Unlocked);
         await AssertProblemTitleAsync(again, HttpStatusCode.Conflict, ErrorMessages.AccountNotLocked);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
-    // Le lien qui désactive la double authentification entre dans la file pour un compte qui l'a activée, et dont le mot de passe
-    // n'a pas changé depuis 7 jours ; sinon, il est refusé, et l'administrateur sait pourquoi.
+    // Le lien qui désactive la double authentification entre dans la file pour un compte qui l'a activée chez Keycloak, et dont le
+    // mot de passe Keycloak n'a pas changé depuis 7 jours ; sinon, il est refusé, et l'administrateur sait pourquoi.
     [Fact]
     public async Task AdministratorSendsTheTwoFactorLinkOnlyToAnAccountThatHasIt()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
-        var withoutTwoFactor = await AddAccountAsync(api, OtherEmail);
-        var withTwoFactor = (await AddActivatedAccountAsync(api, "perdu@exemple.test")).UserAccount;
-        var recentlyChanged = (await AddActivatedAccountAsync(api, "recent@exemple.test")).UserAccount;
-        api.SecurityEventRepository.SavedSecurityEvents.Add(new SecurityEvent
-        {
-            Type = SecurityEventType.PasswordChange,
-            Result = SecurityEventResult.Success,
-            OccurredAt = api.Clock.GetUtcNow().UtcDateTime.AddDays(-1),
-            UserId = recentlyChanged.Id
-        });
+        var administrator = LogInAdministrator(api);
+        var withoutTwoFactor = AddAccount(api, OtherEmail).Account;
+        var withTwoFactor = AddAccount(api, "perdu@exemple.test", withTwoFactor: true).Account;
+        var recentUser = AddAccount(api, "recent@exemple.test", withTwoFactor: true);
+        api.Keycloak.Get(recentUser.Subject)!.PasswordSetAt = api.Clock.GetUtcNow().UtcDateTime.AddDays(-1);
+        var recentlyChanged = recentUser.Account;
 
         var sent = await SendAsync(administrator, HttpMethod.Post, "/api/admin/accounts/" + withTwoFactor.Id + "/two-factor-link");
         var refused = await SendAsync(administrator, HttpMethod.Post, "/api/admin/accounts/" + withoutTwoFactor.Id + "/two-factor-link");
@@ -346,8 +300,8 @@ public class AdministrationEndpointTests
     public async Task AdministratorAnswersThenResolvesARequest()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
-        var author = await AddAccountAsync(api, OtherEmail);
+        var administrator = LogInAdministrator(api);
+        var author = AddAccount(api, OtherEmail).Account;
         var request = AddRequest(api, author);
         AddRequest(api, null, SupportRequestStatus.Resolved);
 
@@ -381,7 +335,7 @@ public class AdministrationEndpointTests
     public async Task WrongContentStatusOrRequestIsRefused()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
+        var administrator = LogInAdministrator(api);
         var request = AddRequest(api, null);
 
         var emptyAnswer = await SendAsync(administrator, HttpMethod.Post, "/api/admin/support-requests/" + request.Id + "/responses", new { content = "  " });
@@ -399,24 +353,55 @@ public class AdministrationEndpointTests
 
     // --- Statistiques
 
-    // Les comptes par état, les connexions actives et les demandes par état : aucun autre chiffre, aucun montant.
+    // Les comptes par état, avec les inscriptions Keycloak non confirmées, les connexions actives et les demandes par état : aucun
+    // autre chiffre, aucun montant.
     [Fact]
     public async Task StatisticsGiveOnlyCountsWithoutMoney()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
-        await AddAccountAsync(api, OtherEmail, isEmailConfirmed: false);
+        var administrator = LogInAdministrator(api);
+        api.Keycloak.Add(Guid.NewGuid(), OtherEmail, isEmailConfirmed: false);
         AddRequest(api, null);
 
         var response = await SendAsync(administrator, HttpMethod.Get, "/api/admin/statistics");
 
         Assert.True(response.Headers.CacheControl?.NoStore);
         var statistics = await ReadJsonAsync(response);
-        Assert.Equal(new List<string> { "accounts", "activeBankConnections", "supportRequests" }, statistics.EnumerateObject().Select(property => property.Name).ToList());
-        Assert.Equal((1, 1, 0, 0),
-            (statistics.GetProperty("accounts").GetProperty("notConfirmed").GetInt32(), statistics.GetProperty("accounts").GetProperty("active").GetInt32(),
-                statistics.GetProperty("accounts").GetProperty("locked").GetInt32(), statistics.GetProperty("accounts").GetProperty("beingDeleted").GetInt32()));
+        Assert.Equal(new List<string> { "accounts", "recentLockouts", "activeBankConnections", "supportRequests" }, statistics.EnumerateObject().Select(property => property.Name).ToList());
+        Assert.Equal(0, statistics.GetProperty("recentLockouts").GetInt32());
+        var accounts = statistics.GetProperty("accounts");
+        Assert.Equal(["notConfirmed", "active", "beingDeleted"], accounts.EnumerateObject().Select(property => property.Name));
+        Assert.Equal((1, 1, 0),
+            (accounts.GetProperty("notConfirmed").GetInt32(), accounts.GetProperty("active").GetInt32(), accounts.GetProperty("beingDeleted").GetInt32()));
         Assert.Equal(1, statistics.GetProperty("supportRequests").GetProperty("sent").GetInt32());
+    }
+
+    // Un compte Keycloak qui ne s'est jamais connecté à l'application est trouvé comme une inscription, que l'administrateur
+    // efface (204). Ensuite, il est inconnu (404) ; un compte qui a un profil ne s'efface pas d'ici (409).
+    [Fact]
+    public async Task AdministratorFindsThenDeletesASignupWithoutProfile()
+    {
+        using var api = new ApiFactoryWithFakes();
+        var administrator = LogInAdministrator(api);
+        var subject = Guid.NewGuid();
+        api.Keycloak.Add(subject, OtherEmail, createdAt: new DateTime(2026, 11, 30, 8, 0, 0, DateTimeKind.Utc));
+        var withProfile = LogInWithToken(api, "relie@exemple.test");
+
+        var found = await SendAsync(administrator, HttpMethod.Post, SearchEndpoint, new { email = OtherEmail });
+        var response = await ReadJsonAsync(found);
+        Assert.Equal(JsonValueKind.Null, response.GetProperty("account").ValueKind);
+        var signup = response.GetProperty("signup");
+        Assert.Equal(
+            (subject, OtherEmail, true, new DateTime(2026, 11, 30, 8, 0, 0, DateTimeKind.Utc)),
+            (signup.GetProperty("keycloakId").GetGuid(), signup.GetProperty("email").GetString(), signup.GetProperty("isEmailConfirmed").GetBoolean(),
+                signup.GetProperty("signedUpAt").GetDateTime().ToUniversalTime()));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await SendAsync(administrator, HttpMethod.Delete, "/api/admin/signups/" + subject)).StatusCode);
+        Assert.Null(api.Keycloak.Get(subject));
+        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(administrator, HttpMethod.Delete, "/api/admin/signups/" + subject)).StatusCode);
+        var refused = await SendAsync(administrator, HttpMethod.Delete, "/api/admin/signups/" + withProfile.Subject);
+        await AssertProblemTitleAsync(refused, HttpStatusCode.Conflict, ErrorMessages.SignupHasProfile);
+        Assert.NotNull(api.Keycloak.Get(withProfile.Subject));
     }
 
     // Un compte ou une demande inconnus répondent 404, au lien de désactivation comme à la clôture.
@@ -424,7 +409,7 @@ public class AdministrationEndpointTests
     public async Task UnknownAccountOrRequestIsNotFound()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
+        var administrator = LogInAdministrator(api);
 
         var link = await SendAsync(administrator, HttpMethod.Post, "/api/admin/accounts/" + Guid.NewGuid() + "/two-factor-link");
         var resolution = await SendAsync(administrator, HttpMethod.Post, "/api/admin/support-requests/" + Guid.NewGuid() + "/resolve");
@@ -438,7 +423,7 @@ public class AdministrationEndpointTests
     public async Task AnswerThatNeverSavesAsksToRetry()
     {
         using var api = new ApiFactoryWithFakes();
-        var administrator = await LogInAdministratorAsync(api);
+        var administrator = LogInAdministrator(api);
         var request = AddRequest(api, null);
         api.AdministrationRepository.Conflicts = DatabaseChangesSavingService.MaximumTries;
 
@@ -446,5 +431,21 @@ public class AdministrationEndpointTests
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Conflict, ErrorMessages.SupportRequestChangedMeanwhile);
         Assert.Empty(api.SupportRepository.SavedResponses);
+    }
+
+    // Keycloak injoignable : chaque route d'administration répond 503, au format des erreurs, car la double authentification
+    // de l'administrateur se relit chez Keycloak avant chaque route. Rien n'est noté comme un accès refusé.
+    [Fact]
+    public async Task KeycloakOutageAnswersServiceUnavailable()
+    {
+        using var api = new ApiFactoryWithFakes();
+        var administrator = LogInAdministrator(api);
+        api.Keycloak.IsDown = true;
+
+        var search = await SendAsync(administrator, HttpMethod.Post, SearchEndpoint, new { email = OtherEmail });
+        await AssertProblemTitleAsync(search, HttpStatusCode.ServiceUnavailable, ErrorMessages.IdentityServiceUnavailable);
+        var statistics = await SendAsync(administrator, HttpMethod.Get, "/api/admin/statistics");
+        await AssertProblemTitleAsync(statistics, HttpStatusCode.ServiceUnavailable, ErrorMessages.IdentityServiceUnavailable);
+        Assert.Equal(0, CountAccessDenied(api, administrator.Account));
     }
 }

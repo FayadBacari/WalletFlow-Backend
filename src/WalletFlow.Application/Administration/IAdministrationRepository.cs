@@ -25,7 +25,7 @@ public interface IAdministrationRepository
     // Prépare l'entrée d'une réponse.
     void PrepareResponse(SupportResponse response);
 
-    // Compte, à ce moment, les comptes par état, les connexions bancaires actives et les demandes par état. Aucun chiffre
-    // ne porte sur l'argent (GR Admin).
-    Task<AdministrationStatistics> CountStatisticsAsync(DateTime now, CancellationToken cancellationToken = default);
+    // Compte les profils par état, les connexions bancaires actives et les demandes par état. Aucun chiffre ne porte sur
+    // l'argent (GR Admin).
+    Task<AdministrationStatistics> CountStatisticsAsync(CancellationToken cancellationToken = default);
 }

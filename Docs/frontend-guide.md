@@ -1,76 +1,51 @@
 # Guide du frontend
 
-Ce guide dit ce que le site doit savoir pour appeler l'API de WalletFlow. Le détail de chaque route (ses champs, sa réponse réussie et tous ses refus) est dans la description OpenAPI (§10).
+Ce guide dit ce que l'application et les pages web de WalletFlow doivent savoir pour appeler l'API. Le détail de chaque route (ses champs, sa réponse réussie et tous ses refus) est dans la description OpenAPI (§9).
 
-Il vise le site web : l'application mobile n'existe pas encore (`gestion-rules.md`, Notifications). « SS » désigne la stratégie de sécurité (`security-strategy.md`).
+« SS » désigne la stratégie de sécurité (`security-strategy.md`).
 
 
-## 1. Même origine et HTTPS
+## 1. HTTPS et jetons
 
-**L'API n'a aucune règle CORS (SS §6).** Le site et l'API doivent donc être servis par la même origine, l'API sous `/api`. Un navigateur refuse de lire les réponses d'une autre origine.
-
-**Les cookies de l'API sont `__Host-`, `Secure`, `HttpOnly` et `Path=/`.** Le navigateur ne les garde qu'en HTTPS, et le JavaScript du site ne peut pas les lire. Il n'a rien à en faire : le navigateur les envoie seul, et `fetch` le fait par défaut pour la même origine.
-
-| Cookie                         | Rôle                                                       | SameSite | Durée dans le navigateur                                                                                  |
-|--------------------------------|------------------------------------------------------------|----------|-----------------------------------------------------------------------------------------------------------|
-| `__Host-walletflow-session`    | La session                                                 | Lax      | Jusqu'à la fermeture ; le serveur la ferme après 30 minutes sans requête, ou 12 heures après la connexion |
-| `__Host-walletflow-device`     | Reconnaître le navigateur à la prochaine connexion         | Lax      | 365 jours                                                                                                 |
-| `__Host-walletflow-two-factor` | La connexion qui attend le code de double authentification | Strict   | Jusqu'à la fermeture ; le serveur l'oublie après 5 minutes                                                |
-| `__Host-walletflow-csrf`       | La moitié du jeton anti-CSRF gardée par le navigateur      | Strict   | Jusqu'à la fermeture                                                                                      |
+**L'API ne répond qu'en HTTPS, n'a aucun cookie ni session, et aucune règle CORS (SS §6).** Chaque requête d'un utilisateur porte son jeton de Keycloak dans l'en-tête `Authorization` (§2). Les pages web que l'API désigne (§3) sont servies par la même origine que l'API, sous `/api`.
 
 **En développement :**
 - Lance l'API avec son profil `https` : elle répond sur `https://localhost:7078`. Fais approuver son certificat de développement par ta machine, une seule fois : `dotnet dev-certs https --trust`.
-- Le serveur de développement du site relaie `/api` vers `https://localhost:7078`, et sert lui-même le site en HTTPS : un navigateur peut refuser un cookie `Secure` reçu en HTTP.
-- Le réglage `PublicWebsiteAddress` donne l'adresse du site dans les e-mails. En développement, il vaut `https://localhost:7078`, l'adresse de l'API. Remplace-le par celle du serveur du site, avec `dotnet user-secrets`, pour que les liens des e-mails ouvrent ses pages (§4).
+- Le Keycloak de `compose.yaml` répond sur `http://localhost:8180`, realm `walletflow`.
+- Le réglage `PublicWebsiteAddress` donne l'adresse des pages web dans les e-mails. En développement, il vaut `https://localhost:7078`, l'adresse de l'API. Remplace-le par celle du serveur des pages, avec `dotnet user-secrets`, pour que les liens des e-mails les ouvrent (§3).
 
-**En production**, un proxy HTTPS sert le site et relaie `/api` vers l'API (étape 17 du déploiement).
-
-
-## 2. Connexion et session
-
-**Inscription** : `POST /api/account/register` avec `{ email, password, acceptsTerms, confirmsAdult }`. Les deux cases, « J'accepte les conditions générales » et « J'ai au moins 18 ans », doivent être cochées : sinon, l'API répond 400 avec une erreur sous la clé `acceptsTerms` ou `confirmsAdult`. L'API garde la version des conditions acceptées et sa date (CGU §1). La réponse 200 est la même que l'adresse soit libre ou déjà utilisée : affiche son message, « Un e-mail va être envoyé à cette adresse ». L'e-mail part juste après, par la file de l'API, qui le réessaie s'il ne part pas. Une réponse 503 invite à réessayer dans quelques minutes.
-
-1. `POST /api/account/login` avec `{ email, password }`. La réponse donne `{ message, isTwoFactorCodeRequired, isDeletionCancelled }`.
-2. Si `isTwoFactorCodeRequired` vaut `true`, la connexion attend le code : `POST /api/account/login/two-factor` avec `{ code }`, le code de l'application d'authentification ou un code de secours.
-   - Un code faux répond 400, avec son message sous la clé `code`.
-   - Un 401 veut dire que la connexion doit recommencer : le 5e code était faux, l'attente a dépassé 5 minutes, ou le mot de passe ou la double authentification ont changé pendant l'attente.
-3. Si `isDeletionCancelled` vaut `true`, cette connexion a annulé une suppression du compte demandée plus tôt : affiche `message`.
-4. Demande ensuite le jeton anti-CSRF (§3).
-
-**Les refus de la connexion :**
-- 401 : l'adresse e-mail ou le mot de passe est faux ;
-- 403 : l'adresse n'est pas encore confirmée. Invite l'utilisateur à la confirmer (`gestion-rules.md`, Authentification).
-
-**La session se ferme** après 30 minutes sans requête, 12 heures après la connexion, ou quand l'utilisateur change ou récupère son mot de passe sur un autre appareil. Toute route répond alors 401 : renvoie vers la page de connexion.
-
-**Déconnexion** : `POST /api/account/logout`, avec le jeton anti-CSRF.
+**En production**, un proxy HTTPS sert les pages et relaie `/api` vers l'API (étape 17 du déploiement).
 
 
-## 3. Jeton anti-CSRF
+## 2. Connexion par Keycloak
 
-- Après chaque connexion, `GET /api/account/csrf-token` donne `{ csrfToken }`. Garde-le en mémoire.
-- Envoie-le dans l'en-tête `X-CSRF-TOKEN` de chaque `POST`, `PUT` et `DELETE`. L'API ne le lit jamais dans un formulaire (SS §6).
-- Le jeton est lié au compte connecté : celui d'un autre compte est refusé. Redemande-le après chaque connexion.
-- Sans jeton valable, l'API répond 400, avec une seule erreur sous la clé `csrfToken`. Redemande un jeton, puis réessaie une seule fois. Si le refus revient, affiche son message.
+Keycloak inscrit, connecte, confirme les adresses, récupère les mots de passe, débloque et garde la double authentification (SS §2 et §3). L'API n'a aucune route pour cela.
 
-**Les 10 routes appelées sans session n'ont pas besoin du jeton** : l'inscription, la confirmation de l'adresse, la connexion et son code, le mot de passe oublié, le nouveau mot de passe, le déblocage, la confirmation d'une nouvelle adresse, la désactivation de la double authentification par lien, et le formulaire de support des visiteurs.
+- **Connexion** : l'application ouvre la page de Keycloak dans le navigateur du système, avec PKCE (S256), et reçoit un jeton d'accès de 5 minutes et un jeton de rafraîchissement. Elle garde le jeton d'accès en mémoire, et le jeton de rafraîchissement dans le Trousseau (iOS) ou le Keystore (Android).
+- **Chaque requête** porte l'en-tête `Authorization: Bearer <jeton d'accès>`, et l'en-tête `X-Installation-Id: <identifiant d'installation>` (voir « Installation »).
+- **Première connexion** : toute route répond 403 avec la clé `profileRequired` dans `errors` tant que l'espace WalletFlow n'est pas créé. L'application montre alors les conditions générales d'utilisation et la case « J'ai au moins 18 ans », puis appelle `POST /api/account/profile` avec `{ acceptsTerms, confirmsAdult }`. La réponse 200 est celle de `GET /api/account/profile`. Un second appel rend le même profil. L'adresse vient du jeton : 403 si Keycloak ne l'a pas confirmée, 409 si les règles de l'API la refusent, et 400 avec `acceptsTerms` ou `confirmsAdult` si une case manque. L'API garde la version des conditions acceptées et sa date (CGU §1). Un 401 dit que le compte n'existe plus chez Keycloak (il vient d'être effacé) : l'application revient à l'écran de connexion. Juste après, elle enregistre son installation.
+- **Installation** : à sa première ouverture, l'application tire au hasard un UUID, l'identifiant de son installation, et le garde dans le Trousseau (iOS) ou le Keystore (Android). Elle ne le change ni à la déconnexion ni à la connexion d'un autre compte. Elle appelle `PUT /api/devices/{installationId}` après chaque connexion à Keycloak et à chaque ouverture (204), et l'envoie dans l'en-tête `X-Installation-Id` de chaque requête. Toute autre route que la création du profil et cet enregistrement répond 403 avec la clé `installationRequired` si l'installation n'est pas enregistrée pour ce compte : l'application l'enregistre, puis refait la demande. La toute première installation d'un compte n'envoie pas d'alerte ; chaque nouvelle installation ensuite envoie l'e-mail « Nouvelle connexion » (GR Notifications). Un compte garde 20 installations : une installation inutilisée depuis longtemps peut être oubliée, et doit alors se réenregistrer. L'enregistrement est limité à 30 par heure ; un identifiant qui n'est pas un UUID non nul reçoit 400.
+- **Adresse e-mail** : elle se change chez Keycloak (`kc_action=UPDATE_EMAIL`), qui redemande d'abord l'identité, puis fait confirmer la nouvelle adresse par un lien valable 24 heures. Jusqu'au clic, l'ancienne reste celle du compte ; une adresse déjà utilisée est refusée par Keycloak. À la requête suivante, l'API recopie la nouvelle adresse du jeton : `GET /api/account/profile` la montre, et l'ancienne adresse reçoit un e-mail qui prévient du changement (GR Compte).
+- **Jeton expiré ou refusé** : 401. L'application rafraîchit le jeton d'accès, puis réessaie une fois ; si le refus revient, elle renvoie vers la connexion de Keycloak. Keycloak ferme la session après 30 minutes sans activité, 12 heures après la connexion, ou quand l'utilisateur change ou récupère son mot de passe sur un autre appareil.
+- **Déconnexion** : l'application ferme la session chez Keycloak, et oublie ses jetons. L'API n'a pas de route de déconnexion.
+- **Compte en suppression** : un jeton né d'une connexion d'avant la demande de suppression reçoit 401 avec la clé `reauthenticationRequired`. L'application relance la connexion de Keycloak en demandant de retaper le mot de passe (`prompt=login`). Le nouveau jeton annule la suppression, et un e-mail le confirme (GR Suppression). Passé les 30 jours, la suppression ne s'annule plus : toute route répond 401 avec la clé `accountBeingErased`. L'application affiche son message, revient à l'écran de connexion et ne relance pas Keycloak : se reconnecter n'y changerait rien.
+- **Export et suppression** : `POST /api/account/export` et `POST /api/account/delete` s'appellent avec le jeton, sans corps : c'est Keycloak qui confirme l'identité. Le jeton doit venir d'une connexion de moins de 5 minutes ; sinon, la réponse est 401 avec la clé `reauthenticationRequired`. L'application relance alors la connexion de Keycloak avec `prompt=login` : le mot de passe, et le code si la double authentification est activée, ou une passkey (GR Compte, GR Suppression). Puis elle refait la demande avec le nouveau jeton. Rafraîchir le jeton ne suffit pas : il garde l'heure de la connexion d'origine. Après la demande de suppression, Keycloak ferme toutes les sessions du compte : l'application revient à l'écran de connexion.
+- **Keycloak injoignable** : une route qui a besoin de lui (création du profil, export, suppression, désactivation de la double authentification, lien du support, administration) répond 503. L'application affiche `title` et propose de réessayer plus tard. `GET /api/account/profile` répond quand même, avec `isTwoFactorEnabled` à `null` : l'application dit alors qu'elle ne connaît pas l'état de la double authentification.
+- **Mot de passe, passkeys, activation de la double authentification** : ils se gèrent chez Keycloak, par une page de Keycloak ouverte avec `kc_action` (par exemple `kc_action=UPDATE_PASSWORD`, ou `kc_action=CONFIGURE_TOTP`, qui donne aussi les 12 codes de secours).
+- **Désactivation de la double authentification** : `DELETE /api/account/two-factor`, avec le jeton, sans corps. Comme pour l'export, le jeton doit venir d'une connexion de moins de 5 minutes, sinon 401 avec la clé `reauthenticationRequired` : l'application relance la connexion de Keycloak avec `prompt=login`, puis refait la demande. La réponse 200 donne le message à afficher : l'application d'authentification et les codes de secours sont retirés, et un e-mail prévient l'utilisateur (GR Auth, GR Notifications). 409 si la double authentification n'était pas activée. `isTwoFactorEnabled` de `GET /api/account/profile` se lit chez Keycloak.
 
 
-## 4. Les pages du site que l'API désigne
+## 3. Les pages web que l'API désigne
 
-Les e-mails et la banque renvoient l'utilisateur vers sept pages du site, à l'adresse de `PublicWebsiteAddress`.
+Les e-mails et la banque renvoient l'utilisateur vers trois pages web, à l'adresse de `PublicWebsiteAddress`. Seules ces pages et la demande de support d'un visiteur appellent l'API sans jeton.
 
-| Page                    | Ouverte depuis                                                                                | Elle reçoit       | Elle appelle                                                                       |
-|-------------------------|-----------------------------------------------------------------------------------------------|-------------------|------------------------------------------------------------------------------------|
-| `/confirm-email`        | L'e-mail d'inscription                                                                        | `#token=…`        | `POST /api/account/confirm-email` avec `{ token, password }`                       |
-| `/reset-password`       | L'e-mail de mot de passe oublié                                                               | `#token=…`        | `POST /api/account/reset-password` avec `{ token, newPassword }`                   |
-| `/unlock-account`       | L'e-mail envoyé quand le compte est bloqué                                                    | `#token=…`        | `POST /api/account/unlock` avec `{ token }`                                        |
-| `/confirm-email-change` | L'e-mail envoyé à la nouvelle adresse                                                         | `#token=…`        | `POST /api/account/confirm-email-change` avec `{ token, password }`                |
-| `/disable-two-factor`   | L'e-mail envoyé par le support                                                                | `#token=…`        | `POST /api/account/disable-two-factor` avec `{ token, password }`                  |
-| `/support`              | Le lien de support des alertes de sécurité, des réponses du support et des avis sur le compte | Rien              | `POST /api/support-requests/visitor`, ou `/api/support-requests` une fois connecté |
-| `/bank-callback`        | La banque, à la fin de l'autorisation                                                         | `?code=…&state=…` | `POST /api/bank-connections/finish` avec `{ code, state }`                         |
+| Page                  | Ouverte depuis                                                                                | Elle reçoit       | Elle appelle                                                                       |
+|-----------------------|-----------------------------------------------------------------------------------------------|-------------------|------------------------------------------------------------------------------------|
+| `/disable-two-factor` | L'e-mail envoyé par le support                                                                | `#token=…`        | `POST /api/account/disable-two-factor` avec `{ token, password }`                  |
+| `/support`            | Le lien de support des alertes de sécurité, des réponses du support et des avis sur le compte | Rien              | `POST /api/support-requests/visitor`, ou `/api/support-requests` avec un jeton     |
+| `/bank-callback`      | La banque, à la fin de l'autorisation                                                         | `?code=…&state=…` | `POST /api/bank-connections/finish` avec `{ code, state }`                         |
 
-**Le jeton d'un lien est après le `#`** : le navigateur ne l'envoie jamais à un serveur, et il n'apparaît dans aucun journal. La page le lit dans `location.hash`, puis l'envoie dans le corps de la requête.
+**Le jeton d'un lien est après le `#`** : le navigateur ne l'envoie jamais à un serveur, et il n'apparaît dans aucun journal. La page le lit dans `location.hash`, puis l'envoie dans le corps de la requête. Le mot de passe demandé par `/disable-two-factor` est celui de Keycloak, qui le vérifie.
 
 **La connexion d'une banque :**
 1. `GET /api/banks` donne la liste des banques.
@@ -79,47 +54,45 @@ Les e-mails et la banque renvoient l'utilisateur vers sept pages du site, à l'a
 4. Le renouvellement suit le même chemin : `POST /api/bank-connections/{connectionId}/renew` donne `{ bankAddress }`.
 
 
-## 5. Les formats
+## 4. Les formats
 
 - Les corps des requêtes sont en JSON, avec l'en-tête `Content-Type: application/json`. Tout autre format est refusé (415).
-- Les champs s'écrivent en camelCase : `amountInCents`, `newPassword`.
+- Les champs s'écrivent en camelCase : `amountInCents`, `contactEmail`.
 - **Un montant est un nombre entier de centimes**, écrit comme un nombre JSON. L'API refuse `"3000"` écrit comme un texte (SS §5).
 - Une date s'écrit `AAAA-MM-JJ`. Une date avec une heure est en UTC, au format ISO 8601 : convertis-la à l'heure de l'utilisateur pour l'afficher.
-- Les valeurs des listes s'écrivent en texte, en camelCase : `inProgress`, `inError`, `notConfirmed`.
+- Les valeurs des listes s'écrivent en texte, en camelCase : `inProgress`, `inError`, `beingDeleted`.
 - Les opérations arrivent par pages de 50, numérotées de 1 à 200. Les opérations plus anciennes se retrouvent en filtrant
   par dates. `totalCount` s'arrête à 10 001 : à cette valeur, affiche « plus de 10 000 ».
 - Les valeurs passées dans l'adresse s'écrivent comme les champs du JSON, et OpenAPI les nomme ainsi : `?from=2026-11-01&to=2026-11-30&accountId=…`. Une valeur refusée revient sous ce même nom dans `errors`.
 
 
-## 6. Les erreurs
+## 5. Les erreurs
 
 Toute erreur d'une route `/api` suit le format « problem details » (`application/problem+json`) :
 - `title` : le message à afficher, en français ;
 - `status` : le code de la réponse ;
 - `type` : un lien vers la définition du code ;
-- `errors` : seulement pour un 400, les messages de chaque champ refusé.
+- `errors` : pour un 400, les messages de chaque champ refusé ; pour un 401 ou un 403, la clé qui dit quoi faire (§2).
 
-Pour un 400, chaque clé de `errors` est le nom JSON du champ refusé : affiche ses messages sous ce champ. Deux clés ne visent aucun champ :
-- `general` : la requête est illisible ;
-- `csrfToken` : le jeton anti-CSRF manque ou n'est pas valable (§3).
+Pour un 400, chaque clé de `errors` est le nom JSON du champ refusé : affiche ses messages sous ce champ. La clé `general` ne vise aucun champ : la requête est illisible.
 
-| Code | Sens                                                                                    | Ce que fait le site                                                     |
-|------|-----------------------------------------------------------------------------------------|-------------------------------------------------------------------------|
-| 400  | La requête est refusée                                                                  | Affiche les messages de `errors`                                        |
-| 401  | La session manque ou est fermée ; à la connexion, les identifiants sont faux            | Renvoie vers la page de connexion, ou affiche `title`                   |
-| 403  | L'adresse n'est pas confirmée (connexion) ; une action réservée à l'administration      | Affiche `title`                                                         |
-| 404  | La ressource n'existe pas, ou elle appartient à un autre compte                         | Affiche `title`, puis recharge la liste                                 |
-| 409  | La demande n'est pas possible dans l'état actuel, ou les données ont changé entre-temps | Affiche `title`, puis recharge les données                              |
-| 413  | La requête est trop volumineuse                                                         | Affiche `title`                                                         |
-| 415  | Le corps n'est pas du JSON                                                              | C'est une erreur du site                                                |
-| 429  | Trop de demandes                                                                        | Attends le nombre de secondes de l'en-tête `Retry-After`, puis réessaie |
-| 500  | Une erreur inattendue                                                                   | Affiche `title`                                                         |
-| 503  | Le serveur est très demandé, ou la banque ne répond pas                                 | Réessaie après `Retry-After` s'il est présent, sinon plus tard          |
+| Code | Sens                                                                                                  | Ce que fait l'application                                               |
+|------|-------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------|
+| 400  | La requête est refusée                                                                                | Affiche les messages de `errors`                                        |
+| 401  | Le jeton manque, a expiré ou est refusé ; ou il faut se reconnecter (`reauthenticationRequired`)      | Rafraîchit le jeton, ou relance la connexion de Keycloak (§2)           |
+| 403  | Une action réservée à l'administration ; un compte sans profil, ou sans installation enregistrée (§2) | Crée le profil, enregistre l'installation, ou affiche `title`           |
+| 404  | La ressource n'existe pas, ou elle appartient à un autre compte                                       | Affiche `title`, puis recharge la liste                                 |
+| 409  | La demande n'est pas possible dans l'état actuel, ou les données ont changé entre-temps               | Affiche `title`, puis recharge les données                              |
+| 413  | La requête est trop volumineuse                                                                       | Affiche `title`                                                         |
+| 415  | Le corps n'est pas du JSON                                                                            | C'est une erreur de l'application                                       |
+| 429  | Trop de demandes                                                                                      | Attends le nombre de secondes de l'en-tête `Retry-After`, puis réessaie |
+| 500  | Une erreur inattendue                                                                                 | Affiche `title`                                                         |
+| 503  | La banque ou Keycloak ne répond pas                                                                   | Affiche `title`, puis réessaie plus tard                                |
 
 La description OpenAPI dit, route par route, lesquels de ces codes elle peut donner.
 
 
-## 7. Les limites de débit
+## 6. Les limites de débit
 
 Au-delà d'une limite, l'API répond 429 avec l'en-tête `Retry-After`.
 
@@ -129,33 +102,32 @@ Au-delà d'une limite, l'API répond 429 avec l'en-tête `Retry-After`.
 | Lectures coûteuses       | 60 par minute et par utilisateur, ensemble | `GET /api/transactions`, `/api/charts/*`, `/api/suggestions`                                                           |
 | Banque                   | 20 par heure et par utilisateur, ensemble  | `GET /api/banks`, `POST /api/bank-connections`, `…/renew`, `…/finish`, `DELETE /api/bank-connections/{connectionId}`   |
 | Mise à jour des soldes   | 1 par minute et par utilisateur            | `POST /api/bank-connections/refresh`                                                                                   |
-| Mots de passe redemandés | 10 par heure et par compte, ensemble       | `POST /api/account/password`, `/email`, `/export`, `/delete`, `/two-factor/start-activation`, `/two-factor/deactivate` |
+| Double authentification  | 10 par heure et par adresse IP             | `DELETE /api/account/two-factor`                                                                                       |
 
-Chaque limite compte dans une fenêtre glissante : `Retry-After` donne le moment exact où un essai se libère. Une limite par utilisateur suit le compte, même avec plusieurs sessions ouvertes.
+Chaque limite compte dans une fenêtre glissante : `Retry-After` donne le moment exact où un essai se libère. Une limite par utilisateur suit le compte, même connecté sur plusieurs appareils.
 
 **À chaque ouverture de l'application**, appelle `POST /api/bank-connections/refresh` pour mettre les soldes à jour (`gestion-rules.md`, Comptes Bancaires). Évite d'appeler deux fois la même lecture coûteuse, par exemple quand une page s'affiche deux fois.
 
-Les autres limites, propres à une action (inscription, mot de passe oublié…), sont dans SS §6.
+Les autres limites, propres à une action (export, suppression, lien du support…), sont dans SS §6. Celles de la connexion sont chez Keycloak.
 
 
-## 8. Ce que les règles de gestion confient au site
+## 7. Ce que les règles de gestion confient à l'application
 
 - La page d'accueil, ouverte aux visiteurs.
 - Le type des graphiques : anneau ou camembert pour la répartition des dépenses, barres ou courbe pour l'évolution mois par mois.
 - La date et l'heure de la dernière mise à jour des soldes.
 - Une confirmation avant de déconnecter une banque, et avant de demander la suppression du compte.
-- L'invitation à confirmer son adresse, quand la connexion répond qu'elle ne l'est pas.
 - Pour un dépassement de catégorie, le choix de fixer ou non le budget proposé en acceptant la stratégie : `POST /api/suggestions/{suggestionId}/accept` avec `{ setBudget }`. Le budget proposé est `proposedBudgetInCents` dans la liste, et la réponse donne le nouveau budget (`newBudgetInCents`), ou `null` si rien n'a changé.
 
 
-## 9. Les versions de l'API
+## 8. Les versions de l'API
 
-Les routes n'ont pas de préfixe de version : les routes actuelles sont la version 1. Elles ne changeront pas d'une façon qui casse le site. Si un changement incompatible devient nécessaire, il passera par de nouvelles routes `/api/v2/…`, à côté des anciennes, qui resteront en place.
+Les routes n'ont pas de préfixe de version : les routes actuelles sont la version 1. Elles ne changeront pas d'une façon qui casse l'application. Si un changement incompatible devient nécessaire, il passera par de nouvelles routes `/api/v2/…`, à côté des anciennes, qui resteront en place.
 
 
-## 10. La description OpenAPI
+## 9. La description OpenAPI
 
 - Elle n'est publiée qu'en développement : `https://localhost:7078/openapi/v1.json`.
 - Elle décrit chaque route : ses champs, sa réponse réussie avec son type, et chacun de ses refus avec sa description en français.
 - Chaque test de l'API vérifie que ses réponses y sont décrites : un refus ajouté sans être décrit fait échouer les tests.
-- Elle peut servir à générer un client typé pour le site.
+- Elle peut servir à générer un client typé pour l'application.

@@ -13,7 +13,7 @@ public class AlertSettingsServiceTests
     private readonly FakeUserAccountRepository accounts = new FakeUserAccountRepository();
     private readonly FakeAlertRepository alerts = new FakeAlertRepository();
     private readonly FakeDatabaseUnitOfWork unitOfWork;
-    private readonly User user = new User { Email = "reglages@exemple.test", PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+    private readonly User user = new User { Email = "reglages@exemple.test", KeycloakSubject = Guid.NewGuid() };
 
     // Garde le compte des tests, et relie les fausses bases à la fausse unité de travail.
     public AlertSettingsServiceTests()

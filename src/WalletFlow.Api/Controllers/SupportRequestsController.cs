@@ -9,10 +9,9 @@ using WalletFlow.Application.Support;
 
 namespace WalletFlow.Api.Controllers;
 
-// Demandes de support (GR Admin). Les routes de l'utilisateur connecté demandent une session, que [Authorize] redit, et
-// le jeton anti-CSRF, comme toute route (voir Program.cs), et elles ne touchent que les demandes du compte de la session
-// (SS §4). La route des visiteurs est appelée sans session : elle n'agit au nom de personne, et n'a donc ni besoin d'être
-// connecté, ni besoin du jeton anti-CSRF. Comme toute route, elle n'accepte que du JSON (SS §6).
+// Demandes de support (GR Admin). Les routes de l'utilisateur connecté demandent un jeton de Keycloak, que [Authorize] redit,
+// comme toute route (voir Program.cs), et elles ne touchent que les demandes du compte du jeton (SS §4). La route des visiteurs
+// est appelée sans jeton : elle n'agit au nom de personne. Comme toute route, elle n'accepte que du JSON (SS §6).
 [ApiController]
 [Route("api/support-requests")]
 [Authorize]
@@ -44,7 +43,7 @@ public class SupportRequestsController : ControllerBase
     [ProducesResponseType<SupportRequestListResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> List(CancellationToken cancellationToken = default)
     {
-        var requests = await readingService.ListAsync(SessionClaims.ReadUserId(User), cancellationToken);
+        var requests = await readingService.ListAsync(ProfileClaims.ReadUserId(User), cancellationToken);
         var items = requests
             .Select(request => new SupportRequestItemResponse(request.Id, request.SentAt, WebsiteNames.Of(request.Status), request.ResponseCount))
             .ToList();
@@ -59,12 +58,12 @@ public class SupportRequestsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Read(Guid requestId, CancellationToken cancellationToken = default)
     {
-        var request = await readingService.ReadAsync(SessionClaims.ReadUserId(User), requestId, cancellationToken);
+        var request = await readingService.ReadAsync(ProfileClaims.ReadUserId(User), requestId, cancellationToken);
 
         if (request == null)
         {
             await foreignAccessJournal.RecordIfForeignAsync(
-                SessionClaims.ReadUserId(User),
+                ProfileClaims.ReadUserId(User),
                 HttpContext.Connection.RemoteIpAddress,
                 OwnedResource.SupportRequest,
                 requestId);
@@ -81,7 +80,7 @@ public class SupportRequestsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Send(SupportMessageRequest request, CancellationToken cancellationToken = default)
     {
-        var result = await sendingService.SendAsync(SessionClaims.ReadUserId(User), request.Message, cancellationToken);
+        var result = await sendingService.SendAsync(ProfileClaims.ReadUserId(User), request.Message, cancellationToken);
 
         if (result is SupportRequestSendingResult.Sent sent)
         {
@@ -107,7 +106,6 @@ public class SupportRequestsController : ControllerBase
     // 3 demandes par heure et par adresse IP (SS §6). Aucun e-mail ne part avant la réponse du support.
     [HttpPost("visitor")]
     [AllowAnonymous]
-    [IgnoreAntiforgeryToken]
     [RouteLimit(RateLimitingConfiguration.VisitorSupportPolicy)]
     [RequestSizeLimit(RequestSizeConfiguration.MaximumSupportRequestBytes)]
     [ProducesResponseType<MessageResponse>(StatusCodes.Status200OK)]

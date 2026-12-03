@@ -173,20 +173,18 @@ public class FakeAdministrationRepository : IAdministrationRepository, ITransact
         }
     }
 
-    // Compte les comptes par état avec la règle du domaine, les connexions actives du faux dépôt des banques, et les demandes par état.
-    public Task<AdministrationStatistics> CountStatisticsAsync(DateTime now, CancellationToken cancellationToken = default)
+    // Compte les profils par état avec la règle du domaine, les connexions actives du faux dépôt des banques, et les demandes par état.
+    public Task<AdministrationStatistics> CountStatisticsAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfDown();
 
         lock (pendingChangesLock)
         {
-            var states = support.SavedUsers.Select(user => AccountStateRules.FindState(user, now)).ToList();
+            var states = support.SavedUsers.Select(AccountStateRules.FindState).ToList();
             var connections = bank?.SavedConnections ?? new List<BankConnection>();
 
             return Task.FromResult(new AdministrationStatistics(
-                states.Count(state => state == AccountState.NotConfirmed),
                 states.Count(state => state == AccountState.Active),
-                states.Count(state => state == AccountState.Locked),
                 states.Count(state => state == AccountState.BeingDeleted),
                 connections.Count(connection => connection.Status == BankConnectionStatus.Active),
                 support.SavedRequests.Count(request => request.Status == SupportRequestStatus.Sent),

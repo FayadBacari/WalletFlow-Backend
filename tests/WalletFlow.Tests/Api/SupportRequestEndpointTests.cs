@@ -8,8 +8,8 @@ using WalletFlow.Api.Contracts;
 using WalletFlow.Api.Controllers;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -20,27 +20,22 @@ public class SupportRequestEndpointTests
     private const string RequestsEndpoint = "/api/support-requests";
     private const string VisitorEndpoint = RequestsEndpoint + "/visitor";
 
-    // Un utilisateur connecté : son navigateur, son jeton anti-CSRF et son compte.
-    private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account);
+    // Un utilisateur connecté par un jeton de Keycloak, comme l'application : son client et son compte.
+    private sealed record LoggedInUser(HttpClient Client, User Account);
 
-    private static async Task<LoggedInUser> LogInAsync(ApiFactoryWithFakes api)
+    private static LoggedInUser LogIn(ApiFactoryWithFakes api)
     {
-        var account = await AddAccountAsync(api, Email);
-        var client = CreateBrowserClient(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client, Email);
+        var tokenUser = LogInWithToken(api, Email);
+        var account = tokenUser.Account;
+        var client = tokenUser.Client;
 
-        return new LoggedInUser(client, csrfToken, account);
+        return new LoggedInUser(client, account);
     }
 
-    // Envoie ce corps en POST, avec ce jeton anti-CSRF si le test en donne.
-    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string address, object body, string? csrfToken)
+    // Envoie ce corps en POST.
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string address, object body)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, address) { Content = JsonContent.Create(body) };
-
-        if (csrfToken != null)
-        {
-            request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
-        }
 
         return await client.SendAsync(request);
     }
@@ -48,7 +43,7 @@ public class SupportRequestEndpointTests
     // Écrit au support au nom de l'utilisateur connecté.
     private static async Task<HttpResponseMessage> SendAsync(LoggedInUser user, string? message)
     {
-        return await PostAsync(user.Client, RequestsEndpoint, new { message = message }, user.CsrfToken);
+        return await PostAsync(user.Client, RequestsEndpoint, new { message = message });
     }
 
     // Crée un navigateur sans session, qui écrit depuis cette adresse IP.
@@ -83,20 +78,7 @@ public class SupportRequestEndpointTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(RequestsEndpoint)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(RequestsEndpoint + "/" + Guid.NewGuid())).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(client, RequestsEndpoint, new { message = "Bonjour" }, null)).StatusCode);
-        Assert.Empty(api.SupportRepository.SavedRequests);
-    }
-
-    // SS §6 : sans le jeton anti-CSRF, rien n'est envoyé.
-    [Fact]
-    public async Task SendingWithoutCsrfTokenSavesNothing()
-    {
-        using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
-
-        var response = await PostAsync(user.Client, RequestsEndpoint, new { message = "Bonjour" }, null);
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(client, RequestsEndpoint, new { message = "Bonjour" })).StatusCode);
         Assert.Empty(api.SupportRepository.SavedRequests);
     }
 
@@ -106,7 +88,7 @@ public class SupportRequestEndpointTests
     public async Task SentRequestIsListedThenReadAsItWasReturned()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var sent = await SendAsync(user, "  Bonjour,\r\nmon sac a disparu.  ");
         var sentText = await sent.Content.ReadAsStringAsync();
@@ -142,7 +124,7 @@ public class SupportRequestEndpointTests
     public async Task ResponsesAreReadInOrderWithTheStatusName(SupportRequestStatus status, string statusName)
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var now = api.Clock.GetUtcNow().UtcDateTime;
         var request = new SupportRequest { Message = "Bonjour", Status = status, SentAt = now.AddDays(-2), UserId = user.Account.Id };
         api.SupportRepository.SavedRequests.Add(request);
@@ -164,11 +146,11 @@ public class SupportRequestEndpointTests
     public async Task MessageThatBreaksTheRulesIsRefusedOnItsField()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var empty = await SendAsync(user, "  ");
         var invisible = await SendAsync(user, "a" + (char)0x202E + "b");
-        var missing = await PostAsync(user.Client, RequestsEndpoint, new { }, user.CsrfToken);
+        var missing = await PostAsync(user.Client, RequestsEndpoint, new { });
 
         foreach (var response in new[] { empty, invisible, missing })
         {
@@ -185,7 +167,7 @@ public class SupportRequestEndpointTests
     public async Task EleventhRequestWithinTwentyFourHoursIsRefusedWithTooManyRequests()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         for (var number = 1; number <= 10; number++)
         {
@@ -204,7 +186,7 @@ public class SupportRequestEndpointTests
     public async Task UnknownRequestIsNotFound()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var response = await user.Client.GetAsync(RequestsEndpoint + "/" + Guid.NewGuid());
 
@@ -220,7 +202,7 @@ public class SupportRequestEndpointTests
         using var api = new ApiFactoryWithFakes();
         var client = CreateVisitorClient(api, "192.0.2.10");
 
-        var response = await PostAsync(client, VisitorEndpoint, new { contactEmail = " Visiteur@Exemple.TEST ", message = "Mon compte est bloqué." }, null);
+        var response = await PostAsync(client, VisitorEndpoint, new { contactEmail = " Visiteur@Exemple.TEST ", message = "Mon compte est bloqué." });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(SupportRequestsController.VisitorRequestSentMessage, (await ReadJsonAsync(response)).GetProperty("message").GetString());
@@ -237,7 +219,7 @@ public class SupportRequestEndpointTests
         using var api = new ApiFactoryWithFakes();
         var client = CreateVisitorClient(api, "192.0.2.11");
 
-        var response = await PostAsync(client, VisitorEndpoint, new { contactEmail = "pas-une-adresse", message = "a\tb" }, null);
+        var response = await PostAsync(client, VisitorEndpoint, new { contactEmail = "pas-une-adresse", message = "a\tb" });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(ErrorMessages.InvalidEmailAddress, await ReadFieldErrorAsync(response, "contactEmail"));
@@ -256,11 +238,11 @@ public class SupportRequestEndpointTests
 
         for (var number = 1; number <= 3; number++)
         {
-            Assert.Equal(HttpStatusCode.OK, (await PostAsync(visitor, VisitorEndpoint, body, null)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await PostAsync(visitor, VisitorEndpoint, body)).StatusCode);
         }
 
-        var fourth = await PostAsync(visitor, VisitorEndpoint, body, null);
-        var fromAnotherAddress = await PostAsync(otherVisitor, VisitorEndpoint, body, null);
+        var fourth = await PostAsync(visitor, VisitorEndpoint, body);
+        var fromAnotherAddress = await PostAsync(otherVisitor, VisitorEndpoint, body);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, fourth.StatusCode);
         Assert.Equal(HttpStatusCode.OK, fromAnotherAddress.StatusCode);
@@ -291,7 +273,7 @@ public class SupportRequestEndpointTests
     public async Task VisitorRequestIgnoresAnyOtherField()
     {
         using var api = new ApiFactoryWithFakes();
-        var account = await AddAccountAsync(api, Email);
+        var account = AddTokenAccount(api, Email).Account;
         var client = CreateVisitorClient(api, "192.0.2.15");
         var json = "{\"contactEmail\":\"visiteur@exemple.test\",\"message\":\"Bonjour\",\"userId\":\"" + account.Id + "\",\"status\":\"resolved\"}";
 
@@ -307,7 +289,7 @@ public class SupportRequestEndpointTests
     public async Task RequestThatNeverSavesAsksToRetry()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         api.SupportRepository.Conflicts = DatabaseChangesSavingService.MaximumTries;
 
         var response = await SendAsync(user, "Bonjour");
@@ -324,7 +306,7 @@ public class SupportRequestEndpointTests
         var client = CreateVisitorClient(api, "192.0.2.12");
         api.SupportRepository.Conflicts = 1;
 
-        var response = await PostAsync(client, VisitorEndpoint, new { contactEmail = "visiteur@exemple.test", message = "Mon compte est bloqué." }, null);
+        var response = await PostAsync(client, VisitorEndpoint, new { contactEmail = "visiteur@exemple.test", message = "Mon compte est bloqué." });
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Conflict, ErrorMessages.SupportRequestNotSaved);
         Assert.Empty(api.SupportRepository.SavedRequests);

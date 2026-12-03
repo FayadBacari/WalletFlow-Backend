@@ -32,7 +32,6 @@ public class EmailTokenTableConfiguration : IEntityTypeConfiguration<EmailToken>
         // et un lien utilisé ou remplacé depuis sa lecture n'est ni utilisé ni effacé.
         RowVersionConfiguration.AddRowVersion(builder);
 
-        builder.Property(nameof(EmailToken.NewEmail)).HasColumnName("nouvel_email");
         builder.Property(nameof(EmailToken.PasswordTryCount)).HasColumnName("nb_essais_jeton");
         builder.Property(nameof(EmailToken.UserId)).HasColumnName("id_utilisateur");
 

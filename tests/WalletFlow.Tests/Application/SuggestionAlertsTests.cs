@@ -154,19 +154,18 @@ public class SuggestionAlertsTests
         Assert.Single(QueuedAlertEmails());
     }
 
-    // Seuls les comptes confirmés, hors suppression, qui ont au moins une opération et un mois à calculer attendent la tâche
-    // de fond, dans l'ordre de leur identifiant, à partir de celui qui suit le dernier lu.
+    // Seuls les comptes hors suppression qui ont au moins une opération et un mois à calculer attendent la tâche de fond, dans
+    // l'ordre de leur identifiant, à partir de celui qui suit le dernier lu.
     [Fact]
-    public async Task BackgroundTaskFindsOnlyConfirmedAccountsWithTransactionsInIdOrder()
+    public async Task BackgroundTaskFindsOnlyAccountsWithTransactionsInIdOrder()
     {
         GiveLowSavings();
-        var unconfirmed = AddUser(isEmailConfirmed: false, withTransaction: true);
-        AddUser(isEmailConfirmed: true, withTransaction: false);
-        var alreadyCalculated = AddUser(isEmailConfirmed: true, withTransaction: true);
+        AddUser(withTransaction: false);
+        var alreadyCalculated = AddUser(withTransaction: true);
         alreadyCalculated.NoteSuggestionMonth(October);
-        var deleting = AddUser(isEmailConfirmed: true, withTransaction: true);
+        var deleting = AddUser(withTransaction: true);
         deleting.RequestDeletion(services.Now);
-        var other = AddUser(isEmailConfirmed: true, withTransaction: true);
+        var other = AddUser(withTransaction: true);
         var calculation = services.CreateCalculation();
 
         var dueUsers = await calculation.FindUsersToCalculateAsync(October, null, 100);
@@ -177,14 +176,13 @@ public class SuggestionAlertsTests
         Assert.Equal(expected, dueUsers);
         Assert.Equal(expected.Skip(1).ToList(), afterFirst);
         Assert.Equal(expected.Take(1).ToList(), firstOnly);
-        Assert.DoesNotContain(unconfirmed.Id, dueUsers);
         Assert.DoesNotContain(deleting.Id, dueUsers);
     }
 
     // Garde un autre compte, avec une opération d'octobre si le test le demande.
-    private User AddUser(bool isEmailConfirmed, bool withTransaction)
+    private User AddUser(bool withTransaction)
     {
-        var user = new User { Email = Guid.NewGuid().ToString("N") + "@exemple.test", PasswordHash = "empreinte-de-test", IsEmailConfirmed = isEmailConfirmed };
+        var user = new User { Email = Guid.NewGuid().ToString("N") + "@exemple.test", KeycloakSubject = Guid.NewGuid() };
         services.Suggestions.SavedUsers.Add(user);
         services.Bank.Categories.SavedCategories.AddRange(DefaultCategories.CreateForUser(user.Id));
 

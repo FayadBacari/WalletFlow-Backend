@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using WalletFlow.Api.BackgroundTasks;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.RecoveryRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
 
 namespace WalletFlow.Tests.Api;
 
@@ -223,13 +223,14 @@ public class RecurringBackgroundServiceTests
     [Theory]
     [InlineData(typeof(AccountDeletionBackgroundService), 60 * 60)]
     [InlineData(typeof(AlertsBackgroundService), 60 * 60)]
+    [InlineData(typeof(BackupCodeAlertsBackgroundService), 5 * 60)]
+    [InlineData(typeof(KeycloakReconciliationBackgroundService), 24 * 60 * 60)]
     [InlineData(typeof(BankBalancesBackgroundService), 15 * 60)]
     [InlineData(typeof(EmailRequestsBackgroundService), 30)]
-    [InlineData(typeof(ExpiredUserSessionsCleanupBackgroundService), 24 * 60 * 60)]
+    [InlineData(typeof(ForgottenDevicesCleanupBackgroundService), 24 * 60 * 60)]
     [InlineData(typeof(SecurityJournalCleanupBackgroundService), 24 * 60 * 60)]
     [InlineData(typeof(SuggestionsBackgroundService), 60 * 60)]
     [InlineData(typeof(SupportRequestsCleanupBackgroundService), 24 * 60 * 60)]
-    [InlineData(typeof(TotpSecretReEncryptionBackgroundService), 24 * 60 * 60)]
     [InlineData(typeof(UnconfirmedAccountsCleanupBackgroundService), 24 * 60 * 60)]
     [InlineData(typeof(WaitingStateCleanupBackgroundService), 60 * 60)]
     public void EveryTaskWaitsItsOwnInterval(Type taskType, int expectedSeconds)
@@ -250,7 +251,7 @@ public class RecurringBackgroundServiceTests
             .ToList();
 
         Assert.All(taskTypes, type => Assert.True(type.IsSubclassOf(typeof(RecurringBackgroundService)), type.Name));
-        Assert.Equal(11, taskTypes.Count);
+        Assert.Equal(12, taskTypes.Count);
     }
 
     // --- Verrou de la tâche, partagé entre les instances de l'API

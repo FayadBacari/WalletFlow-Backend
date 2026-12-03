@@ -1,11 +1,9 @@
 namespace WalletFlow.Domain.UsersAndSecurity;
 
-// Usage d'un lien envoyé par e-mail (type_jeton, DD §4.2).
+// Le type d'un lien envoyé par e-mail (DD §4.1) : depuis Keycloak, seul le lien du support qui désactive la double
+// authentification reste à l'API. Les autres liens (confirmation, récupération, déblocage, changement d'adresse) sont ceux de
+// Keycloak.
 public enum EmailTokenType
 {
-    SignupConfirmation, // confirmation_inscription
-    PasswordRecovery,   // recuperation_mdp
-    AccountUnlock,      // deblocage
-    EmailChange,        // changement_email
     TwoFactorDeactivation // desactivation_double_auth
 }

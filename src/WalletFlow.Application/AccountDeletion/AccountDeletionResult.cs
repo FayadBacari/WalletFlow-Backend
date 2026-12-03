@@ -12,25 +12,18 @@ public abstract class AccountDeletionResult
     public sealed class Requested : AccountDeletionResult
     {
         public required DateTime ErasesAt { get; init; }
+
+        // Vrai si Keycloak n'a pas pu fermer les sessions du compte : ses jetons d'avant la demande restent refusés.
+        public bool AreKeycloakSessionsLeftOpen { get; init; }
     }
 
-    // Le mot de passe n'est pas le bon, sur un compte sans double authentification.
-    public sealed class WrongPassword : AccountDeletionResult
-    {
-    }
-
-    // Le mot de passe ou le code n'est pas le bon, avec la double authentification : le même refus pour les deux.
-    public sealed class WrongPasswordOrCode : AccountDeletionResult
+    // La connexion à Keycloak date de plus de 5 minutes : l'utilisateur doit d'abord se reconnecter.
+    public sealed class ReauthenticationRequired : AccountDeletionResult
     {
     }
 
     // Le compte n'existe plus.
     public sealed class AccountGone : AccountDeletionResult
-    {
-    }
-
-    // Le compte a déjà fait ses 10 vérifications du mot de passe de l'heure : rien n'a été vérifié (voir SessionPasswordCheck).
-    public sealed class TooManyPasswordChecks : AccountDeletionResult
     {
     }
 }

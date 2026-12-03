@@ -10,12 +10,8 @@ public static class EmailRequestTypeDatabaseCodes
         new EnumDatabaseCodes<EmailRequestType>(
             new Dictionary<EmailRequestType, string>
             {
-                { EmailRequestType.PasswordRecovery, "recuperation_mdp" },
-                { EmailRequestType.AccountUnlock, "deblocage" },
-                { EmailRequestType.EmailChange, "changement_email" },
                 { EmailRequestType.EmailChangedNotice, "avis_ancienne_adresse" },
                 { EmailRequestType.NewDevice, "nouvel_appareil" },
-                { EmailRequestType.PasswordChange, "changement_mdp" },
                 { EmailRequestType.TwoFactorDeactivation, "desactivation_double_auth" },
                 { EmailRequestType.BackupCodeUse, "utilisation_code_secours" },
                 { EmailRequestType.TwoFactorDeactivationLink, "lien_double_auth" },
@@ -24,7 +20,5 @@ public static class EmailRequestTypeDatabaseCodes
                 { EmailRequestType.DeletionRequest, "demande_suppression" },
                 { EmailRequestType.DeletionCancellation, "annulation_suppression" },
                 { EmailRequestType.AccountErasure, "effacement_compte" },
-                { EmailRequestType.SignupConfirmationLink, "lien_inscription" },
-                { EmailRequestType.SignupAttemptNotice, "avis_inscription" },
             });
 }

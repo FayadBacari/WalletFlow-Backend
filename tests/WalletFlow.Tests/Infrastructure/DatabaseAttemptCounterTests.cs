@@ -68,8 +68,8 @@ public class DatabaseAttemptCounterTests
         Assert.True((await counter.TryCountAsync(ThreePerHour, key)).IsAccepted);
     }
 
-    // Chaque limite et chaque valeur a son compteur : l'inscription d'une adresse ne bloque ni une autre adresse, ni la
-    // récupération de la même adresse.
+    // Chaque limite et chaque valeur a son compteur : les téléchargements d'un utilisateur ne bloquent ni ceux d'un autre, ni la
+    // mise à jour des comptes du même utilisateur.
     [Fact]
     public async Task EachLimitAndEachValueHasItsOwnCount()
     {
@@ -80,12 +80,12 @@ public class DatabaseAttemptCounterTests
 
         for (var attempt = 1; attempt <= 3; attempt++)
         {
-            await counter.TryCountAsync(AttemptLimits.SignupPerEmailAddress, key);
+            await counter.TryCountAsync(AttemptLimits.DataExportPerUser, key);
         }
 
-        Assert.False((await counter.TryCountAsync(AttemptLimits.SignupPerEmailAddress, key)).IsAccepted);
-        Assert.True((await counter.TryCountAsync(AttemptLimits.SignupPerEmailAddress, NewKey())).IsAccepted);
-        Assert.True((await counter.TryCountAsync(AttemptLimits.RecoveryPerEmailAddress, key)).IsAccepted);
+        Assert.False((await counter.TryCountAsync(AttemptLimits.DataExportPerUser, key)).IsAccepted);
+        Assert.True((await counter.TryCountAsync(AttemptLimits.DataExportPerUser, NewKey())).IsAccepted);
+        Assert.True((await counter.TryCountAsync(AttemptLimits.BankUpdatePerUser, key)).IsAccepted);
     }
 
     // SS §7 : la base ne garde que l'empreinte de la limite et de la valeur, jamais l'adresse.

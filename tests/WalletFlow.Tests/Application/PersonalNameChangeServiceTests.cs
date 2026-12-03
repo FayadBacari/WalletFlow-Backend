@@ -5,7 +5,7 @@ namespace WalletFlow.Tests.Application;
 // Vérifie le changement du nom et du prénom, et la lecture du profil (GR Compte), avec de faux outils.
 public class PersonalNameChangeServiceTests
 {
-    private readonly TwoFactorServicesWithFakeTools tools = new TwoFactorServicesWithFakeTools();
+    private readonly AccountServicesWithFakeTools tools = new AccountServicesWithFakeTools();
 
     // Change le nom et le prénom du compte.
     private async Task<PersonalNameChangeResult> ChangeNameAsync(Guid userId, string? lastName, string? firstName)
@@ -17,14 +17,13 @@ public class PersonalNameChangeServiceTests
     [Fact]
     public async Task NameAndFirstNameAreSavedTrimmedAndNormalized()
     {
-        var account = tools.AddAccountWithoutTwoFactor();
+        var account = tools.AddAccount();
 
         var result = await ChangeNameAsync(account.Id, "  Dupont ", "E\u0301lise");
 
         Assert.IsType<PersonalNameChangeResult.Changed>(result);
         Assert.Equal("Dupont", account.LastName);
         Assert.Equal("Élise", account.FirstName);
-        Assert.Equal(0, tools.PasswordHasher.VerifiedPasswordCount);
         Assert.Equal(1, tools.UnitOfWork.CommittedTransactionCount);
     }
 
@@ -32,7 +31,7 @@ public class PersonalNameChangeServiceTests
     [Fact]
     public async Task EmptyFieldsEraseTheNameAndTheFirstName()
     {
-        var account = tools.AddAccountWithoutTwoFactor();
+        var account = tools.AddAccount();
         await ChangeNameAsync(account.Id, "Dupont", "Élise");
 
         var result = await ChangeNameAsync(account.Id, "", "   ");
@@ -45,7 +44,7 @@ public class PersonalNameChangeServiceTests
     [Fact]
     public async Task BothInvalidFieldsAreReportedAndNothingChanges()
     {
-        var account = tools.AddAccountWithoutTwoFactor();
+        var account = tools.AddAccount();
         await ChangeNameAsync(account.Id, "Dupont", "Élise");
 
         var result = await ChangeNameAsync(account.Id, new string('a', 51), "Éli\nse");
@@ -61,7 +60,7 @@ public class PersonalNameChangeServiceTests
     [Fact]
     public async Task OnlyTheInvalidFieldIsReported()
     {
-        var account = tools.AddAccountWithoutTwoFactor();
+        var account = tools.AddAccount();
 
         var result = await ChangeNameAsync(account.Id, "Dupont", "Éli\u200Bse");
 
@@ -84,16 +83,30 @@ public class PersonalNameChangeServiceTests
     [Fact]
     public async Task ProfileGivesTheAccountDataOfItsOwner()
     {
-        var activatedAccount = tools.AddActivatedAccount();
-        await ChangeNameAsync(activatedAccount.UserAccount.Id, "Dupont", "Élise");
+        var account = tools.AddAccount();
+        tools.Keycloak.Get(account.KeycloakSubject)!.IsTwoFactorEnabled = true;
+        await ChangeNameAsync(account.Id, "Dupont", "Élise");
 
-        var profile = await AccountSettingsServices.CreateProfile(tools).FindAsync(activatedAccount.UserAccount.Id);
+        var profile = await AccountSettingsServices.CreateProfile(tools).FindAsync(account.Id);
 
         Assert.NotNull(profile);
-        Assert.Equal(TwoFactorServicesWithFakeTools.AccountEmail, profile.Email);
+        Assert.Equal(AccountServicesWithFakeTools.AccountEmail, profile.Email);
         Assert.Equal("Dupont", profile.LastName);
         Assert.Equal("Élise", profile.FirstName);
         Assert.True(profile.IsTwoFactorEnabled);
+    }
+
+    // Keycloak en panne : le profil se lit quand même, avec un état de la double authentification inconnu.
+    [Fact]
+    public async Task ProfileWithKeycloakDownHasAnUnknownTwoFactorState()
+    {
+        var account = tools.AddAccount();
+        tools.Keycloak.IsDown = true;
+
+        var profile = await AccountSettingsServices.CreateProfile(tools).FindAsync(account.Id);
+
+        Assert.NotNull(profile);
+        Assert.Null(profile.IsTwoFactorEnabled);
     }
 
     [Fact]

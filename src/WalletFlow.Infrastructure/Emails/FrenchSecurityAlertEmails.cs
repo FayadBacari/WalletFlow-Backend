@@ -22,21 +22,6 @@ public class FrenchSecurityAlertEmails : ISecurityAlertEmails
         return new EmailMessage(recipient, "Nouvelle connexion à ton compte WalletFlow", body);
     }
 
-    // Crée l'alerte d'un changement de mot de passe.
-    public EmailMessage CreatePasswordChangedEmail(string recipient, DateTime changeTimeInParis, string supportPageAddress)
-    {
-        var body = $"""
-            Bonjour,
-
-            Le mot de passe de ton compte WalletFlow vient d'être changé, {FrenchDates.WriteMoment(changeTimeInParis)} (heure de Paris).
-
-            Si c'est toi, tu n'as rien à faire. Sinon, choisis tout de suite un nouveau mot de passe avec « Mot de passe oublié », puis écris au support de WalletFlow :
-            {supportPageAddress}
-            """;
-
-        return new EmailMessage(recipient, "Le mot de passe de ton compte WalletFlow a changé", body);
-    }
-
     // Crée l'alerte de la désactivation de la double authentification. Celui qui l'a désactivée connaissait le mot de passe :
     // l'alerte invite donc à en choisir un nouveau avant de la réactiver.
     public EmailMessage CreateTwoFactorDeactivatedEmail(string recipient, DateTime deactivationTimeInParis, string supportPageAddress)

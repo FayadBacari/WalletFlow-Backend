@@ -7,8 +7,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Configuration;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.RegistrationRequestTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -66,23 +65,23 @@ public class HttpsOnlyTests
             await AssertHttpsRefusalAsync(response);
         }
 
-        Assert.True(testedRouteCount >= 57, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
+        Assert.True(testedRouteCount >= 46, "L'inventaire n'a trouvé que " + testedRouteCount + " routes : il ne regarde plus les bonnes.");
     }
 
-    // En production, une inscription en HTTP simple est refusée sans rien enregistrer ni poser de cookie. Le refus va au journal
-    // comme un avertissement, jamais comme une panne, et la réponse garde les en-têtes de sécurité.
+    // En production, une demande de support d'un visiteur en HTTP simple est refusée sans rien enregistrer ni poser de cookie. Le
+    // refus va au journal comme un avertissement, jamais comme une panne, et la réponse garde les en-têtes de sécurité.
     [Fact]
-    public async Task RegistrationOverPlainHttpSavesNothing()
+    public async Task VisitorRequestOverPlainHttpSavesNothing()
     {
         using var productionApi = new ApiFactoryInProduction();
         var client = CreatePlainHttpClient(productionApi);
 
-        var response = await client.PostAsJsonAsync(RegistrationEndpoint, new { email = "visiteur@exemple.test", password = ValidPassword, acceptsTerms = true, confirmsAdult = true });
+        var response = await client.PostAsJsonAsync("/api/support-requests/visitor", new { contactEmail = "visiteur@exemple.test", message = "Bonjour." });
 
         await AssertHttpsRefusalAsync(response);
         Assert.False(response.Headers.Contains("Set-Cookie"));
         SecurityHeadersAssertions.AssertExactSecurityHeaders(response);
-        Assert.Empty(productionApi.AccountRepository.SavedUsers);
+        Assert.Empty(productionApi.SupportRepository.SavedRequests);
         Assert.Empty(productionApi.SecurityEventRepository.SavedSecurityEvents);
         Assert.Contains(productionApi.LoggerProvider.Messages, message =>
             message.StartsWith("Warning : Une requête vers l'API est arrivée en HTTP simple", StringComparison.Ordinal));
@@ -90,17 +89,19 @@ public class HttpsOnlyTests
             message.StartsWith("Error", StringComparison.Ordinal) || message.StartsWith("Critical", StringComparison.Ordinal));
     }
 
-    // En production, la demande du jeton anti-CSRF en HTTP simple, qui répondait 500, reçoit le même refus, sans cookie.
+    // En production, une requête qui envoie un jeton de Keycloak en HTTP simple reçoit le même refus : son profil n'est pas lu.
     [Fact]
-    public async Task CsrfTokenOverPlainHttpIsRefused()
+    public async Task TokenOverPlainHttpIsRefused()
     {
         using var productionApi = new ApiFactoryInProduction();
+        var (account, subject, installation) = AddTokenAccount(productionApi);
         var client = CreatePlainHttpClient(productionApi);
+        SendTokenFrom(client, productionApi, subject, account.Email, installation);
 
-        var response = await client.GetAsync(CsrfTokenEndpoint);
+        var response = await client.GetAsync("/api/account/profile");
 
         await AssertHttpsRefusalAsync(response);
-        Assert.False(response.Headers.Contains("Set-Cookie"));
+        Assert.Empty(productionApi.Keycloak.Reads);
         Assert.DoesNotContain(productionApi.LoggerProvider.Messages, message => message.StartsWith("Error", StringComparison.Ordinal));
     }
 

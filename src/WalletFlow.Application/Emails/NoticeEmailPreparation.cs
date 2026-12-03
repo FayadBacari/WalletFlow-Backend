@@ -38,7 +38,6 @@ public class NoticeEmailPreparation
         Func<string, DateTime, string, EmailMessage> createAlertEmail = request.Type switch
         {
             EmailRequestType.NewDevice => securityAlertEmails.CreateNewDeviceEmail,
-            EmailRequestType.PasswordChange => securityAlertEmails.CreatePasswordChangedEmail,
             EmailRequestType.TwoFactorDeactivation => securityAlertEmails.CreateTwoFactorDeactivatedEmail,
             EmailRequestType.BackupCodeUse => securityAlertEmails.CreateBackupCodeUsedEmail,
             EmailRequestType.DeletionCancellation => securityAlertEmails.CreateDeletionCancelledEmail,

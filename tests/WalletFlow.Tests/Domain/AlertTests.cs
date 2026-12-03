@@ -84,7 +84,6 @@ public class AlertTests
         Assert.Equal(alert.UserId, request.UserId);
         Assert.Equal(alert.Id, request.AlertId);
         Assert.Null(request.EmailAddress);
-        Assert.Null(request.IpAddress);
         Assert.Equal(Now, request.RequestedAt);
         Assert.Equal(Now, request.NextTryAt);
         Assert.Equal(0, request.FailedTryCount);

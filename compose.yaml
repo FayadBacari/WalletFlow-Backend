@@ -5,9 +5,7 @@
 #
 # Les secrets viennent des variables d'environnement, ou d'un fichier .env ignoré par Git, jamais de ce fichier (SS §7) :
 #   POSTGRES_PASSWORD                  le compte administrateur de la base ;
-#   WALLETFLOW_APP_PASSWORD            le rôle walletflow_app, qu'utilise l'API ;
-#   TWO_FACTOR_SECRET_ENCRYPTION_KEY   la clé des secrets de double authentification, 32 octets en base64
-#                                      (openssl rand -base64 32).
+#   WALLETFLOW_APP_PASSWORD            le rôle walletflow_app, qu'utilise l'API.
 #
 # Les routes de l'API ne répondent qu'en HTTPS (SS §7) : l'image sert HTTP, pour un proxy inverse qui assure le HTTPS. Sans proxy,
 # seuls les points de santé répondent ; pour travailler sur l'API, lance-la avec dotnet run, sur la base de ce fichier
@@ -42,7 +40,6 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__WalletFlowDatabase: Host=db;Port=5432;Database=walletflow;Username=walletflow_app;Password=${WALLETFLOW_APP_PASSWORD:?Donne WALLETFLOW_APP_PASSWORD}
-      TwoFactorSecretEncryptionKey: ${TWO_FACTOR_SECRET_ENCRYPTION_KEY:?Donne TWO_FACTOR_SECRET_ENCRYPTION_KEY}
       PublicWebsiteAddress: https://localhost:5173
       AllowedHosts: localhost
       LocalEmailsFolder: /tmp/courriels

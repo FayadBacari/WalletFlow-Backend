@@ -8,14 +8,13 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Domain.NotificationsAndSupport;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
 // Vérifie la limite de taille des routes du support avec le vrai serveur Kestrel, en HTTPS et en mode production : le serveur
-// de test n'applique pas cette limite, et la route de l'utilisateur demande une session, dont les cookies Secure ne voyagent
-// qu'en HTTPS. Le certificat est créé pour le test, et le client n'accepte que lui.
+// de test n'applique pas cette limite, et la route de l'utilisateur demande un jeton de Keycloak, qui ne voyage qu'en HTTPS. Le
+// certificat est créé pour le test, et le client n'accepte que lui.
 public sealed class SupportRequestSizeLimitTests : IDisposable
 {
     private const string RequestsEndpoint = "/api/support-requests";
@@ -47,13 +46,12 @@ public sealed class SupportRequestSizeLimitTests : IDisposable
         certificate.Dispose();
     }
 
-    // Crée un navigateur qui parle HTTPS à la vraie API, garde les cookies, et n'accepte que le certificat du test.
-    private HttpClient CreateBrowser()
+    // Crée un client sans jeton qui parle HTTPS à la vraie API, et n'accepte que le certificat du test.
+    private HttpClient CreateClient()
     {
         var address = api.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         var handler = new HttpClientHandler
         {
-            CookieContainer = new CookieContainer(),
             ServerCertificateCustomValidationCallback = (message, serverCertificate, chain, errors) =>
                 serverCertificate?.Thumbprint == certificate.Thumbprint
         };
@@ -61,20 +59,25 @@ public sealed class SupportRequestSizeLimitTests : IDisposable
         return new HttpClient(handler) { BaseAddress = new Uri(address) };
     }
 
-    // Envoie ce texte JSON tel quel en POST, avec le jeton anti-CSRF s'il y en a un.
-    private static async Task<HttpResponseMessage> PostJsonAsync(HttpClient browser, string address, string json, string? csrfToken)
+    // Ajoute le compte des tests, et rend un client qui envoie son jeton de Keycloak.
+    private HttpClient LogIn()
+    {
+        var (account, subject, installation) = AddTokenAccount(api);
+        var client = CreateClient();
+        SendTokenFrom(client, api, subject, account.Email, installation);
+
+        return client;
+    }
+
+    // Envoie ce texte JSON tel quel en POST.
+    private static async Task<HttpResponseMessage> PostJsonAsync(HttpClient client, string address, string json)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, address)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
 
-        if (csrfToken != null)
-        {
-            request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
-        }
-
-        return await browser.SendAsync(request);
+        return await client.SendAsync(request);
     }
 
     // Le plus long message permis, chaque caractère écrit comme un emoji en \uXXXX\uXXXX, passe sur les deux routes : celle
@@ -82,17 +85,14 @@ public sealed class SupportRequestSizeLimitTests : IDisposable
     [Fact]
     public async Task BiggestValidRequestsPassOverRealHttps()
     {
-        var browser = CreateBrowser();
-        await AddAccountAsync(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(browser);
+        var client = LogIn();
         var longestMessage = string.Concat(Enumerable.Repeat(EscapedEmoji, SupportRules.MaximumTextLength));
 
-        var fromUser = await PostJsonAsync(browser, RequestsEndpoint, "{\"message\":\"" + longestMessage + "\"}", csrfToken);
+        var fromUser = await PostJsonAsync(client, RequestsEndpoint, "{\"message\":\"" + longestMessage + "\"}");
         var fromVisitor = await PostJsonAsync(
-            CreateBrowser(),
+            CreateClient(),
             VisitorEndpoint,
-            "{\"contactEmail\":\"" + LongestEmailAddress + "\",\"message\":\"" + longestMessage + "\"}",
-            null);
+            "{\"contactEmail\":\"" + LongestEmailAddress + "\",\"message\":\"" + longestMessage + "\"}");
 
         Assert.Equal(HttpStatusCode.Created, fromUser.StatusCode);
         Assert.Equal(HttpStatusCode.OK, fromVisitor.StatusCode);
@@ -104,17 +104,14 @@ public sealed class SupportRequestSizeLimitTests : IDisposable
     [Fact]
     public async Task RequestsBiggerThanTheLimitAreRefusedWithPayloadTooLarge()
     {
-        var browser = CreateBrowser();
-        await AddAccountAsync(api);
-        var csrfToken = await LogInThenGetCsrfTokenAsync(browser);
+        var client = LogIn();
         var tooLongMessage = new string('a', (int)RequestSizeConfiguration.MaximumSupportRequestBytes);
 
-        var fromUser = await PostJsonAsync(browser, RequestsEndpoint, "{\"message\":\"" + tooLongMessage + "\"}", csrfToken);
+        var fromUser = await PostJsonAsync(client, RequestsEndpoint, "{\"message\":\"" + tooLongMessage + "\"}");
         var fromVisitor = await PostJsonAsync(
-            CreateBrowser(),
+            CreateClient(),
             VisitorEndpoint,
-            "{\"contactEmail\":\"visiteur@exemple.test\",\"message\":\"" + tooLongMessage + "\"}",
-            null);
+            "{\"contactEmail\":\"visiteur@exemple.test\",\"message\":\"" + tooLongMessage + "\"}");
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, fromUser.StatusCode);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, fromVisitor.StatusCode);

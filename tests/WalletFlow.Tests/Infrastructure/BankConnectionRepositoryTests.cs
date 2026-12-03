@@ -190,7 +190,7 @@ public class BankConnectionRepositoryTests
         try
         {
             await using var databaseContext = CreateDatabaseContext();
-            var user = await SaveConfirmedAccountAsync(databaseContext, email);
+            var user = await SaveProfileAsync(databaseContext, email);
             var (savedConnection, savedAccount) = await SaveConnectionAsync(databaseContext, user.Id, "stable-1");
             var repository = new BankConnectionRepository(databaseContext);
             var connection = await repository.FindConnectionAsync(user.Id, savedConnection.Id);
@@ -234,7 +234,7 @@ public class BankConnectionRepositoryTests
         try
         {
             await using var databaseContext = CreateDatabaseContext();
-            var user = await SaveConfirmedAccountAsync(databaseContext, email);
+            var user = await SaveProfileAsync(databaseContext, email);
             var (connection, account) = await SaveConnectionAsync(databaseContext, user.Id, "stable-1");
 
             await databaseContext.Database.OpenConnectionAsync();

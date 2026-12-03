@@ -11,8 +11,8 @@ using WalletFlow.Application.BankConnections;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Infrastructure.BankData;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -27,23 +27,23 @@ public class BankConnectionEndpointTests
     private const string OtherUserEmail = "autre-utilisateur@exemple.test";
     private const string VisitorAddress = "198.51.100.23";
 
-    // Un utilisateur connecté : son navigateur, son jeton anti-CSRF et son compte.
-    private sealed record LoggedInUser(HttpClient Client, string CsrfToken, User Account);
+    // Un utilisateur connecté par un jeton de Keycloak, comme l'application : son client et son compte.
+    private sealed record LoggedInUser(HttpClient Client, User Account);
 
-    // Ajoute un compte, puis le connecte dans un nouveau navigateur, depuis l'adresse IP des tests.
-    private static async Task<LoggedInUser> LogInAsync(ApiFactoryWithFakes api, string email = Email)
+    // Ajoute un compte, puis le connecte par un jeton de Keycloak, depuis l'adresse IP des tests.
+    private static LoggedInUser LogIn(ApiFactoryWithFakes api, string email = Email)
     {
-        var account = await AddAccountAsync(api, email);
-        var client = CreateBrowserClient(api);
+        var tokenUser = LogInWithToken(api, email);
+        var account = tokenUser.Account;
+        var client = tokenUser.Client;
         client.DefaultRequestHeaders.Add(VisitorAddressStartupFilter.VisitorAddressHeader, VisitorAddress);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("NavigateurDeTest/1.0");
-        var csrfToken = await LogInThenGetCsrfTokenAsync(client, email);
 
-        return new LoggedInUser(client, csrfToken, account);
+        return new LoggedInUser(client, account);
     }
 
-    // Envoie cette requête, avec ce corps et ce jeton anti-CSRF si le test en donne.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body, string? csrfToken)
+    // Envoie cette requête, avec ce corps s'il y en a un.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body)
     {
         var request = new HttpRequestMessage(method, address);
 
@@ -52,18 +52,13 @@ public class BankConnectionEndpointTests
             request.Content = JsonContent.Create(body);
         }
 
-        if (csrfToken != null)
-        {
-            request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
-        }
-
         return await client.SendAsync(request);
     }
 
     // Commence la connexion de la banque des tests, et renvoie le state que le faux prestataire a reçu.
     private static async Task<string> StartAsync(ApiFactoryWithFakes api, LoggedInUser user)
     {
-        var response = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         return api.BankProvider.AuthorizationRequests.Last().State;
@@ -78,7 +73,7 @@ public class BankConnectionEndpointTests
             new TestBankAccount("stable-1", "Compte courant", "EUR", 152_034),
             new TestBankAccount("stable-2", "Compte en dollars", "USD", 100));
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = code, state = state }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = code, state = state });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         return (await ReadJsonAsync(response)).GetProperty("connectionId").GetGuid();
@@ -96,7 +91,7 @@ public class BankConnectionEndpointTests
         return (await ReadJsonAsync(response)).GetProperty("errors").GetProperty(field)[0].GetString();
     }
 
-    // Lit la liste des connexions de ce navigateur.
+    // Lit la liste des connexions de ce client.
     private static async Task<List<JsonElement>> ListConnectionsAsync(HttpClient client)
     {
         var response = await client.GetAsync(ConnectionsEndpoint);
@@ -105,7 +100,7 @@ public class BankConnectionEndpointTests
         return (await ReadJsonAsync(response)).EnumerateArray().ToList();
     }
 
-    // --- Session et jeton anti-CSRF
+    // --- Connexion
 
     [Fact]
     public async Task EveryBankRouteNeedsASession()
@@ -116,32 +111,11 @@ public class BankConnectionEndpointTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(BanksEndpoint)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(ConnectionsEndpoint)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = "x" }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, FinishEndpoint, new { code = "x", state = "y" }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, RefreshEndpoint, null, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, ConnectionsEndpoint + "/" + anyId + "/renew", null, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Delete, ConnectionsEndpoint + "/" + anyId, null, null)).StatusCode);
-    }
-
-    // SS §6 : toute requête qui modifie des données demande le jeton anti-CSRF. Sans lui, rien ne se passe chez le prestataire.
-    [Fact]
-    public async Task WriteRoutesWithoutCsrfTokenDoNothing()
-    {
-        using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
-        var connectionId = await ConnectAsync(api, user);
-        var requestCount = api.BankProvider.AuthorizationRequests.Count;
-        var revokedCount = api.BankProvider.RevokedSessions.Count;
-
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "x", state = "y" }, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(user.Client, HttpMethod.Post, RefreshEndpoint, null, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionId + "/renew", null, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(user.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null, null)).StatusCode);
-
-        Assert.Equal(requestCount, api.BankProvider.AuthorizationRequests.Count);
-        Assert.Equal(revokedCount, api.BankProvider.RevokedSessions.Count);
-        Assert.Single(api.BankRepository.SavedConnections);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, FinishEndpoint, new { code = "x", state = "y" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, RefreshEndpoint, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Post, ConnectionsEndpoint + "/" + anyId + "/renew", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(client, HttpMethod.Delete, ConnectionsEndpoint + "/" + anyId, null)).StatusCode);
     }
 
     // --- Banques et début de la connexion
@@ -150,7 +124,7 @@ public class BankConnectionEndpointTests
     public async Task BanksAreListedByName()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var response = await user.Client.GetAsync(BanksEndpoint);
 
@@ -165,11 +139,11 @@ public class BankConnectionEndpointTests
     public async Task ProviderDownAnswersServiceUnavailable()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         api.BankProvider.IsDown = true;
 
         var banks = await user.Client.GetAsync(BanksEndpoint);
-        var start = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }, user.CsrfToken);
+        var start = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName });
 
         await AssertProblemTitleAsync(banks, HttpStatusCode.ServiceUnavailable, ErrorMessages.BankServiceUnavailable);
         await AssertProblemTitleAsync(start, HttpStatusCode.ServiceUnavailable, ErrorMessages.BankServiceUnavailable);
@@ -179,9 +153,9 @@ public class BankConnectionEndpointTests
     public async Task StartGivesTheAddressOfTheBank()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(FakeBankDataProvider.BankAddress, (await ReadJsonAsync(response)).GetProperty("bankAddress").GetString());
@@ -192,9 +166,9 @@ public class BankConnectionEndpointTests
     public async Task UnknownBankIsRefusedOnTheBankNameField()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = "Banque inventée" }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint, new { bankName = "Banque inventée" });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(ErrorMessages.BankNotOffered, await ReadFieldErrorAsync(response, "bankName"));
@@ -207,13 +181,13 @@ public class BankConnectionEndpointTests
     public async Task ConnectedBankIsListedWithItsAccounts()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var state = await StartAsync(api, user);
         api.BankProvider.AddSession("code-1",
             new TestBankAccount("stable-1", "Compte courant", "EUR", 152_034),
             new TestBankAccount("stable-2", "Compte en dollars", "USD", 100));
 
-        var finish = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-1", state = state }, user.CsrfToken);
+        var finish = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-1", state = state });
         var listResponse = await user.Client.GetAsync(ConnectionsEndpoint);
 
         var finishBody = await ReadJsonAsync(finish);
@@ -237,10 +211,10 @@ public class BankConnectionEndpointTests
     public async Task WrongStateIsRefusedOnTheStateField()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         api.BankProvider.AddSession("code-1", new TestBankAccount("stable-1", "Compte courant", "EUR", 100));
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-1", state = "state-invente" }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-1", state = "state-invente" });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(ErrorMessages.BankLinkNoLongerValid, await ReadFieldErrorAsync(response, "state"));
@@ -251,10 +225,10 @@ public class BankConnectionEndpointTests
     public async Task CodeRefusedByTheBankIsRefusedOnTheCodeField()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var state = await StartAsync(api, user);
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-faux", state = state }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-faux", state = state });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(ErrorMessages.BankRefusedAuthorization, await ReadFieldErrorAsync(response, "code"));
@@ -264,11 +238,11 @@ public class BankConnectionEndpointTests
     public async Task BankWithoutEuroAccountIsAConflict()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var state = await StartAsync(api, user);
         api.BankProvider.AddSession("code-1", new TestBankAccount("stable-1", "Compte en dollars", "USD", 100));
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-1", state = state }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-1", state = state });
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Conflict, ErrorMessages.NoBankAccountAdded);
     }
@@ -278,13 +252,13 @@ public class BankConnectionEndpointTests
     public async Task StateStartedByAnotherUserIsRefusedForBoth()
     {
         using var api = new ApiFactoryWithFakes();
-        var userA = await LogInAsync(api);
-        var userB = await LogInAsync(api, OtherUserEmail);
+        var userA = LogIn(api);
+        var userB = LogIn(api, OtherUserEmail);
         var stateOfA = await StartAsync(api, userA);
         api.BankProvider.AddSession("code-de-b", new TestBankAccount("stable-1", "Compte courant", "EUR", 100));
 
-        var responseOfB = await SendAsync(userB.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-de-b", state = stateOfA }, userB.CsrfToken);
-        var responseOfA = await SendAsync(userA.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-de-b", state = stateOfA }, userA.CsrfToken);
+        var responseOfB = await SendAsync(userB.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-de-b", state = stateOfA });
+        var responseOfA = await SendAsync(userA.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-de-b", state = stateOfA });
 
         Assert.Equal(HttpStatusCode.BadRequest, responseOfB.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, responseOfA.StatusCode);
@@ -300,13 +274,13 @@ public class BankConnectionEndpointTests
     public async Task RefreshReadsTheNewBalancesOncePerMinute()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         await ConnectAsync(api, user);
         api.BankProvider.ChangeBalance("stable-1", 99_900);
         api.BankProvider.BalanceReadPresences.Clear();
 
-        var first = await SendAsync(user.Client, HttpMethod.Post, RefreshEndpoint, null, user.CsrfToken);
-        var second = await SendAsync(user.Client, HttpMethod.Post, RefreshEndpoint, null, user.CsrfToken);
+        var first = await SendAsync(user.Client, HttpMethod.Post, RefreshEndpoint, null);
+        var second = await SendAsync(user.Client, HttpMethod.Post, RefreshEndpoint, null);
 
         var account = (await ReadJsonAsync(first))[0].GetProperty("accounts")[0];
         var presence = Assert.Single(api.BankProvider.BalanceReadPresences);
@@ -324,13 +298,13 @@ public class BankConnectionEndpointTests
     public async Task RenewalKeepsTheSameConnection()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var connectionId = await ConnectAsync(api, user);
         var accountId = (await ListConnectionsAsync(user.Client))[0].GetProperty("accounts")[0].GetProperty("id").GetGuid();
 
-        var renew = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionId + "/renew", null, user.CsrfToken);
+        var renew = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionId + "/renew", null);
         api.BankProvider.AddSession("code-2", new TestBankAccount("stable-1", "Compte courant", "EUR", 7_000));
-        var finish = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-2", state = api.BankProvider.AuthorizationRequests.Last().State }, user.CsrfToken);
+        var finish = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-2", state = api.BankProvider.AuthorizationRequests.Last().State });
 
         var connections = await ListConnectionsAsync(user.Client);
         Assert.Equal(HttpStatusCode.OK, renew.StatusCode);
@@ -346,11 +320,11 @@ public class BankConnectionEndpointTests
     public async Task DisconnectionRevokesThenDeletesTheBank()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var connectionId = await ConnectAsync(api, user);
         var sessionId = api.BankRepository.SavedConnections.Single().ExternalConnectionId;
 
-        var response = await SendAsync(user.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(BankConnectionsController.DisconnectedMessage, (await ReadJsonAsync(response)).GetProperty("message").GetString());
@@ -363,11 +337,11 @@ public class BankConnectionEndpointTests
     public async Task DisconnectionWithoutRevocationDeletesNothing()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var connectionId = await ConnectAsync(api, user);
         api.BankProvider.RevocationFails = true;
 
-        var response = await SendAsync(user.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null);
 
         await AssertProblemTitleAsync(response, HttpStatusCode.ServiceUnavailable, ErrorMessages.BankServiceUnavailable);
         Assert.Single(await ListConnectionsAsync(user.Client));
@@ -380,14 +354,14 @@ public class BankConnectionEndpointTests
     public async Task UserCannotSeeNorChangeTheBanksOfAnotherUser()
     {
         using var api = new ApiFactoryWithFakes();
-        var userA = await LogInAsync(api);
-        var userB = await LogInAsync(api, OtherUserEmail);
+        var userA = LogIn(api);
+        var userB = LogIn(api, OtherUserEmail);
         var connectionOfA = await ConnectAsync(api, userA);
         var requestCount = api.BankProvider.AuthorizationRequests.Count;
 
         var listOfB = await ListConnectionsAsync(userB.Client);
-        var renew = await SendAsync(userB.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionOfA + "/renew", null, userB.CsrfToken);
-        var delete = await SendAsync(userB.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionOfA, null, userB.CsrfToken);
+        var renew = await SendAsync(userB.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionOfA + "/renew", null);
+        var delete = await SendAsync(userB.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionOfA, null);
 
         Assert.Empty(listOfB);
         Assert.Equal(HttpStatusCode.NotFound, renew.StatusCode);
@@ -406,7 +380,7 @@ public class BankConnectionEndpointTests
     public async Task DevelopmentWithoutBankSettingsAnswersServiceUnavailable()
     {
         using var api = new ApiFactoryInDevelopmentWithoutBankProvider();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
 
         var response = await user.Client.GetAsync(BanksEndpoint);
 
@@ -459,11 +433,11 @@ public class BankConnectionEndpointTests
     public async Task DisconnectionThatNeverPassesAsksToRetry()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var connectionId = await ConnectAsync(api, user);
         api.BankRepository.StoppedDeletions = BankDisconnectionService.MaximumTries;
 
-        var response = await SendAsync(user.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null);
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Conflict, ErrorMessages.BankConnectionsChangedMeanwhile);
         Assert.Contains(api.BankRepository.SavedConnections, connection => connection.Id == connectionId);
@@ -474,16 +448,16 @@ public class BankConnectionEndpointTests
     public async Task RenewalOfAConnectionDeletedMeanwhileIsNotFound()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var connectionId = await ConnectAsync(api, user);
-        var renewal = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionId + "/renew", null, user.CsrfToken);
+        var renewal = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionId + "/renew", null);
         Assert.Equal(HttpStatusCode.OK, renewal.StatusCode);
         var state = api.BankProvider.AuthorizationRequests.Last().State;
         api.BankProvider.AddSession("code-renouvellement", new TestBankAccount("stable-1", "Compte courant", "EUR", 100));
         api.BankRepository.SavedConnections.Clear();
         api.BankRepository.SavedAccounts.Clear();
 
-        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-renouvellement", state = state }, user.CsrfToken);
+        var response = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-renouvellement", state = state });
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Empty(api.BankRepository.SavedConnections);
@@ -494,14 +468,14 @@ public class BankConnectionEndpointTests
     public async Task ProviderDownAtTheEndOrAtTheRenewalAsksToRetryLater()
     {
         using var api = new ApiFactoryWithFakes();
-        var user = await LogInAsync(api);
+        var user = LogIn(api);
         var connectionId = await ConnectAsync(api, user);
         var state = await StartAsync(api, user);
         api.BankProvider.AddSession("code-en-panne", new TestBankAccount("stable-3", "Livret", "EUR", 100));
         api.BankProvider.IsDown = true;
 
-        var finish = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-en-panne", state = state }, user.CsrfToken);
-        var renewal = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionId + "/renew", null, user.CsrfToken);
+        var finish = await SendAsync(user.Client, HttpMethod.Post, FinishEndpoint, new { code = "code-en-panne", state = state });
+        var renewal = await SendAsync(user.Client, HttpMethod.Post, ConnectionsEndpoint + "/" + connectionId + "/renew", null);
 
         await AssertProblemTitleAsync(finish, HttpStatusCode.ServiceUnavailable, ErrorMessages.BankServiceUnavailable);
         await AssertProblemTitleAsync(renewal, HttpStatusCode.ServiceUnavailable, ErrorMessages.BankServiceUnavailable);

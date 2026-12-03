@@ -6,42 +6,6 @@ using WalletFlow.Infrastructure.Persistence.Rows;
 
 namespace WalletFlow.Infrastructure.Persistence.TableConfigurations.Waiting;
 
-// Relie WaitingLoginRow à la table connexion_attente du script SQL.
-public class WaitingLoginTableConfiguration : IEntityTypeConfiguration<WaitingLoginRow>
-{
-    // Appelée par EF Core au démarrage (nom imposé par le framework).
-    public void Configure(EntityTypeBuilder<WaitingLoginRow> builder)
-    {
-        builder.ToTable("connexion_attente");
-        builder.HasKey(nameof(WaitingLoginRow.TokenHash));
-        builder.Property(nameof(WaitingLoginRow.TokenHash)).HasColumnName("empreinte_jeton_attente").HasColumnType("char(64)");
-        builder.Property(nameof(WaitingLoginRow.PasswordFingerprint)).HasColumnName("empreinte_mdp_verifie").HasColumnType("char(64)");
-        builder.Property(nameof(WaitingLoginRow.TriedCodeCount)).HasColumnName("nb_codes_essayes");
-        builder.Property(nameof(WaitingLoginRow.ExpiresAt)).HasColumnName("date_expiration_attente");
-        builder.Property(nameof(WaitingLoginRow.UserId)).HasColumnName("id_utilisateur");
-
-        // Une connexion en attente disparaît avec son compte (ON DELETE CASCADE).
-        builder.HasOne<User>().WithMany().HasForeignKey(nameof(WaitingLoginRow.UserId)).OnDelete(DeleteBehavior.Cascade);
-    }
-}
-
-// Relie WaitingSecretRow à la table secret_attente du script SQL.
-public class WaitingSecretTableConfiguration : IEntityTypeConfiguration<WaitingSecretRow>
-{
-    // Appelée par EF Core au démarrage (nom imposé par le framework).
-    public void Configure(EntityTypeBuilder<WaitingSecretRow> builder)
-    {
-        builder.ToTable("secret_attente");
-        builder.HasKey(nameof(WaitingSecretRow.UserId));
-        builder.Property(nameof(WaitingSecretRow.UserId)).HasColumnName("id_utilisateur").ValueGeneratedNever();
-        builder.Property(nameof(WaitingSecretRow.EncryptedSecret)).HasColumnName("secret_chiffre_attente");
-        builder.Property(nameof(WaitingSecretRow.ExpiresAt)).HasColumnName("date_expiration_secret");
-
-        // Un secret en attente disparaît avec son compte (ON DELETE CASCADE).
-        builder.HasOne<User>().WithOne().HasForeignKey<WaitingSecretRow>(nameof(WaitingSecretRow.UserId)).OnDelete(DeleteBehavior.Cascade);
-    }
-}
-
 // Relie PendingBankAuthorizationRow à la table autorisation_attente du script SQL.
 public class PendingBankAuthorizationTableConfiguration : IEntityTypeConfiguration<PendingBankAuthorizationRow>
 {

@@ -1,7 +1,5 @@
 using WalletFlow.Application.Persistence;
-using WalletFlow.Application.Security;
 using WalletFlow.Domain.NotificationsAndSupport;
-using WalletFlow.Domain.UsersAndSecurity;
 
 namespace WalletFlow.Application.Emails;
 
@@ -10,23 +8,21 @@ namespace WalletFlow.Application.Emails;
 // Une demande sort de la file dès que son e-mail est parti, ou quand il n'y a plus rien à envoyer. Un envoi raté est
 // réessayé plus tard, 5 fois au plus. Si le serveur s'arrête entre l'envoi et la sortie de la file, l'e-mail repartira :
 // mieux vaut un e-mail en double qu'un e-mail perdu.
-// Le temps de ces envois ne compte dans aucune réponse : la route a déjà répondu, de la même façon pour toutes les adresses (SS §2).
+// Le temps de ces envois ne compte dans aucune réponse : la route a déjà répondu.
 public class EmailRequestProcessingService
 {
     private readonly IEmailRequestRepository emailRequests;
     private readonly IDatabaseUnitOfWork unitOfWork;
-    private readonly SecurityJournalService securityJournal;
     private readonly IEmailSender emailSender;
     private readonly LinkEmailPreparation linkEmails;
     private readonly NoticeEmailPreparation noticeEmails;
     private readonly AlertAndSupportEmailPreparation alertAndSupportEmails;
     private readonly TimeProvider clock;
 
-    // Reçoit la file, l'enregistrement, le journal de sécurité, l'envoi des e-mails, leurs trois préparations et l'horloge.
+    // Reçoit la file, l'enregistrement, l'envoi des e-mails, leurs trois préparations et l'horloge.
     public EmailRequestProcessingService(
         IEmailRequestRepository emailRequests,
         IDatabaseUnitOfWork unitOfWork,
-        SecurityJournalService securityJournal,
         IEmailSender emailSender,
         LinkEmailPreparation linkEmails,
         NoticeEmailPreparation noticeEmails,
@@ -35,7 +31,6 @@ public class EmailRequestProcessingService
     {
         this.emailRequests = emailRequests;
         this.unitOfWork = unitOfWork;
-        this.securityJournal = securityJournal;
         this.emailSender = emailSender;
         this.linkEmails = linkEmails;
         this.noticeEmails = noticeEmails;
@@ -66,7 +61,7 @@ public class EmailRequestProcessingService
         }
 
         // L'essai d'envoi est fait : sa trace ne s'annule plus, sinon un e-mail parti repartirait au passage suivant.
-        return await RemoveAsync(request, attempt, CancellationToken.None);
+        return await RemoveAsync(request, CancellationToken.None);
     }
 
     // Note un essai raté pour une raison imprévue, que la tâche de fond a déjà écrite au journal technique.
@@ -79,9 +74,7 @@ public class EmailRequestProcessingService
             return new EmailRequestOutcome.NoLongerQueued();
         }
 
-        var recoveryResult = request.Type == EmailRequestType.PasswordRecovery ? SecurityEventResult.Failure : (SecurityEventResult?)null;
-
-        return await RecordFailedTryAsync(request, SendingAttempt.Failed(request.UserId, recoveryResult), cancellationToken);
+        return await RecordFailedTryAsync(request, SendingAttempt.Failed(request.UserId), cancellationToken);
     }
 
     // Prépare l'e-mail que la demande attend, puis l'envoie s'il y en a un.
@@ -91,10 +84,10 @@ public class EmailRequestProcessingService
 
         if (email.Message == null)
         {
-            return SendingAttempt.Finished(email.AccountId, email.RecoveryResult);
+            return SendingAttempt.Finished(email.AccountId);
         }
 
-        return await TrySendEmailAsync(email.Message, email.AccountId, email.RecoveryResult, cancellationToken);
+        return await TrySendEmailAsync(email.Message, email.AccountId, cancellationToken);
     }
 
     // Demande l'e-mail à la préparation de son type.
@@ -102,15 +95,9 @@ public class EmailRequestProcessingService
     {
         return request.Type switch
         {
-            EmailRequestType.SignupConfirmationLink => await linkEmails.PrepareSignupLinkAsync(request, cancellationToken),
-            EmailRequestType.SignupAttemptNotice => await linkEmails.PrepareSignupAttemptNoticeAsync(request, cancellationToken),
-            EmailRequestType.PasswordRecovery => await linkEmails.PrepareRecoveryAsync(request, cancellationToken),
-            EmailRequestType.AccountUnlock => await linkEmails.PrepareUnlockAsync(request, cancellationToken),
-            EmailRequestType.EmailChange => await linkEmails.PrepareEmailChangeAsync(request, cancellationToken),
             EmailRequestType.TwoFactorDeactivationLink => await linkEmails.PrepareTwoFactorLinkAsync(request, cancellationToken),
             EmailRequestType.EmailChangedNotice => noticeEmails.PrepareEmailChangedNotice(request),
             EmailRequestType.NewDevice
-                or EmailRequestType.PasswordChange
                 or EmailRequestType.TwoFactorDeactivation
                 or EmailRequestType.BackupCodeUse
                 or EmailRequestType.DeletionCancellation => await noticeEmails.PrepareSecurityAlertAsync(request, cancellationToken),
@@ -123,26 +110,23 @@ public class EmailRequestProcessingService
     }
 
     // Envoie un e-mail. S'il ne peut pas partir, la demande reste dans la file pour un autre essai.
-    // Une récupération donne le résultat à noter au journal quand elle sortira de la file : un échec si l'e-mail ne part jamais.
-    private async Task<SendingAttempt> TrySendEmailAsync(EmailMessage message, Guid? accountId, SecurityEventResult? recoveryResultIfSent, CancellationToken cancellationToken = default)
+    private async Task<SendingAttempt> TrySendEmailAsync(EmailMessage message, Guid? accountId, CancellationToken cancellationToken = default)
     {
         try
         {
             await emailSender.SendAsync(message, cancellationToken);
-            return SendingAttempt.Finished(accountId, recoveryResultIfSent);
+            return SendingAttempt.Finished(accountId);
         }
         catch (EmailCouldNotBeSentException)
         {
-            var recoveryResultIfGivenUp = recoveryResultIfSent == null ? (SecurityEventResult?)null : SecurityEventResult.Failure;
-            return SendingAttempt.Failed(accountId, recoveryResultIfGivenUp);
+            return SendingAttempt.Failed(accountId);
         }
     }
 
-    // Sort la demande de la file, avec la trace d'une récupération au journal, dans la même transaction.
-    private async Task<EmailRequestOutcome> RemoveAsync(EmailRequest request, SendingAttempt attempt, CancellationToken cancellationToken = default)
+    // Sort la demande de la file.
+    private async Task<EmailRequestOutcome> RemoveAsync(EmailRequest request, CancellationToken cancellationToken = default)
     {
         emailRequests.PrepareRemoval(request);
-        PrepareRecoveryEvent(request, attempt);
 
         if (!await unitOfWork.TrySaveChangesAsync(cancellationToken))
         {
@@ -172,7 +156,6 @@ public class EmailRequestProcessingService
         }
 
         emailRequests.PrepareRemoval(request);
-        PrepareRecoveryEvent(request, attempt);
 
         if (!await unitOfWork.TrySaveChangesAsync(cancellationToken))
         {
@@ -180,16 +163,6 @@ public class EmailRequestProcessingService
         }
 
         return new EmailRequestOutcome.GivenUp { Type = request.Type, UserId = attempt.AccountId };
-    }
-
-    // Une récupération laisse sa trace au journal de sécurité, sans jamais l'adresse e-mail (SS §7 et §11).
-    // Les autres e-mails n'en laissent pas : ce qui les a demandés est déjà noté.
-    private void PrepareRecoveryEvent(EmailRequest request, SendingAttempt attempt)
-    {
-        if (attempt.RecoveryResult is SecurityEventResult recoveryResult)
-        {
-            securityJournal.PrepareEvent(SecurityEventType.PasswordRecovery, recoveryResult, attempt.AccountId, request.IpAddress);
-        }
     }
 
     // Ce qu'un essai d'envoi a donné.
@@ -200,19 +173,16 @@ public class EmailRequestProcessingService
         // Le compte à qui l'e-mail était destiné, s'il y en a un.
         public required Guid? AccountId { get; init; }
 
-        // Pour une récupération seulement : le résultat à noter au journal quand la demande sortira de la file.
-        public required SecurityEventResult? RecoveryResult { get; init; }
-
         // L'e-mail est parti, ou il n'y a rien à envoyer : la demande peut sortir de la file.
-        public static SendingAttempt Finished(Guid? accountId, SecurityEventResult? recoveryResult)
+        public static SendingAttempt Finished(Guid? accountId)
         {
-            return new SendingAttempt { HasFailed = false, AccountId = accountId, RecoveryResult = recoveryResult };
+            return new SendingAttempt { HasFailed = false, AccountId = accountId };
         }
 
         // L'e-mail n'est pas parti : la demande attend un autre essai.
-        public static SendingAttempt Failed(Guid? accountId, SecurityEventResult? recoveryResultIfGivenUp)
+        public static SendingAttempt Failed(Guid? accountId)
         {
-            return new SendingAttempt { HasFailed = true, AccountId = accountId, RecoveryResult = recoveryResultIfGivenUp };
+            return new SendingAttempt { HasFailed = true, AccountId = accountId };
         }
     }
 }

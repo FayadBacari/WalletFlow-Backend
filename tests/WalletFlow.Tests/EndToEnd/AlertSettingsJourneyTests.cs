@@ -6,8 +6,8 @@ using WalletFlow.Api.Configuration;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Infrastructure;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
-using static WalletFlow.Tests.EndToEnd.RealAccountSteps;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.EndToEnd.KeycloakJourneySteps;
 using static WalletFlow.Tests.EndToEnd.TestAccountCleanup;
 
 namespace WalletFlow.Tests.EndToEnd;
@@ -19,11 +19,10 @@ public class AlertSettingsJourneyTests
 {
     private const string SettingsEndpoint = "/api/alert-settings";
 
-    // Envoie ce corps en PUT avec le jeton anti-CSRF.
-    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, string address, object body, string csrfToken)
+    // Envoie ce corps en PUT, avec le jeton de Keycloak du client.
+    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, string address, object body)
     {
         var request = new HttpRequestMessage(HttpMethod.Put, address) { Content = JsonContent.Create(body) };
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
 
         return await client.SendAsync(request);
     }
@@ -41,21 +40,19 @@ public class AlertSettingsJourneyTests
     [Fact]
     public async Task UserSwitchesAlertsAndChoosesTheChannelThroughTheRealApi()
     {
-        using var api = new ApiFactoryWithRealDatabase();
+        using var api = new ApiFactoryWithKeycloakTokens();
         var email = CreateUniqueEmail("parcours-reglages");
-        var browser = CreateBrowser(api);
 
         try
         {
-            await RegisterThenConfirmAsync(api, browser, email);
-            var csrfToken = await LogInThenGetCsrfTokenAsync(browser, email);
+            var browser = await CreateKeycloakUserAsync(api, email);
             Assert.True(await ReadIsEnabledAsync(browser, "budgetReached"));
 
-            Assert.Equal(HttpStatusCode.OK, (await PutAsync(browser, SettingsEndpoint + "/alerts/budgetReached", new { isEnabled = false }, csrfToken)).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await PutAsync(browser, SettingsEndpoint + "/alerts/bankAuthorizationToRenew", new { isEnabled = false }, csrfToken)).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await PutAsync(browser, SettingsEndpoint + "/alerts/bankAuthorizationToRenew", new { isEnabled = true }, csrfToken)).StatusCode);
-            Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(browser, SettingsEndpoint + "/alerts/passwordChange", new { isEnabled = false }, csrfToken)).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await PutAsync(browser, SettingsEndpoint + "/channel", new { channel = "emailAndPhone" }, csrfToken)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await PutAsync(browser, SettingsEndpoint + "/alerts/budgetReached", new { isEnabled = false })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await PutAsync(browser, SettingsEndpoint + "/alerts/bankAuthorizationToRenew", new { isEnabled = false })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await PutAsync(browser, SettingsEndpoint + "/alerts/bankAuthorizationToRenew", new { isEnabled = true })).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(browser, SettingsEndpoint + "/alerts/passwordChange", new { isEnabled = false })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await PutAsync(browser, SettingsEndpoint + "/channel", new { channel = "emailAndPhone" })).StatusCode);
 
             Assert.False(await ReadIsEnabledAsync(browser, "budgetReached"));
             Assert.True(await ReadIsEnabledAsync(browser, "bankAuthorizationToRenew"));

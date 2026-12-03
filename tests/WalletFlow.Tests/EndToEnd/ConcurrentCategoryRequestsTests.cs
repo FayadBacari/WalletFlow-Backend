@@ -24,7 +24,7 @@ public class ConcurrentCategoryRequestsTests
     // Enregistre pour de vrai un compte confirmé avec ses 8 catégories par défaut.
     private static async Task<User> SaveAccountWithCategoriesAsync(string email)
     {
-        var account = new User { Email = email, PasswordHash = "empreinte-de-test", IsEmailConfirmed = true };
+        var account = new User { Email = email, KeycloakSubject = Guid.NewGuid() };
 
         await using var databaseContext = LocalTestDatabase.CreateDatabaseContext();
         databaseContext.Users.Add(account);

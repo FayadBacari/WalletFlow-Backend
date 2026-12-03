@@ -1,4 +1,3 @@
-using System.Net;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
 
@@ -9,13 +8,12 @@ namespace WalletFlow.Tests.Domain;
 public class AccountDeletionRulesTests
 {
     private static readonly DateTime RequestedAt = new DateTime(2026, 11, 16, 21, 30, 0, DateTimeKind.Utc);
-    private static readonly IPAddress IpAddress = IPAddress.Parse("203.0.113.40");
 
     // Le compte est effaçable 30 jours pile après la demande, pas une seconde avant.
     [Fact]
     public void AccountIsDueExactlyThirtyDaysAfterTheRequest()
     {
-        var account = new User { Email = "a@exemple.test" };
+        var account = new User { Email = "a@exemple.test", KeycloakSubject = Guid.NewGuid() };
         account.RequestDeletion(RequestedAt);
 
         Assert.Equal(RequestedAt, account.DeletionRequestedAt);
@@ -28,8 +26,8 @@ public class AccountDeletionRulesTests
     [Fact]
     public void AccountWithoutRequestIsNeverDue()
     {
-        var account = new User { Email = "a@exemple.test" };
-        var cancelled = new User { Email = "b@exemple.test" };
+        var account = new User { Email = "a@exemple.test", KeycloakSubject = Guid.NewGuid() };
+        var cancelled = new User { Email = "b@exemple.test", KeycloakSubject = Guid.NewGuid() };
         cancelled.RequestDeletion(RequestedAt);
 
         cancelled.CancelDeletion();
@@ -43,7 +41,7 @@ public class AccountDeletionRulesTests
     [Fact]
     public void SecondRequestDoesNotPostponeTheErasure()
     {
-        var account = new User { Email = "a@exemple.test" };
+        var account = new User { Email = "a@exemple.test", KeycloakSubject = Guid.NewGuid() };
         account.RequestDeletion(RequestedAt);
 
         Assert.Throws<InvalidOperationException>(() => account.RequestDeletion(RequestedAt.AddDays(10)));
@@ -62,13 +60,13 @@ public class AccountDeletionRulesTests
         var erasure = EmailRequest.ForAccountErasure("a@exemple.test", RequestedAt);
 
         Assert.Equal(
-            (EmailRequestType.DeletionRequest, (Guid?)userId, (string?)null, (IPAddress?)null, RequestedAt),
-            (request.Type, request.UserId, request.EmailAddress, request.IpAddress, request.NextTryAt));
+            (EmailRequestType.DeletionRequest, (Guid?)userId, (string?)null, RequestedAt),
+            (request.Type, request.UserId, request.EmailAddress, request.NextTryAt));
         Assert.Equal(
-            (EmailRequestType.DeletionCancellation, (Guid?)userId, (string?)null, (IPAddress?)null),
-            (cancellation.Type, cancellation.UserId, cancellation.EmailAddress, cancellation.IpAddress));
+            (EmailRequestType.DeletionCancellation, (Guid?)userId, (string?)null),
+            (cancellation.Type, cancellation.UserId, cancellation.EmailAddress));
         Assert.Equal(
-            (EmailRequestType.AccountErasure, (Guid?)null, (string?)"a@exemple.test", (IPAddress?)null, RequestedAt),
-            (erasure.Type, erasure.UserId, erasure.EmailAddress, erasure.IpAddress, erasure.NextTryAt));
+            (EmailRequestType.AccountErasure, (Guid?)null, (string?)"a@exemple.test", RequestedAt),
+            (erasure.Type, erasure.UserId, erasure.EmailAddress, erasure.NextTryAt));
     }
 }

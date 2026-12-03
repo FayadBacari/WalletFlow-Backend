@@ -5,28 +5,16 @@
 |--------------------------|
 | **id_utilisateur**       |
 | email_utilisateur        |
-| mot_de_passe_hash        |
 | nom_utilisateur          |
 | prenom_utilisateur       |
 | role_utilisateur         |
-| email_confirme           |
-| double_auth_activee      |
-| secret_totp_chiffre      |
 | canal_notification       |
-| nb_tentatives_echouees   |
-| nb_blocages              |
-| date_fin_blocage         |
 | date_demande_suppression |
 | dernier_mois_suggestions |
-| dernier_pas_totp         |
 | version_cgu_acceptee     |
 | date_acceptation_cgu     |
-
-| CODE_SECOURS                  |
-|-------------------------------|
-| **id_code_secours**           |
-| empreinte_code_secours        |
-| date_utilisation_code_secours |
+| sujet_keycloak           |
+| date_alerte_code_secours |
 
 | JETON                  |
 |------------------------|
@@ -35,7 +23,6 @@
 | empreinte_jeton        |
 | date_expiration_jeton  |
 | date_utilisation_jeton |
-| nouvel_email           |
 | nb_essais_jeton        |
 
 | APPAREIL                         |
@@ -44,12 +31,6 @@
 | jeton_appareil                   |
 | jeton_push                       |
 | date_derniere_connexion_appareil |
-
-| SESSION                |
-|------------------------|
-| **id_session**         |
-| date_derniere_activite |
-| date_creation_session  |
 
 | EVENEMENT_SECURITE   |
 |----------------------|
@@ -130,7 +111,6 @@
 | **id_demande_email**  |
 | type_demande_email    |
 | adresse_email_demande |
-| adresse_ip_demande    |
 | date_demande_email    |
 | nb_essais_envoi       |
 | date_prochain_essai   |
@@ -148,18 +128,6 @@
 | **id_reponse**  |
 | contenu_reponse |
 | date_reponse    |
-
-| CONNEXION_ATTENTE           |
-|-----------------------------|
-| **empreinte_jeton_attente** |
-| empreinte_mdp_verifie       |
-| nb_codes_essayes            |
-| date_expiration_attente     |
-
-| SECRET_ATTENTE         |
-|------------------------|
-| secret_chiffre_attente |
-| date_expiration_secret |
 
 | AUTORISATION_ATTENTE  |
 |-----------------------|
@@ -179,11 +147,6 @@
 | **domaine_verrou** |
 | version_verrou     |
 
-| OBTENIR      | Card. |
-|--------------|-------|
-| UTILISATEUR  | 0,n   |
-| CODE_SECOURS | 1,1   |
-
 | DEMANDER    | Card. |
 |-------------|-------|
 | UTILISATEUR | 0,n   |
@@ -193,11 +156,6 @@
 |-------------|-------|
 | UTILISATEUR | 0,n   |
 | APPAREIL    | 1,1   |
-
-| OUVRIR      | Card. |
-|-------------|-------|
-| UTILISATEUR | 0,n   |
-| SESSION     | 1,1   |
 
 | TRACER             | Card. |
 |--------------------|-------|
@@ -304,16 +262,6 @@
 |-----------------|-------|
 | DEMANDE_SUPPORT | 0,n   |
 | REPONSE_SUPPORT | 1,1   |
-
-| PATIENTER         | Card. |
-|-------------------|-------|
-| UTILISATEUR       | 0,n   |
-| CONNEXION_ATTENTE | 1,1   |
-
-| ACTIVER        | Card. |
-|----------------|-------|
-| UTILISATEUR    | 0,1   |
-| SECRET_ATTENTE | 1,1   |
 
 | COMMENCER            | Card. |
 |----------------------|-------|

@@ -5,8 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using WalletFlow.Api.Configuration;
 using WalletFlow.Tests.Fakes;
 using WalletFlow.Tests.Infrastructure;
-using static WalletFlow.Tests.Api.TwoFactorRequestTestValues;
-using static WalletFlow.Tests.EndToEnd.RealAccountSteps;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.EndToEnd.KeycloakJourneySteps;
 using static WalletFlow.Tests.EndToEnd.TestAccountCleanup;
 
 namespace WalletFlow.Tests.EndToEnd;
@@ -19,8 +19,8 @@ public class TransactionJourneyTests
     private const string ConnectionsEndpoint = "/api/bank-connections";
     private const string TransactionsEndpoint = "/api/transactions";
 
-    // Envoie cette requête avec le jeton anti-CSRF.
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body, string csrfToken)
+    // Envoie cette requête avec le jeton de Keycloak du client.
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string address, object? body)
     {
         var request = new HttpRequestMessage(method, address);
 
@@ -28,8 +28,6 @@ public class TransactionJourneyTests
         {
             request.Content = JsonContent.Create(body);
         }
-
-        request.Headers.Add(AntiforgeryConfiguration.CsrfHeaderName, csrfToken);
 
         return await client.SendAsync(request);
     }
@@ -42,7 +40,7 @@ public class TransactionJourneyTests
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
     }
 
-    // Cherche les opérations de ce navigateur, et renvoie les éléments trouvés.
+    // Cherche les opérations de ce client, et renvoie les éléments trouvés.
     private static async Task<List<JsonElement>> SearchAsync(HttpClient browser, string query = "")
     {
         return (await ReadSuccessAsync(await browser.GetAsync(TransactionsEndpoint + query))).GetProperty("items").EnumerateArray().ToList();
@@ -51,15 +49,13 @@ public class TransactionJourneyTests
     [Fact]
     public async Task UserSeesSortsSearchesAndMarksOperationsThroughTheRealApi()
     {
-        using var api = new ApiFactoryWithRealDatabase();
+        using var api = new ApiFactoryWithKeycloakTokens();
         var email = CreateUniqueEmail("parcours-operations");
-        var browser = CreateBrowser(api);
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
         try
         {
-            await RegisterThenConfirmAsync(api, browser, email);
-            var csrfToken = await LogInThenGetCsrfTokenAsync(browser, email);
+            var browser = await CreateKeycloakUserAsync(api, email);
 
             // La connexion : les opérations d'un an arrivent, chacune dans sa catégorie, sans celle qui attend encore.
             api.BankProvider.AddTransaction("stable-1", today.AddDays(-40), -4520, "CB CARREFOUR 03/10");
@@ -68,9 +64,9 @@ public class TransactionJourneyTests
             api.BankProvider.AddProvidedTransaction("stable-1", new WalletFlow.Application.BankConnections.ProvidedTransaction(
                 null, false, today, -999, "EUR", "CB EN ATTENTE"));
             api.BankProvider.AddSession("code-1", new TestBankAccount("stable-1", "Compte courant", "EUR", 152_034));
-            await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }, csrfToken));
+            await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint, new { bankName = FakeBankDataProvider.BankName }));
             var state = api.BankProvider.AuthorizationRequests.Last().State;
-            var connected = await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint + "/finish", new { code = "code-1", state = state }, csrfToken));
+            var connected = await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint + "/finish", new { code = "code-1", state = state }));
             var connectionId = connected.GetProperty("connectionId").GetGuid();
 
             var operations = await SearchAsync(browser);
@@ -85,12 +81,12 @@ public class TransactionJourneyTests
             var leisure = await databaseContext.Categories.AsNoTracking().SingleAsync(row => row.UserId == user.Id && row.Name == "Loisirs");
             var carrefourId = operations[2].GetProperty("id").GetGuid();
             var changed = await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Put, TransactionsEndpoint + "/" + carrefourId + "/category",
-                new { categoryId = leisure.Id, applyToFutureTransactions = true }, csrfToken));
+                new { categoryId = leisure.Id, applyToFutureTransactions = true }));
             Assert.Equal("Loisirs", changed.GetProperty("categoryName").GetString());
 
             // La mise à jour à l'ouverture de l'application : la nouvelle opération suit la règle, l'ancienne n'est pas reçue deux fois.
             api.BankProvider.AddTransaction("stable-1", today, -3900, "cb carrefour 12/11");
-            await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint + "/refresh", null, csrfToken));
+            await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Post, ConnectionsEndpoint + "/refresh", null));
             var carrefours = await SearchAsync(browser, "?text=CARREFOUR");
             Assert.Equal(2, carrefours.Count);
             Assert.All(carrefours, operation => Assert.Equal("Loisirs", operation.GetProperty("categoryName").GetString()));
@@ -99,13 +95,13 @@ public class TransactionJourneyTests
             // La marque de transfert, et la recherche par montant sans son signe.
             var transferId = (await SearchAsync(browser, "?amountInCents=50000")).Single().GetProperty("id").GetGuid();
             var marked = await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Put, TransactionsEndpoint + "/" + transferId + "/transfer",
-                new { isInternalTransfer = true }, csrfToken));
+                new { isInternalTransfer = true }));
             Assert.True(marked.GetProperty("isInternalTransfer").GetBoolean());
 
             // Le solde total, puis la déconnexion, qui supprime les opérations.
             var total = await ReadSuccessAsync(await browser.GetAsync("/api/balance"));
             Assert.Equal(152_034, total.GetProperty("totalInCents").GetInt64());
-            await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null, csrfToken));
+            await ReadSuccessAsync(await SendAsync(browser, HttpMethod.Delete, ConnectionsEndpoint + "/" + connectionId, null));
             Assert.Empty(await SearchAsync(browser));
             Assert.Equal(1, await databaseContext.CategorizationRules.CountAsync(rule => rule.CategoryId == leisure.Id));
         }

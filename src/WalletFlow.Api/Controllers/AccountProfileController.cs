@@ -8,7 +8,7 @@ using WalletFlow.Application.AccountSettings;
 namespace WalletFlow.Api.Controllers;
 
 // Profil de l'utilisateur connecté : sa lecture, et le changement du nom et du prénom (GR Compte).
-// Ces routes demandent une session, que [Authorize] redit, et le jeton anti-CSRF, comme toute route (voir Program.cs).
+// Ces routes demandent un jeton de Keycloak, que [Authorize] redit, comme toute route (voir Program.cs).
 [ApiController]
 [Route("api/account")]
 [Authorize]
@@ -32,12 +32,13 @@ public class AccountProfileController : ControllerBase
     [ProducesResponseType<AccountProfileResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetProfile(CancellationToken cancellationToken = default)
     {
-        var profile = await profileService.FindAsync(SessionClaims.ReadUserId(User), cancellationToken);
+        var profile = await profileService.FindAsync(ProfileClaims.ReadUserId(User), cancellationToken);
 
-        // Les sessions d'un compte disparaissent avec lui : ce cas ne vient que d'un effacement pendant la requête.
+        // Un jeton dont le profil n'existe pas est refusé avant l'action (voir ProfileRequiredFilter) : ce cas ne vient que d'un
+        // effacement pendant la requête.
         if (profile == null)
         {
-            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: UserSessionAuthenticationHandler.LoginRequiredMessage);
+            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: WalletFlowAuthentication.LoginRequiredMessage);
         }
 
         return Ok(new AccountProfileResponse(profile.Email, profile.LastName, profile.FirstName, profile.IsTwoFactorEnabled));
@@ -51,7 +52,7 @@ public class AccountProfileController : ControllerBase
     public async Task<IActionResult> ChangeName(ChangePersonalNameRequest request, CancellationToken cancellationToken = default)
     {
         var result = await nameChangeService.ChangeAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             request.LastName,
             request.FirstName,
             cancellationToken);

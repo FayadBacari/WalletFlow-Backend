@@ -11,7 +11,7 @@ namespace WalletFlow.Api.Controllers;
 
 // Les chiffres des graphiques de l'utilisateur connecté (GR Dépenses) : la répartition des dépenses par catégorie,
 // les dépenses et les revenus mois par mois, et le mois en cours face à la moyenne des 3 derniers mois. Le site les dessine.
-// Ces routes demandent une session, que [Authorize] redit, comme toute route (voir Program.cs).
+// Ces routes demandent un jeton de Keycloak, que [Authorize] redit, comme toute route (voir Program.cs).
 // Le compte d'un autre utilisateur ne filtre rien de visible : aucune de ses opérations ne compte (SS §4).
 // La tentative est notée au journal de sécurité (SS §11).
 [ApiController]
@@ -49,7 +49,7 @@ public class ChartsController : ControllerBase
             return AnswerPeriodMissing(request);
         }
 
-        var result = await categoryExpenseService.ReadAsync(SessionClaims.ReadUserId(User), from, to, request.AccountId, cancellationToken);
+        var result = await categoryExpenseService.ReadAsync(ProfileClaims.ReadUserId(User), from, to, request.AccountId, cancellationToken);
         await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId);
 
         if (result is ChartPeriodResult<List<CategoryExpense>>.Found found)
@@ -75,7 +75,7 @@ public class ChartsController : ControllerBase
             return AnswerPeriodMissing(request);
         }
 
-        var result = await monthlyTotalsService.ReadAsync(SessionClaims.ReadUserId(User), from, to, request.AccountId, cancellationToken);
+        var result = await monthlyTotalsService.ReadAsync(ProfileClaims.ReadUserId(User), from, to, request.AccountId, cancellationToken);
         await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId);
 
         if (result is ChartPeriodResult<List<MonthTotals>>.Found found)
@@ -97,7 +97,7 @@ public class ChartsController : ControllerBase
     [ProducesResponseType<MonthComparisonResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ReadComparison([FromQuery] ChartAccountRequest request, CancellationToken cancellationToken = default)
     {
-        var comparison = await comparisonService.ReadAsync(SessionClaims.ReadUserId(User), request.AccountId, cancellationToken);
+        var comparison = await comparisonService.ReadAsync(ProfileClaims.ReadUserId(User), request.AccountId, cancellationToken);
         await RecordForeignAccessAsync(OwnedResource.BankAccount, request.AccountId);
         var categories = comparison.Categories
             .Select(category => new CategoryComparisonResponse(
@@ -139,7 +139,7 @@ public class ChartsController : ControllerBase
     private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
             resourceId);

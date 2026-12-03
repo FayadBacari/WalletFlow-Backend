@@ -8,7 +8,7 @@ namespace WalletFlow.Api.Configuration;
 // Les points de santé de l'API, pour l'hébergeur qui la surveille et la redémarre si besoin (SS §11). « live » dit seulement que
 // l'API tourne ; « ready » dit aussi que la base répond. « tasks » dit si les tâches de fond vont bien : un service de surveillance
 // qui l'interroge alerte quand l'une d'elles est en panne. Il ne compte pas pour « ready » : une tâche en panne ne doit pas retirer
-// l'API du trafic. Tous s'ouvrent sans session et répondent juste « Healthy » ou « Unhealthy » (503), sans aucun détail technique
+// l'API du trafic. Tous s'ouvrent sans jeton et répondent juste « Healthy » ou « Unhealthy » (503), sans aucun détail technique
 // (SS §10) : la tâche en panne se lit dans le journal technique.
 public static class HealthConfiguration
 {
@@ -58,7 +58,7 @@ public static class HealthConfiguration
         return services;
     }
 
-    // Relie les trois points de santé, ouverts sans session.
+    // Relie les trois points de santé, ouverts sans jeton.
     public static void MapWalletFlowHealthChecks(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapHealthChecks(LivePath, new HealthCheckOptions { Predicate = check => false }).AllowAnonymous();

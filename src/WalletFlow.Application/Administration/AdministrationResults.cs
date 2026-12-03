@@ -27,6 +27,12 @@ public abstract class AdminAccountSearchResult
         public required AdminAccountView Account { get; init; }
     }
 
+    // Un compte Keycloak utilise cette adresse, mais ne s'est jamais connecté à l'application : il n'a pas de profil.
+    public sealed class SignupFound : AdminAccountSearchResult
+    {
+        public required AdminSignupView Signup { get; init; }
+    }
+
     // Aucun compte n'utilise cette adresse.
     public sealed class NotFound : AdminAccountSearchResult
     {
@@ -34,6 +40,30 @@ public abstract class AdminAccountSearchResult
 
     // L'adresse tapée n'a pas un format valide : aucune recherche n'est faite.
     public sealed class EmailBreaksRules : AdminAccountSearchResult
+    {
+    }
+}
+
+// Résultat de l'effacement d'une inscription sans profil par l'administrateur : toujours une seule des formes écrites ici.
+public abstract class AdminSignupDeletionResult
+{
+    // Constructeur privé : aucune autre forme ne peut être créée en dehors de ce fichier.
+    private AdminSignupDeletionResult()
+    {
+    }
+
+    // Le compte est effacé chez Keycloak.
+    public sealed class Deleted : AdminSignupDeletionResult
+    {
+    }
+
+    // Keycloak ne connaît pas ce compte.
+    public sealed class NotFound : AdminSignupDeletionResult
+    {
+    }
+
+    // Le compte s'est connecté à l'application entre-temps : il a un profil, que seule sa propre demande de suppression efface.
+    public sealed class HasProfile : AdminSignupDeletionResult
     {
     }
 }

@@ -76,7 +76,7 @@ public class BankConnectionsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.BankUnavailableDescription)]
     public async Task<IActionResult> StartConnection(StartBankConnectionRequest request, CancellationToken cancellationToken = default)
     {
-        var result = await authorizationStartService.StartNewAsync(SessionClaims.ReadUserId(User), request.BankName, cancellationToken);
+        var result = await authorizationStartService.StartNewAsync(ProfileClaims.ReadUserId(User), request.BankName, cancellationToken);
 
         return AnswerAuthorizationStart(result);
     }
@@ -90,7 +90,7 @@ public class BankConnectionsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.BankUnavailableDescription)]
     public async Task<IActionResult> StartRenewal(Guid connectionId, CancellationToken cancellationToken = default)
     {
-        var result = await authorizationStartService.StartRenewalAsync(SessionClaims.ReadUserId(User), connectionId, cancellationToken);
+        var result = await authorizationStartService.StartRenewalAsync(ProfileClaims.ReadUserId(User), connectionId, cancellationToken);
 
         if (result is BankAuthorizationStartResult.NotFound)
         {
@@ -112,7 +112,7 @@ public class BankConnectionsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable, Description = OpenApiConfiguration.BankUnavailableDescription)]
     public async Task<IActionResult> Finish(FinishBankConnectionRequest request, CancellationToken cancellationToken = default)
     {
-        var result = await finishService.FinishAsync(SessionClaims.ReadUserId(User), request.Code, request.State, ReadPresence(), cancellationToken);
+        var result = await finishService.FinishAsync(ProfileClaims.ReadUserId(User), request.Code, request.State, ReadPresence(), cancellationToken);
 
         if (result is BankConnectionFinishResult.Connected connected)
         {
@@ -168,7 +168,7 @@ public class BankConnectionsController : ControllerBase
     [ProducesResponseType<List<BankConnectionResponse>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Refresh(CancellationToken cancellationToken = default)
     {
-        var result = await balanceUpdateService.UpdateForUserAsync(SessionClaims.ReadUserId(User), ReadPresence(), cancellationToken);
+        var result = await balanceUpdateService.UpdateForUserAsync(ProfileClaims.ReadUserId(User), ReadPresence(), cancellationToken);
 
         if (result is BankUpdateResult.TooManyUpdates)
         {
@@ -184,7 +184,7 @@ public class BankConnectionsController : ControllerBase
     [ProducesResponseType<BalanceTotalResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ReadBalanceTotal(CancellationToken cancellationToken = default)
     {
-        var total = await balanceTotalService.ReadAsync(SessionClaims.ReadUserId(User), cancellationToken);
+        var total = await balanceTotalService.ReadAsync(ProfileClaims.ReadUserId(User), cancellationToken);
 
         return Ok(new BalanceTotalResponse(total.TotalInCents, total.OldestBalanceUpdatedAt, total.AccountCount));
     }
@@ -201,7 +201,7 @@ public class BankConnectionsController : ControllerBase
     public async Task<IActionResult> Disconnect(Guid connectionId, CancellationToken cancellationToken = default)
     {
         var result = await disconnectionService.DisconnectAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             connectionId,
             HttpContext.Connection.RemoteIpAddress,
             cancellationToken);
@@ -250,7 +250,7 @@ public class BankConnectionsController : ControllerBase
     private async Task RecordForeignAccessAsync(OwnedResource resource, Guid? resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
             resourceId);
@@ -279,7 +279,7 @@ public class BankConnectionsController : ControllerBase
     // Lit les connexions de l'utilisateur, et les traduit en réponses de l'API.
     private async Task<List<BankConnectionResponse>> CreateConnectionResponsesAsync(CancellationToken cancellationToken = default)
     {
-        var views = await connectionListService.ListAsync(SessionClaims.ReadUserId(User), cancellationToken);
+        var views = await connectionListService.ListAsync(ProfileClaims.ReadUserId(User), cancellationToken);
         var responses = new List<BankConnectionResponse>();
 
         foreach (var view in views)

@@ -11,7 +11,7 @@ namespace WalletFlow.Api.Controllers;
 
 // Stratégies d'économies de l'utilisateur connecté (nom technique : suggestions) : la liste avec les économies réalisées,
 // l'acceptation et l'ignorance (GR Stratégies).
-// Ces routes demandent une session, que [Authorize] redit, et le jeton anti-CSRF, comme toute route
+// Ces routes demandent un jeton de Keycloak, que [Authorize] redit, comme toute route
 // (voir Program.cs). La stratégie d'un autre utilisateur répond 404, comme une adresse qui n'existe pas (SS §4).
 [ApiController]
 [Route("api/suggestions")]
@@ -44,7 +44,7 @@ public class SuggestionsController : ControllerBase
     [ProducesResponseType<SuggestionListResponse>(StatusCodes.Status200OK)]
     public async Task<IActionResult> List(CancellationToken cancellationToken = default)
     {
-        var list = await listService.ListAsync(SessionClaims.ReadUserId(User), cancellationToken);
+        var list = await listService.ListAsync(ProfileClaims.ReadUserId(User), cancellationToken);
         var suggestions = list.Suggestions
             .Select(view => new SuggestionResponse(
                 view.Id,
@@ -69,7 +69,7 @@ public class SuggestionsController : ControllerBase
     public async Task<IActionResult> Accept(Guid suggestionId, SuggestionAcceptanceRequest request, CancellationToken cancellationToken = default)
     {
         var result = await acceptanceService.AcceptAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             suggestionId,
             request.SetBudget,
             cancellationToken);
@@ -107,7 +107,7 @@ public class SuggestionsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Ignore(Guid suggestionId, CancellationToken cancellationToken = default)
     {
-        var result = await dismissalService.DismissAsync(SessionClaims.ReadUserId(User), suggestionId, cancellationToken);
+        var result = await dismissalService.DismissAsync(ProfileClaims.ReadUserId(User), suggestionId, cancellationToken);
 
         if (result is SuggestionDismissalResult.Dismissed)
         {
@@ -133,7 +133,7 @@ public class SuggestionsController : ControllerBase
     private async Task RecordForeignAccessAsync(OwnedResource resource, Guid resourceId)
     {
         await foreignAccessJournal.RecordIfForeignAsync(
-            SessionClaims.ReadUserId(User),
+            ProfileClaims.ReadUserId(User),
             HttpContext.Connection.RemoteIpAddress,
             resource,
             resourceId);

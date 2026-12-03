@@ -8,48 +8,35 @@ BEGIN;
 
 -- 1. Utilisateur et sécurité du compte (GR Auth, GR Perso, SS §2, §3, §11)
 
+-- Chaque profil est relié à un compte Keycloak, qui garde le mot de passe, la confirmation de l'adresse, la double
+-- authentification et le blocage (SS §2 et §3).
 CREATE TABLE utilisateur (
     id_utilisateur           UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    email_utilisateur        VARCHAR(254) NOT NULL UNIQUE,
-    mot_de_passe_hash        VARCHAR(255) NOT NULL,
+    email_utilisateur        VARCHAR(254) NOT NULL,
     nom_utilisateur          VARCHAR(50),
     prenom_utilisateur       VARCHAR(50),
     role_utilisateur         VARCHAR(20)  NOT NULL DEFAULT 'utilisateur',
-    email_confirme           BOOLEAN      NOT NULL DEFAULT FALSE,
-    double_auth_activee      BOOLEAN      NOT NULL DEFAULT FALSE,
-    secret_totp_chiffre      VARCHAR(255),
     canal_notification       VARCHAR(10)  NOT NULL DEFAULT 'email',
-    nb_tentatives_echouees   SMALLINT     NOT NULL DEFAULT 0,
-    nb_blocages              SMALLINT     NOT NULL DEFAULT 0,
-    date_fin_blocage         TIMESTAMPTZ,
     date_demande_suppression TIMESTAMPTZ,
     dernier_mois_suggestions DATE,
-    dernier_pas_totp         BIGINT,
     version_cgu_acceptee     VARCHAR(20),
     date_acceptation_cgu     TIMESTAMPTZ,
+    sujet_keycloak           UUID         NOT NULL UNIQUE,
+    date_alerte_code_secours TIMESTAMPTZ,
     CONSTRAINT ck_utilisateur_email CHECK (email_utilisateur = lower(email_utilisateur)),
     CONSTRAINT ck_utilisateur_nom CHECK (char_length(nom_utilisateur) >= 1),
     CONSTRAINT ck_utilisateur_prenom CHECK (char_length(prenom_utilisateur) >= 1),
     CONSTRAINT ck_utilisateur_role CHECK (role_utilisateur IN ('utilisateur', 'administrateur')),
-    CONSTRAINT ck_utilisateur_totp CHECK (double_auth_activee = (secret_totp_chiffre IS NOT NULL)),
     CONSTRAINT ck_utilisateur_canal CHECK (
         canal_notification IN ('email', 'telephone', 'les_deux')),
     CONSTRAINT ck_utilisateur_mois_suggestions CHECK (EXTRACT(DAY FROM dernier_mois_suggestions) = 1),
-    CONSTRAINT ck_utilisateur_tentatives CHECK (nb_tentatives_echouees BETWEEN 0 AND 5),
-    CONSTRAINT ck_utilisateur_blocages CHECK (nb_blocages BETWEEN 0 AND 8),
-    CONSTRAINT ck_utilisateur_pas_totp CHECK (dernier_pas_totp IS NULL OR (double_auth_activee AND dernier_pas_totp > 0)),
-    CONSTRAINT ck_utilisateur_mot_de_passe CHECK (char_length(mot_de_passe_hash) >= 1),
     CONSTRAINT ck_utilisateur_version_cgu CHECK (char_length(version_cgu_acceptee) >= 1),
     CONSTRAINT ck_utilisateur_cgu CHECK ((version_cgu_acceptee IS NULL) = (date_acceptation_cgu IS NULL))
 );
 
-CREATE TABLE code_secours (
-    id_code_secours               UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    empreinte_code_secours        VARCHAR(255) NOT NULL,
-    date_utilisation_code_secours TIMESTAMPTZ,
-    id_utilisateur                UUID         NOT NULL
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE
-);
+-- L'adresse d'un profil n'est qu'une copie de celle de Keycloak (décision D9) : deux copies peuvent la porter un moment, quand
+-- deux comptes l'échangent. Elle n'est donc pas unique.
+CREATE INDEX ix_utilisateur_email ON utilisateur (email_utilisateur);
 
 CREATE TABLE jeton (
     id_jeton               UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -57,19 +44,12 @@ CREATE TABLE jeton (
     empreinte_jeton        CHAR(64)     NOT NULL UNIQUE,
     date_expiration_jeton  TIMESTAMPTZ  NOT NULL,
     date_utilisation_jeton TIMESTAMPTZ,
-    nouvel_email           VARCHAR(254),
     nb_essais_jeton        SMALLINT     NOT NULL DEFAULT 0,
     id_utilisateur         UUID         NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    CONSTRAINT ck_jeton_type CHECK (type_jeton IN (
-        'confirmation_inscription', 'recuperation_mdp', 'deblocage', 'changement_email',
-        'desactivation_double_auth')),
-    CONSTRAINT ck_jeton_nouvel_email CHECK (
-        (type_jeton = 'changement_email') = (nouvel_email IS NOT NULL)),
-    CONSTRAINT ck_jeton_nouvel_email_minuscules CHECK (nouvel_email = lower(nouvel_email)),
+    CONSTRAINT ck_jeton_type CHECK (type_jeton IN ('desactivation_double_auth')),
     CONSTRAINT ck_jeton_essais CHECK (nb_essais_jeton BETWEEN 0 AND 5),
-    CONSTRAINT ck_jeton_essais_type CHECK (
-        nb_essais_jeton = 0 OR type_jeton IN ('confirmation_inscription', 'changement_email', 'desactivation_double_auth'))
+    CONSTRAINT ck_jeton_essais_type CHECK (nb_essais_jeton = 0 OR type_jeton IN ('desactivation_double_auth'))
 );
 
 -- Un appareil inutilisé depuis un an est oublié, sauf le plus récent du compte ; un compte en garde 20 au plus (SS §3).
@@ -80,16 +60,6 @@ CREATE TABLE appareil (
     id_utilisateur                   UUID         NOT NULL
         REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
     date_derniere_connexion_appareil TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
-
--- Une session expire après 30 minutes sans activité, et 12 heures après sa création ; un compte en garde 10 au plus (SS §3).
-CREATE TABLE session (
-    id_session             CHAR(64)     PRIMARY KEY,
-    date_derniere_activite TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    id_utilisateur         UUID         NOT NULL
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    date_creation_session  TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    CONSTRAINT ck_session_dates CHECK (date_creation_session <= date_derniere_activite)
 );
 
 CREATE TABLE evenement_securite (
@@ -105,31 +75,10 @@ CREATE TABLE evenement_securite (
     CONSTRAINT ck_evenement_type CHECK (type_evenement IN (
         'connexion', 'blocage', 'deblocage', 'recuperation_mdp', 'changement_mdp',
         'changement_email', 'activation_double_auth', 'desactivation_double_auth',
-        'connexion_banque', 'deconnexion_banque', 'export_donnees', 'demande_suppression',
+        'connexion_banque', 'deconnexion_banque', 'export_donnees', 'demande_suppression', 'annulation_suppression',
         'action_admin', 'changement_role', 'acces_refuse')),
     CONSTRAINT ck_evenement_resultat CHECK (resultat_evenement IN ('succes', 'echec')),
     CONSTRAINT ck_evenement_vise CHECK (type_evenement = 'action_admin' OR id_utilisateur_vise IS NULL)
-);
-
--- Une connexion dont le mot de passe est bon attend son code 5 minutes au plus, avec 5 codes au plus (SS §2). Elle garde
--- l'empreinte SHA-256 de l'empreinte du mot de passe vérifié : un changement de mot de passe pendant l'attente l'annule.
-CREATE TABLE connexion_attente (
-    empreinte_jeton_attente CHAR(64)    PRIMARY KEY,
-    empreinte_mdp_verifie   CHAR(64)    NOT NULL,
-    nb_codes_essayes        SMALLINT    NOT NULL DEFAULT 0,
-    date_expiration_attente TIMESTAMPTZ NOT NULL,
-    id_utilisateur          UUID        NOT NULL
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    CONSTRAINT ck_connexion_attente_codes CHECK (nb_codes_essayes BETWEEN 0 AND 5)
-);
-
--- Le secret d'une activation de la double authentification attend son premier code 10 minutes au plus, chiffré comme
--- celui d'un compte activé (SS §2 et §7).
-CREATE TABLE secret_attente (
-    id_utilisateur         UUID         PRIMARY KEY
-        REFERENCES utilisateur (id_utilisateur) ON DELETE CASCADE,
-    secret_chiffre_attente VARCHAR(255) NOT NULL,
-    date_expiration_secret TIMESTAMPTZ  NOT NULL
 );
 
 -- Les essais comptés par les limites de débit (SS §6), dans une fenêtre glissante. La clé est une empreinte : la table ne
@@ -372,19 +321,15 @@ CREATE TABLE reponse_support (
     CONSTRAINT ck_reponse_contenu CHECK (char_length(contenu_reponse) >= 1)
 );
 
--- La file d'e-mails (DD §9.4) : aucun secret, chaque lien est créé au moment de l'envoi. Seule une récupération garde
--- l'adresse IP de sa demande : son résultat va au journal de sécurité avec elle. Une récupération ne vise aucun
--- compte : elle entre dans la file avant de savoir si l'adresse en a un. Une réponse au support n'en vise pas non
--- plus : elle part à l'adresse lue dans sa demande au moment de l'envoi. L'e-mail d'effacement n'en vise plus : il
--- entre dans la file avec l'effacement du compte. Tout autre e-mail vise un compte. Seuls la récupération, le lien
--- vers la nouvelle adresse, l'avis à l'ancienne et l'e-mail d'effacement gardent une adresse, en minuscules comme
--- celle du compte. Un e-mail d'alerte, et lui seul, est lié à son alerte ; une réponse au support, et elle seule, à
--- sa réponse.
+-- La file d'e-mails (DD §9.4) : aucun secret, chaque lien est créé au moment de l'envoi. Une réponse au support ne vise
+-- aucun compte : elle part à l'adresse lue dans sa demande au moment de l'envoi. L'e-mail d'effacement n'en vise plus : il
+-- entre dans la file avec l'effacement du compte. Tout autre e-mail vise un compte. Seuls l'avis à l'ancienne adresse et
+-- l'e-mail d'effacement gardent une adresse, en minuscules comme celle du compte. Un e-mail d'alerte, et lui seul, est lié
+-- à son alerte ; une réponse au support, et elle seule, à sa réponse.
 CREATE TABLE demande_email (
     id_demande_email      UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
     type_demande_email    VARCHAR(30)  NOT NULL,
     adresse_email_demande VARCHAR(254),
-    adresse_ip_demande    INET,
     date_demande_email    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     nb_essais_envoi       SMALLINT     NOT NULL DEFAULT 0,
     date_prochain_essai   TIMESTAMPTZ  NOT NULL DEFAULT now(),
@@ -395,30 +340,24 @@ CREATE TABLE demande_email (
     id_reponse            UUID         UNIQUE
         REFERENCES reponse_support (id_reponse) ON DELETE CASCADE,
     CONSTRAINT ck_demande_email_type CHECK (type_demande_email IN (
-        'recuperation_mdp', 'deblocage', 'changement_email', 'avis_ancienne_adresse',
-        'nouvel_appareil', 'changement_mdp', 'desactivation_double_auth', 'utilisation_code_secours',
+        'avis_ancienne_adresse', 'nouvel_appareil', 'desactivation_double_auth', 'utilisation_code_secours',
         'lien_double_auth', 'reponse_support', 'alerte', 'demande_suppression', 'annulation_suppression',
-        'effacement_compte', 'lien_inscription', 'avis_inscription')),
+        'effacement_compte')),
     CONSTRAINT ck_demande_email_essais CHECK (nb_essais_envoi BETWEEN 0 AND 5),
     CONSTRAINT ck_demande_email_compte CHECK (
-        (type_demande_email IN ('recuperation_mdp', 'reponse_support', 'effacement_compte')) = (id_utilisateur IS NULL)),
+        (type_demande_email IN ('reponse_support', 'effacement_compte')) = (id_utilisateur IS NULL)),
     CONSTRAINT ck_demande_email_adresse CHECK (
-        (type_demande_email IN ('recuperation_mdp', 'changement_email', 'avis_ancienne_adresse', 'effacement_compte'))
-        = (adresse_email_demande IS NOT NULL)),
+        (type_demande_email IN ('avis_ancienne_adresse', 'effacement_compte')) = (adresse_email_demande IS NOT NULL)),
     CONSTRAINT ck_demande_email_minuscules CHECK (adresse_email_demande = lower(adresse_email_demande)),
     CONSTRAINT ck_demande_email_alerte CHECK ((type_demande_email = 'alerte') = (id_alerte IS NOT NULL)),
     CONSTRAINT ck_demande_email_reponse CHECK (
-        (type_demande_email = 'reponse_support') = (id_reponse IS NOT NULL)),
-    CONSTRAINT ck_demande_email_ip CHECK (
-        adresse_ip_demande IS NULL OR type_demande_email = 'recuperation_mdp')
+        (type_demande_email = 'reponse_support') = (id_reponse IS NOT NULL))
 );
 
 -- 5. Index sur les clés étrangères et les recherches fréquentes
 
-CREATE INDEX ix_code_secours_utilisateur ON code_secours (id_utilisateur);
 CREATE INDEX ix_jeton_utilisateur ON jeton (id_utilisateur);
 CREATE INDEX ix_appareil_utilisateur ON appareil (id_utilisateur);
-CREATE INDEX ix_session_utilisateur ON session (id_utilisateur);
 CREATE INDEX ix_evenement_utilisateur ON evenement_securite (id_utilisateur);
 CREATE INDEX ix_evenement_vise ON evenement_securite (id_utilisateur_vise);
 CREATE INDEX ix_evenement_date ON evenement_securite (date_evenement);
@@ -437,9 +376,6 @@ CREATE INDEX ix_demande_statut_date ON demande_support (statut_demande, date_dem
 CREATE INDEX ix_reponse_demande ON reponse_support (id_demande);
 CREATE INDEX ix_demande_email_utilisateur ON demande_email (id_utilisateur);
 CREATE INDEX ix_demande_email_essai ON demande_email (date_prochain_essai);
-CREATE INDEX ix_connexion_attente_utilisateur ON connexion_attente (id_utilisateur);
-CREATE INDEX ix_connexion_attente_expiration ON connexion_attente (date_expiration_attente);
-CREATE INDEX ix_secret_attente_expiration ON secret_attente (date_expiration_secret);
 CREATE INDEX ix_autorisation_attente_utilisateur ON autorisation_attente (id_utilisateur);
 CREATE INDEX ix_autorisation_attente_connexion ON autorisation_attente (id_connexion_renouvelee);
 CREATE INDEX ix_autorisation_attente_expiration ON autorisation_attente (date_expiration_state);
@@ -519,22 +455,26 @@ $$;
 
 -- SS §8 : le rôle d'un utilisateur ne change que par cette fonction, lancée avec un compte administrateur de
 -- PostgreSQL. Elle ne donne aucun droit de plus : elle s'exécute avec les droits de celui qui la lance, et
--- l'application ne peut pas la lancer (section 8). Elle refuse un compte non confirmé et un rôle que le compte a
--- déjà, et écrit le changement au journal de sécurité.
+-- l'application ne peut pas la lancer (section 8). Elle refuse un rôle que le compte a déjà, et écrit le changement au
+-- journal de sécurité. Elle refuse aussi une adresse que portent plusieurs comptes : la copie de l'adresse d'un profil
+-- Keycloak n'est pas unique (D9), et deviner le compte pourrait donner le rôle à quelqu'un d'autre.
 CREATE FUNCTION fn_changer_role(adresse VARCHAR, nouveau_role VARCHAR) RETURNS void LANGUAGE plpgsql
     SET search_path = public, pg_temp AS $$
 DECLARE
     compte      UUID;
     role_actuel VARCHAR;
 BEGIN
-    SELECT id_utilisateur, role_utilisateur INTO compte, role_actuel
-    FROM public.utilisateur
-    WHERE email_utilisateur = lower(adresse) AND email_confirme
-    FOR UPDATE;
-
-    IF compte IS NULL THEN
-        RAISE EXCEPTION 'Aucun compte confirmé n''utilise l''adresse %', adresse;
-    END IF;
+    BEGIN
+        SELECT id_utilisateur, role_utilisateur INTO STRICT compte, role_actuel
+        FROM public.utilisateur
+        WHERE email_utilisateur = lower(adresse)
+        FOR UPDATE;
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            RAISE EXCEPTION 'Aucun compte n''utilise l''adresse %', adresse;
+        WHEN TOO_MANY_ROWS THEN
+            RAISE EXCEPTION 'Plusieurs comptes utilisent l''adresse % : aucun rôle ne change. Une adresse changée chez Keycloak se recopie au plus tard la nuit suivante.', adresse;
+    END;
 
     IF role_actuel = nouveau_role THEN
         RAISE EXCEPTION 'Ce compte a déjà le rôle %', nouveau_role;
@@ -593,16 +533,12 @@ REVOKE INSERT, UPDATE, DELETE ON type_alerte FROM walletflow_app;
 REVOKE UPDATE, DELETE ON evenement_securite FROM walletflow_app;
 REVOKE INSERT, UPDATE ON utilisateur FROM walletflow_app;
 GRANT INSERT (
-    id_utilisateur, email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur,
-    email_confirme, double_auth_activee, secret_totp_chiffre, canal_notification,
-    nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression,
-    version_cgu_acceptee, date_acceptation_cgu)
+    id_utilisateur, email_utilisateur, nom_utilisateur, prenom_utilisateur, canal_notification, date_demande_suppression,
+    version_cgu_acceptee, date_acceptation_cgu, sujet_keycloak)
     ON utilisateur TO walletflow_app;
 GRANT UPDATE (
-    email_utilisateur, mot_de_passe_hash, nom_utilisateur, prenom_utilisateur,
-    email_confirme, double_auth_activee, secret_totp_chiffre, canal_notification,
-    nb_tentatives_echouees, nb_blocages, date_fin_blocage, date_demande_suppression,
-    dernier_mois_suggestions, dernier_pas_totp, version_cgu_acceptee, date_acceptation_cgu)
+    email_utilisateur, nom_utilisateur, prenom_utilisateur, canal_notification, date_demande_suppression,
+    dernier_mois_suggestions, version_cgu_acceptee, date_acceptation_cgu, date_alerte_code_secours)
     ON utilisateur TO walletflow_app;
 REVOKE EXECUTE ON FUNCTION fn_effacer_vieux_evenements() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION fn_effacer_vieux_evenements() TO walletflow_app;

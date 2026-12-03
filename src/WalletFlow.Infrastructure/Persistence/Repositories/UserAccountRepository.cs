@@ -18,12 +18,34 @@ public class UserAccountRepository : IUserAccountRepository
         this.databaseContext = databaseContext;
     }
 
-    // Cherche le compte qui utilise cette adresse e-mail. Renvoie null s'il n'y en a pas.
-    public async Task<User?> FindByEmailAsync(string email, CancellationToken cancellationToken = default)
+    // Cherche le profil relié à ce compte Keycloak. Renvoie null s'il n'y en a pas encore.
+    public async Task<User?> FindByKeycloakSubjectAsync(Guid keycloakSubject, CancellationToken cancellationToken = default)
     {
         return await databaseContext.Users.SingleOrDefaultAsync(user =>
-            user.Email == email,
+            user.KeycloakSubject == keycloakSubject,
             cancellationToken);
+    }
+
+    // Donne l'adresse copiée dans le profil de chacun de ces comptes Keycloak, en une lecture, sans suivre les profils.
+    public async Task<Dictionary<Guid, string>> FindEmailCopiesAsync(IReadOnlyCollection<Guid> keycloakSubjects, CancellationToken cancellationToken = default)
+    {
+        var copies = await databaseContext.Users.AsNoTracking()
+            .Where(user => keycloakSubjects.Contains(user.KeycloakSubject))
+            .Select(user => new { Subject = user.KeycloakSubject, user.Email })
+            .ToListAsync(cancellationToken);
+
+        return copies.ToDictionary(copy => copy.Subject, copy => copy.Email);
+    }
+
+    // Lit les profils Keycloak dont les CGU ont été acceptées avant cette date.
+    public async Task<Dictionary<Guid, Guid>> FindKeycloakProfilesCreatedBeforeAsync(DateTime createdBefore, CancellationToken cancellationToken = default)
+    {
+        var profiles = await databaseContext.Users.AsNoTracking()
+            .Where(user => user.TermsAcceptedAt != null && user.TermsAcceptedAt < createdBefore)
+            .Select(user => new { Subject = user.KeycloakSubject, user.Id })
+            .ToListAsync(cancellationToken);
+
+        return profiles.ToDictionary(profile => profile.Subject, profile => profile.Id);
     }
 
     // Cherche un compte par son identifiant. Renvoie null s'il n'existe plus.
@@ -78,38 +100,21 @@ public class UserAccountRepository : IUserAccountRepository
         await databaseContext.SaveChangesAsync(cancellationToken);
     }
 
-    // Prépare l'ajout du nouvel utilisateur et de ses catégories : l'unité de travail les enregistre avec le reste, ou rien
-    // (MPD §3). Si une autre inscription vient de prendre la même adresse, l'unicité de l'adresse refuse l'enregistrement.
+    // Prépare l'ajout du nouveau profil et de ses catégories : l'unité de travail les enregistre avec le reste, ou rien (MPD §3).
+    // Si une autre requête vient de créer le profil du même compte Keycloak, l'unicité de sujet_keycloak refuse l'enregistrement.
     public void PrepareNewAccount(User newAccount, List<Category> categories)
     {
         databaseContext.Users.Add(newAccount);
         databaseContext.Categories.AddRange(categories);
     }
 
-    // Prépare l'effacement des liens de confirmation d'un compte. EF Core suit ces liens : si l'un d'eux vient de servir à
-    // confirmer le compte, l'enregistrement échoue.
-    public async Task PrepareConfirmationLinksRemovalAsync(Guid accountId, CancellationToken cancellationToken = default)
-    {
-        var oldTokens = await databaseContext.EmailTokens
-            .Where(token =>
-                token.UserId == accountId
-                && token.Type == EmailTokenType.SignupConfirmation)
-            .ToListAsync(cancellationToken);
-
-        databaseContext.EmailTokens.RemoveRange(oldTokens);
-    }
-
-    // Prépare l'effacement des liens de récupération, de déblocage et de désactivation de la double authentification du compte :
-    // ils sont partis vers l'ancienne adresse (SS §2).
+    // Prépare l'effacement des liens du support qui désactivent la double authentification du compte : ils sont partis vers
+    // l'ancienne adresse (SS §2).
     // EF Core suit ces liens : si l'un d'eux vient de servir ou d'être remplacé, l'enregistrement échoue et le passage recommence.
     public async Task PrepareOldAddressLinksRemovalAsync(Guid accountId, CancellationToken cancellationToken = default)
     {
         var links = await databaseContext.EmailTokens
-            .Where(token =>
-                token.UserId == accountId
-                && (token.Type == EmailTokenType.PasswordRecovery
-                    || token.Type == EmailTokenType.AccountUnlock
-                    || token.Type == EmailTokenType.TwoFactorDeactivation))
+            .Where(token => token.UserId == accountId && token.Type == EmailTokenType.TwoFactorDeactivation)
             .ToListAsync(cancellationToken);
 
         databaseContext.EmailTokens.RemoveRange(links);
@@ -117,28 +122,10 @@ public class UserAccountRepository : IUserAccountRepository
 
     // Le compte sera écrit même si rien n'y a changé : cette écriture contrôle en base la version de la ligne,
     // et elle échoue si une autre requête a changé le compte depuis sa lecture. EF Core n'écrit une ligne que si une colonne
-    // a changé : le compteur d'essais est donc réécrit avec sa propre valeur.
+    // a changé : le canal des alertes est donc réécrit avec sa propre valeur.
     public void PrepareUnchangedCheck(User account)
     {
-        databaseContext.Entry(account).Property(nameof(User.FailedLoginAttemptCount)).IsModified = true;
-    }
-
-    // Efface les comptes non confirmés qui n'ont plus aucun lien valable, et renvoie leur nombre. Un compte dont le lien attend
-    // encore dans la file d'e-mails reste : il n'a pas encore reçu son lien. Après le dernier essai raté de cet e-mail, le compte
-    // part au passage suivant. Leurs catégories, leurs jetons et leurs demandes d'e-mail partent avec eux (ON DELETE CASCADE).
-    public async Task<int> DeleteExpiredUnconfirmedAccountsAsync(DateTime now, CancellationToken cancellationToken = default)
-    {
-        return await databaseContext.Users
-            .Where(user =>
-                !user.IsEmailConfirmed
-                && !databaseContext.EmailTokens.Any(token =>
-                    token.UserId == user.Id
-                    && token.Type == EmailTokenType.SignupConfirmation
-                    && token.ExpiresAt > now)
-                && !databaseContext.EmailRequests.Any(request =>
-                    request.UserId == user.Id
-                    && request.Type == EmailRequestType.SignupConfirmationLink))
-            .ExecuteDeleteAsync(cancellationToken);
+        databaseContext.Entry(account).Property(nameof(User.NotificationChannel)).IsModified = true;
     }
 
     // Prépare l'effacement de tous les liens du compte. EF Core les suit : si l'un d'eux vient de servir ou d'être remplacé,
@@ -161,29 +148,6 @@ public class UserAccountRepository : IUserAccountRepository
             .OrderBy(user => user.DeletionRequestedAt)
             .ThenBy(user => user.Id)
             .Select(user => user.Id)
-            .ToListAsync(cancellationToken);
-    }
-
-    // Lit seulement les identifiants : chaque compte est ensuite relu et rechiffré dans son propre passage.
-    public async Task<List<Guid>> FindAccountsWithOtherTotpKeyAsync(
-        string currentKeyPrefix,
-        Guid? afterUserId,
-        int count,
-        CancellationToken cancellationToken = default)
-    {
-        var users = databaseContext.Users
-            .AsNoTracking()
-            .Where(user => user.EncryptedTotpSecret != null && !user.EncryptedTotpSecret.StartsWith(currentKeyPrefix));
-
-        if (afterUserId is Guid lastUserId)
-        {
-            users = users.Where(user => user.Id.CompareTo(lastUserId) > 0);
-        }
-
-        return await users
-            .OrderBy(user => user.Id)
-            .Select(user => user.Id)
-            .Take(count)
             .ToListAsync(cancellationToken);
     }
 

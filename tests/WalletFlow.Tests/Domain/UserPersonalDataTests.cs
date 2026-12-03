@@ -11,9 +11,9 @@ public class UserPersonalDataTests
         return new User
         {
             Email = "ancienne@exemple.test",
-            PasswordHash = "empreinte-de-test",
             LastName = "Ancien",
-            FirstName = "Prénom"
+            FirstName = "Prénom",
+            KeycloakSubject = Guid.NewGuid()
         };
     }
 

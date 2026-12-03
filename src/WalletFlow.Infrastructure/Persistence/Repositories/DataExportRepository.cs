@@ -41,7 +41,8 @@ public class DataExportRepository : IDataExportRepository
     {
         var profile = await databaseContext.Users.AsNoTracking()
             .Where(user => user.Id == userId)
-            .Select(user => new ExportedProfile(user.Email, user.LastName, user.FirstName, user.IsTwoFactorEnabled, user.NotificationChannel))
+            // La double authentification est chez Keycloak : DataExportService remplace ce faux par l'état qu'il y lit.
+            .Select(user => new ExportedProfile(user.Email, user.LastName, user.FirstName, false, user.NotificationChannel))
             .SingleOrDefaultAsync(cancellationToken);
 
         if (profile == null)

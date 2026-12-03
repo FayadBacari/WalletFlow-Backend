@@ -92,21 +92,17 @@ public class AdministrationRepository : IAdministrationRepository
         databaseContext.SupportResponses.Add(response);
     }
 
-    // Compte les comptes dans le même ordre que l'état d'un compte (voir AccountStateRules) : une demande de suppression passe
-    // avant tout, puis l'adresse non confirmée, puis le blocage en cours. Les quatre nombres viennent d'une seule requête, donc
-    // du même instant de la base : un compte qui change d'état pendant la lecture est compté une fois, dans un seul état.
-    public async Task<AdministrationStatistics> CountStatisticsAsync(DateTime now, CancellationToken cancellationToken = default)
+    // Compte les profils comme l'état d'un compte (voir AccountStateRules) : une demande de suppression les met à part. Les deux
+    // nombres viennent d'une seule requête, donc du même instant de la base : un profil qui change d'état pendant la lecture est
+    // compté une fois, dans un seul état. Le blocage est chez Keycloak.
+    public async Task<AdministrationStatistics> CountStatisticsAsync(CancellationToken cancellationToken = default)
     {
         var accounts = await databaseContext.Users.AsNoTracking()
             .GroupBy(user => 1)
             .Select(all => new
             {
                 BeingDeleted = all.Count(user => user.DeletionRequestedAt != null),
-                NotConfirmed = all.Count(user => user.DeletionRequestedAt == null && !user.IsEmailConfirmed),
-                Locked = all.Count(user =>
-                    user.DeletionRequestedAt == null && user.IsEmailConfirmed && user.LockoutEndsAt != null && user.LockoutEndsAt > now),
-                Active = all.Count(user =>
-                    user.DeletionRequestedAt == null && user.IsEmailConfirmed && (user.LockoutEndsAt == null || user.LockoutEndsAt <= now))
+                Active = all.Count(user => user.DeletionRequestedAt == null)
             })
             .SingleOrDefaultAsync(cancellationToken);
         var activeConnections = await databaseContext.BankConnections.AsNoTracking()
@@ -122,9 +118,7 @@ public class AdministrationRepository : IAdministrationRepository
         }
 
         return new AdministrationStatistics(
-            accounts?.NotConfirmed ?? 0,
             accounts?.Active ?? 0,
-            accounts?.Locked ?? 0,
             accounts?.BeingDeleted ?? 0,
             activeConnections,
             CountRequests(SupportRequestStatus.Sent),

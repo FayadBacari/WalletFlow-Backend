@@ -8,22 +8,19 @@ namespace WalletFlow.Tests.Domain;
 // Vérifie que les nouvelles entités ont les valeurs par défaut du dictionnaire de données.
 public class NewEntityDefaultsTests
 {
-    // DD §3 : rôle utilisateur, e-mail non confirmé, double authentification désactivée,
-    // alertes par e-mail, compteurs à zéro, ni blocage ni demande de suppression.
+    // DD §3 : rôle utilisateur, alertes par e-mail, ni nom, ni demande de suppression, ni alerte de code de secours. La double
+    // authentification et le blocage sont chez Keycloak.
     [Fact]
     public void NewUserStartsWithTheDefaultValuesOfTheDataDictionary()
     {
         var user = new User();
 
         Assert.Equal(UserRole.User, user.Role);
-        Assert.False(user.IsEmailConfirmed);
-        Assert.False(user.IsTwoFactorEnabled);
-        Assert.Null(user.EncryptedTotpSecret);
         Assert.Equal(NotificationChannel.Email, user.NotificationChannel);
-        Assert.Equal(0, user.FailedLoginAttemptCount);
-        Assert.Equal(0, user.LockoutCount);
-        Assert.Null(user.LockoutEndsAt);
+        Assert.Null(user.LastName);
+        Assert.Null(user.FirstName);
         Assert.Null(user.DeletionRequestedAt);
+        Assert.Null(user.LastBackupCodeAlertAt);
     }
 
     // SS §4 : chaque identifiant est un UUID aléatoire, jamais vide et jamais réutilisé.

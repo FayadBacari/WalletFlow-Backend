@@ -1,6 +1,6 @@
 using System.Net;
 using WalletFlow.Api.Configuration;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
+using WalletFlow.Tests.EndToEnd;
 
 namespace WalletFlow.Tests.Api;
 
@@ -16,10 +16,12 @@ public class GlobalRateLimitTests
         return RateLimitingConfiguration.FindCounterKey(IPAddress.Parse(address));
     }
 
-    // Crée un client qui envoie un cookie de session inventé depuis cette adresse, comme un robot.
+    // Crée un client qui envoie un jeton inventé, signé par une clé que Keycloak n'a pas, depuis cette adresse, comme un robot.
     private static HttpClient CreateRobot(ApiFactoryWithFakes api, string address)
     {
-        var robot = CreateClientWithManualCookies(api, SessionCookiesConfiguration.SessionCookieName + "=jeton-de-session-invente");
+        var robot = api.CreateClient();
+        robot.DefaultRequestHeaders.Authorization = KeycloakTestTokens.AsHeader(
+            KeycloakTestTokens.Create(Guid.NewGuid(), "robot@exemple.test", key: KeycloakTestTokens.UnknownKey));
         robot.DefaultRequestHeaders.Add(VisitorAddressStartupFilter.VisitorAddressHeader, address);
 
         return robot;
@@ -39,8 +41,8 @@ public class GlobalRateLimitTests
         Assert.Equal("adresse-inconnue", RateLimitingConfiguration.FindCounterKey(null));
     }
 
-    // La 601e requête de la minute d'une même adresse reçoit « trop de requêtes », sur n'importe quelle route : le cookie
-    // inventé n'est même plus cherché en base. Une autre adresse passe encore.
+    // La 601e requête de la minute d'une même adresse reçoit « trop de requêtes », sur n'importe quelle route : le jeton
+    // inventé n'est même plus vérifié. Une autre adresse passe encore.
     [Fact]
     public async Task SixHundredFirstRequestOfTheMinuteFromOneAddressIsRefused()
     {
@@ -53,10 +55,9 @@ public class GlobalRateLimitTests
             Assert.Equal(HttpStatusCode.Unauthorized, (await robot.GetAsync(ProtectedRoute)).StatusCode);
         }
 
-        var refused = await robot.GetAsync(LoginEndpoint);
+        var refused = await robot.GetAsync("/api/support-requests/visitor");
 
         await TooManyRequestsAssertions.AssertTooManyRequestsWithinAsync(refused, TimeSpan.FromMinutes(1));
-        Assert.Equal(600, api.SessionRepository.SessionSearchCount);
         Assert.Equal(HttpStatusCode.Unauthorized, (await visitor.GetAsync(ProtectedRoute)).StatusCode);
     }
 

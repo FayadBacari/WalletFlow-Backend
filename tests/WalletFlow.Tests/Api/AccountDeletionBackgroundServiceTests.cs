@@ -2,10 +2,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using WalletFlow.Api.BackgroundTasks;
+using WalletFlow.Application.AccountDeletion;
 using WalletFlow.Domain.AccountsAndCategories;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Fakes;
-using static WalletFlow.Tests.Api.LoginRequestTestValues;
+using static WalletFlow.Tests.Api.ApiTestValues;
+using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 
 namespace WalletFlow.Tests.Api;
 
@@ -36,11 +38,12 @@ public class AccountDeletionBackgroundServiceTests
         return loggerProvider.Messages.Where(message => message.StartsWith(LogLevel.Error + " : ", StringComparison.Ordinal)).ToList();
     }
 
-    // Ajoute un compte dont la suppression est demandée depuis ce nombre de jours.
+    // Ajoute un compte dont la suppression est demandée depuis ce nombre de jours, plus la minute de marge que Keycloak demande
+    // avant l'effacement (voir AccountErasureService.KeycloakMargin) : à 30 jours, il est tout juste dû.
     private static async Task<User> AddDeletedAccountAsync(ApiFactoryWithFakes api, string email, int daysAgo)
     {
-        var account = await AddAccountAsync(api, email);
-        account.RequestDeletion(api.Clock.GetUtcNow().UtcDateTime.AddDays(-daysAgo));
+        var account = LogInWithToken(api, email).Account;
+        account.RequestDeletion(api.Clock.GetUtcNow().UtcDateTime.AddDays(-daysAgo) - AccountErasureService.KeycloakMargin);
 
         return account;
     }
@@ -66,7 +69,7 @@ public class AccountDeletionBackgroundServiceTests
     public async Task ShutdownStopsThePassBeforeTouchingAnyAccount()
     {
         using var api = new ApiFactoryWithFakes();
-        var due = await AddAccountAsync(api, "a-effacer@exemple.test");
+        var due = LogInWithToken(api, "a-effacer@exemple.test").Account;
         due.RequestDeletion(api.Clock.GetUtcNow().UtcDateTime.AddDays(-30));
         AddConnection(api, due.Id, "session-a-effacer");
 
@@ -80,20 +83,21 @@ public class AccountDeletionBackgroundServiceTests
         Assert.Empty(ReadErrors(loggerProvider));
     }
 
-    // Un passage efface le compte demandé il y a 30 jours, après avoir révoqué sa banque, et envoie l'e-mail d'effacement. Il
-    // révoque la banque d'un compte encore dans ses 30 jours, sans l'effacer, et laisse les autres comptes tranquilles.
+    // Un passage efface le compte demandé il y a 30 jours et une minute, après avoir révoqué sa banque, et envoie l'e-mail
+    // d'effacement. Il révoque la banque d'un compte encore dans ses 30 jours, sans l'effacer, et laisse les autres comptes
+    // tranquilles.
     [Fact]
     public async Task PassRevokesLateBanksThenErasesDueAccounts()
     {
         using var api = new ApiFactoryWithFakes();
         var now = api.Clock.GetUtcNow().UtcDateTime;
-        var due = await AddAccountAsync(api, "a-effacer@exemple.test");
-        due.RequestDeletion(now.AddDays(-30));
+        var due = LogInWithToken(api, "a-effacer@exemple.test").Account;
+        due.RequestDeletion(now.AddDays(-30) - AccountErasureService.KeycloakMargin);
         var dueConnection = AddConnection(api, due.Id, "session-a-effacer");
-        var waiting = await AddAccountAsync(api, "en-attente@exemple.test");
+        var waiting = LogInWithToken(api, "en-attente@exemple.test").Account;
         waiting.RequestDeletion(now.AddDays(-5));
         var waitingConnection = AddConnection(api, waiting.Id, "session-en-attente");
-        var active = await AddAccountAsync(api, "actif@exemple.test");
+        var active = LogInWithToken(api, "actif@exemple.test").Account;
         var activeConnection = AddConnection(api, active.Id, "session-active");
 
         await CreateTask(api).RunPassAsync();
@@ -105,7 +109,7 @@ public class AccountDeletionBackgroundServiceTests
         Assert.Equal(
             (BankConnectionStatus.Expired, BankConnectionStatus.Expired, BankConnectionStatus.Active),
             (dueConnection.Status, waitingConnection.Status, activeConnection.Status));
-        await RecoveryRequestTestValues.WaitUntilAsync(() => api.EmailSender.CountSentEmailsTo("a-effacer@exemple.test") == 1);
+        await ApiTestValues.WaitUntilAsync(() => api.EmailSender.CountSentEmailsTo("a-effacer@exemple.test") == 1);
         Assert.Equal("Ton compte WalletFlow est effacé", api.EmailSender.FindLastSentEmailTo("a-effacer@exemple.test").Subject);
     }
 
@@ -114,7 +118,7 @@ public class AccountDeletionBackgroundServiceTests
     public async Task ProviderStillDownDoesNotStopTheErasure()
     {
         using var api = new ApiFactoryWithFakes();
-        var due = await AddAccountAsync(api, "a-effacer@exemple.test");
+        var due = LogInWithToken(api, "a-effacer@exemple.test").Account;
         due.RequestDeletion(api.Clock.GetUtcNow().UtcDateTime.AddDays(-31));
         AddConnection(api, due.Id, "session-a-effacer");
         api.BankProvider.RevocationFails = true;
@@ -123,7 +127,7 @@ public class AccountDeletionBackgroundServiceTests
 
         Assert.DoesNotContain(due, api.AccountRepository.SavedUsers);
         Assert.Empty(api.BankProvider.RevokedSessions);
-        await RecoveryRequestTestValues.WaitUntilAsync(() => api.EmailSender.CountSentEmailsTo("a-effacer@exemple.test") == 1);
+        await ApiTestValues.WaitUntilAsync(() => api.EmailSender.CountSentEmailsTo("a-effacer@exemple.test") == 1);
         Assert.Equal("Ton compte WalletFlow est effacé", api.EmailSender.FindLastSentEmailTo("a-effacer@exemple.test").Subject);
     }
 
@@ -265,7 +269,7 @@ public class AccountDeletionBackgroundServiceTests
         await task.StartAsync(CancellationToken.None);
         try
         {
-            await RecoveryRequestTestValues.WaitUntilAsync(() => !api.AccountRepository.SavedUsers.Contains(due));
+            await ApiTestValues.WaitUntilAsync(() => !api.AccountRepository.SavedUsers.Contains(due));
         }
         finally
         {
