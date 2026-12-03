@@ -69,8 +69,8 @@ DECLARE
     compte_bancaire uuid;
     suggestion_acceptee uuid;
 BEGIN
-    INSERT INTO utilisateur (email_utilisateur, mot_de_passe_hash, prenom_utilisateur)
-    VALUES ('sauvegarde@exemple.test', 'empreinte-de-test', 'Élodie')
+    INSERT INTO utilisateur (email_utilisateur, sujet_keycloak, prenom_utilisateur)
+    VALUES ('sauvegarde@exemple.test', gen_random_uuid(), 'Élodie')
     RETURNING id_utilisateur INTO compte;
 
     INSERT INTO categorie (nom_categorie, est_categorie_autres, id_utilisateur)
