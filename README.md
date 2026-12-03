@@ -109,7 +109,7 @@ Les scripts de `database/backup` font une sauvegarde chiffrée de la base, et la
 openssl req -x509 -newkey rsa:4096 -days 3650 -subj "/CN=Sauvegardes WalletFlow" -keyout cle-privee-des-sauvegardes.pem -out certificat-des-sauvegardes.pem
 ```
 
-Seul `certificat-des-sauvegardes.pem` va sur le serveur. Garder `cle-privee-des-sauvegardes.pem` et sa phrase secrète en lieu sûr, à part des sauvegardes. Les comptes, leurs mots de passe et leur double authentification sont chez Keycloak, qui a ses propres sauvegardes.
+Seul `certificat-des-sauvegardes.pem` va sur le serveur. Garder `cle-privee-des-sauvegardes.pem` et sa phrase secrète en lieu sûr, à part des sauvegardes. Les comptes, leurs mots de passe et leur double authentification sont chez Keycloak, dans sa propre base, que ces scripts ne sauvegardent pas.
 
 **2. Sauvegarder**, une fois par jour (par exemple avec cron ou un minuteur systemd). Le script écrit `walletflow-YYYYMMDD-HHMMSS.dump.cms` et efface les sauvegardes de plus de `BACKUP_KEEP_DAYS` jours (30 par défaut) :
 
