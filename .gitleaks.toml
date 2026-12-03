@@ -1,7 +1,9 @@
 # Règles de gitleaks pour WalletFlow (SS §10) : toutes les règles par défaut. Seules ces valeurs d'exemple, publiques,
 # sont acceptées : les mots de passe inventés des tests et des requêtes de démonstration (dont celui du faux Keycloak des
 # tests, « Mot-De-Passe-Keycloak-1 »), la fin de l'empreinte SHA-1 de
-# « Mot-De-Passe-Divulgue-7 » (tests de Pwned Passwords), et le secret d'exemple de la RFC 6238.
+# « Mot-De-Passe-Divulgue-7 » (tests de Pwned Passwords), le secret d'exemple de la RFC 6238, et le port et le nom de la
+# base de Keycloak dans l'adresse de compose.yaml (« jdbc:postgresql://keycloak-db:5432/keycloak » : « key » de « keycloak »
+# fait prendre « 5432/keycloak » pour une clé).
 # Une exception se donne valeur par valeur, jamais pour un dossier entier : un vrai secret écrit dans un test serait trouvé.
 title = "Règles de gitleaks pour WalletFlow"
 
@@ -19,4 +21,5 @@ regexes = [
     '''^Mot-De-Passe-Keycloak-\d$''',
     '''^039CB538F3901755162C22BDF50A7DE8BA7$''',
     '''^GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ$''',
+    '''^5432/keycloak$''',
 ]
