@@ -1,0 +1,329 @@
+{
+  "realm": "walletflow",
+  "displayName": "WalletFlow",
+  "enabled": true,
+  "sslRequired": "external",
+
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "resetPasswordAllowed": true,
+  "rememberMe": false,
+  "verifyEmail": true,
+
+  "passwordPolicy": "length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername and notEmail and regexPattern([^\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Cn}\\p{Zl}\\p{Zp}\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}\\x{2800}\\x{FFFD}]{12,128}) and maxAuthAge(0) and passwordBlacklist(ncsc-100k.txt)",
+
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "maxTemporaryLockouts": 0,
+  "bruteForceStrategy": "LINEAR",
+  "failureFactor": 5,
+  "waitIncrementSeconds": 900,
+  "maxFailureWaitSeconds": 86400,
+  "maxDeltaTimeSeconds": 31536000,
+  "quickLoginCheckMilliSeconds": 0,
+  "minimumQuickLoginWaitSeconds": 0,
+  "maxSecondaryAuthFailures": 0,
+
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "otpPolicyCodeReusable": false,
+
+  "webAuthnPolicyPasswordlessPasskeysEnabled": true,
+  "webAuthnPolicyPasswordlessRpEntityName": "WalletFlow",
+  "webAuthnPolicyPasswordlessResidentKey": "Yes",
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
+
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 43200,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "actionTokenGeneratedByUserLifespan": 300,
+  "attributes": {
+    "actionTokenGeneratedByUserLifespan.reset-credentials": "1800",
+    "actionTokenGeneratedByUserLifespan.verify-email": "86400",
+    "actionTokenGeneratedByUserLifespan.update-email": "86400",
+    "adminEventsExpiration": "31536000"
+  },
+
+  "internationalizationEnabled": true,
+  "supportedLocales": ["fr"],
+  "defaultLocale": "fr",
+  "loginTheme": "walletflow",
+  "emailTheme": "walletflow",
+
+  "smtpServer": {
+    "host": "mailpit",
+    "port": "1025",
+    "from": "ne-pas-repondre@walletflow.localhost",
+    "fromDisplayName": "WalletFlow"
+  },
+
+  "eventsEnabled": true,
+  "eventsExpiration": 31536000,
+  "eventsListeners": ["jboss-logging", "email"],
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+
+  "roles": {
+    "realm": [
+      {
+        "name": "administrateur",
+        "description": "Administrateur de WalletFlow (GR Administrateur et administration)."
+      }
+    ]
+  },
+
+  "clients": [
+    {
+      "clientId": "walletflow-mobile",
+      "name": "WalletFlow",
+      "description": "Application mobile : client public, code d'autorisation avec PKCE S256, adresses de retour exactes.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "consentRequired": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["walletflow://auth/callback"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "walletflow://auth/logout",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "standard.token.exchange.enabled": "false",
+        "use.refresh.tokens": "true"
+      },
+      "defaultClientScopes": ["basic", "email", "roles", "acr"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "audience walletflow-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "walletflow-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "account",
+      "name": "${client_account}",
+      "description": "Gestion du compte de Keycloak : coupée. Déclarée ici pour que Keycloak ne crée pas la sienne, ni ses rôles (gérer son compte, le supprimer) donnés à chaque utilisateur.",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": []
+    },
+    {
+      "clientId": "account-console",
+      "name": "${client_account-console}",
+      "description": "Console du compte de Keycloak : coupée, l'utilisateur gère son compte depuis l'application.",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["/realms/walletflow/account/*"],
+      "baseUrl": "/realms/walletflow/account/",
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
+      "clientId": "admin-cli",
+      "name": "${client_admin-cli}",
+      "description": "Coupé dans ce realm : il acceptait un mot de passe envoyé tel quel, sans les pages de connexion. L'administration passe par le realm master.",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [],
+      "webOrigins": []
+    },
+    {
+      "clientId": "walletflow-serveur",
+      "name": "API WalletFlow",
+      "description": "L'API : comptes (sessions, effacement, blocage, double authentification) et vérification du seul mot de passe pour le lien du support. Secret créé à l'import.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "consentRequired": false,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": ["basic", "roles", "kc-admin-api"],
+      "optionalClientScopes": [],
+      "authenticationFlowBindingOverrides": { "direct_grant": "5f0c2b6e-8d1a-4c3e-9b7f-2a6d4e8c1f30" },
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "standard.token.exchange.enabled": "false",
+        "use.refresh.tokens": "true"
+      }
+    }
+  ],
+
+  "users": [
+    {
+      "username": "service-account-walletflow-serveur",
+      "enabled": true,
+      "serviceAccountClientId": "walletflow-serveur",
+      "clientRoles": { "realm-management": ["view-users", "manage-users", "view-events"] }
+    }
+  ],
+
+  "clientScopeMappings": {
+    "realm-management": [
+      { "client": "walletflow-serveur", "roles": ["view-users", "manage-users", "view-events"] }
+    ]
+  },
+
+  "scopeMappings": [
+    {
+      "client": "walletflow-mobile",
+      "roles": ["administrateur"]
+    }
+  ],
+
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":254},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":254}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ]
+  },
+
+  "requiredActions": [
+    { "alias": "VERIFY_EMAIL", "name": "Verify Email", "providerId": "VERIFY_EMAIL", "enabled": true, "defaultAction": false, "priority": 50, "config": {} },
+    { "alias": "UPDATE_PROFILE", "name": "Update Profile", "providerId": "UPDATE_PROFILE", "enabled": true, "defaultAction": false, "priority": 40, "config": {} },
+    { "alias": "CONFIGURE_TOTP", "name": "Configure OTP", "providerId": "CONFIGURE_TOTP", "enabled": true, "defaultAction": false, "priority": 54, "config": { "add-recovery-codes": "true", "max_auth_age": "0" } },
+    { "alias": "UPDATE_PASSWORD", "name": "Update Password", "providerId": "UPDATE_PASSWORD", "enabled": true, "defaultAction": false, "priority": 57, "config": { "max_auth_age": "0" } },
+    { "alias": "TERMS_AND_CONDITIONS", "name": "Terms and Conditions", "providerId": "TERMS_AND_CONDITIONS", "enabled": false, "defaultAction": false, "priority": 20, "config": {} },
+    { "alias": "delete_account", "name": "Delete Account", "providerId": "delete_account", "enabled": false, "defaultAction": false, "priority": 60, "config": {} },
+    { "alias": "delete_credential", "name": "Delete Credential", "providerId": "delete_credential", "enabled": true, "defaultAction": false, "priority": 110, "config": { "max_auth_age": "0" } },
+    { "alias": "update_user_locale", "name": "Update User Locale", "providerId": "update_user_locale", "enabled": true, "defaultAction": false, "priority": 1000, "config": {} },
+    { "alias": "UPDATE_EMAIL", "name": "Update Email", "providerId": "UPDATE_EMAIL", "enabled": true, "defaultAction": false, "priority": 70, "config": { "max_auth_age": "0", "verifyEmail": "true" } },
+    { "alias": "CONFIGURE_RECOVERY_AUTHN_CODES", "name": "Recovery Authentication Codes", "providerId": "CONFIGURE_RECOVERY_AUTHN_CODES", "enabled": true, "defaultAction": false, "priority": 130, "config": { "max_auth_age": "0" } },
+    { "alias": "webauthn-register", "name": "Webauthn Register", "providerId": "webauthn-register", "enabled": false, "defaultAction": false, "priority": 80, "config": {} },
+    { "alias": "webauthn-register-passwordless", "name": "Webauthn Register Passwordless", "providerId": "webauthn-register-passwordless", "enabled": true, "defaultAction": false, "priority": 81, "config": { "max_auth_age": "0" } },
+    { "alias": "VERIFY_PROFILE", "name": "Verify Profile", "providerId": "VERIFY_PROFILE", "enabled": true, "defaultAction": false, "priority": 100, "config": {} },
+    { "alias": "idp_link", "name": "Linking Identity Provider", "providerId": "idp_link", "enabled": false, "defaultAction": false, "priority": 120, "config": {} }
+  ],
+
+  "authenticatorConfig": [
+    {
+      "alias": "walletflow-sans-passkey",
+      "config": { "credentials": "webauthn-passwordless", "included": "false" }
+    },
+    {
+      "alias": "walletflow-reconnexion-apres-recuperation",
+      "config": { "force-login": "true" }
+    }
+  ],
+
+  "authenticationFlows": [
+    {
+      "alias": "walletflow-navigateur",
+      "description": "Connexion : session déjà ouverte, ou formulaire (mot de passe ou passkey) puis code si la double authentification est activée.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "auth-cookie", "authenticatorFlow": false, "requirement": "ALTERNATIVE", "priority": 10, "userSetupAllowed": false },
+        { "flowAlias": "walletflow-navigateur-formulaires", "authenticatorFlow": true, "requirement": "ALTERNATIVE", "priority": 20, "userSetupAllowed": false }
+      ]
+    },
+    {
+      "alias": "walletflow-navigateur-formulaires",
+      "description": "Adresse et mot de passe, ou passkey, puis la double authentification.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "auth-username-password-form", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false },
+        { "flowAlias": "walletflow-double-authentification", "authenticatorFlow": true, "requirement": "CONDITIONAL", "priority": 20, "userSetupAllowed": false }
+      ]
+    },
+    {
+      "alias": "walletflow-double-authentification",
+      "description": "Code de l'application ou de secours, si l'utilisateur a une application d'authentification et n'est pas entré par passkey (D6). Code de secours en sous-flux : la condition « configuré » ignore les sous-flux, donc les codes restés seuls ne demandent rien.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "conditional-user-configured", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false },
+        { "authenticator": "conditional-credential", "authenticatorConfig": "walletflow-sans-passkey", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false },
+        { "authenticator": "auth-otp-form", "authenticatorFlow": false, "requirement": "ALTERNATIVE", "priority": 30, "userSetupAllowed": false },
+        { "flowAlias": "walletflow-code-de-secours", "authenticatorFlow": true, "requirement": "ALTERNATIVE", "priority": 40, "userSetupAllowed": false }
+      ]
+    },
+    {
+      "alias": "walletflow-code-de-secours",
+      "description": "Code de secours, à la place du code de l'application.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "auth-recovery-authn-code-form", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false }
+      ]
+    },
+    {
+      "alias": "walletflow-recuperation",
+      "description": "Mot de passe oublié : lien par e-mail, nouveau mot de passe, puis nouvelle connexion avec la double authentification, qui reste en place.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "reset-credentials-choose-user", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false },
+        { "authenticator": "reset-credential-email", "authenticatorConfig": "walletflow-reconnexion-apres-recuperation", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false },
+        { "authenticator": "reset-password", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 30, "userSetupAllowed": false }
+      ]
+    },
+    {
+      "id": "5f0c2b6e-8d1a-4c3e-9b7f-2a6d4e8c1f30",
+      "alias": "walletflow-verification-mot-de-passe",
+      "description": "Lien du support : vérifie seulement l'adresse et le mot de passe, sans code, pour le client walletflow-serveur. Le blocage compte chaque échec.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "direct-grant-validate-username", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false },
+        { "authenticator": "direct-grant-validate-password", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false }
+      ]
+    }
+  ],
+  "browserFlow": "walletflow-navigateur",
+  "resetCredentialsFlow": "walletflow-recuperation"
+}

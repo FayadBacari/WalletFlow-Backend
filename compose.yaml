@@ -3,9 +3,19 @@
 # /tmp/courriels du conteneur (docker compose exec walletflow-backend ls /tmp/courriels), la banque répond 503 tant qu'Enable Banking n'est pas configuré, et Docker sonde l'API par son
 # port de santé, qui n'est pas publié.
 #
+# Le service d'identité tourne à côté : Keycloak (http://localhost:8180), avec sa propre base, et Mailpit, qui garde les
+# e-mails de Keycloak au lieu de les envoyer (http://localhost:8025). Au premier démarrage, Keycloak crée le realm walletflow
+# à partir de keycloak/realm/realm-walletflow.json, puis ne le relit plus : pour repartir du fichier, supprime sa base seule
+# (docker compose rm -sf keycloak keycloak-db, puis docker volume rm du volume …_keycloak-db). Le thème
+# keycloak/themes/walletflow est lu à chaque page.
+# Pour ce service seul : docker compose up -d keycloak (sa base et Mailpit démarrent avec lui).
+#
 # Les secrets viennent des variables d'environnement, ou d'un fichier .env ignoré par Git, jamais de ce fichier (SS §7) :
 #   POSTGRES_PASSWORD                  le compte administrateur de la base ;
-#   WALLETFLOW_APP_PASSWORD            le rôle walletflow_app, qu'utilise l'API.
+#   WALLETFLOW_APP_PASSWORD            le rôle walletflow_app, qu'utilise l'API ;
+#   KEYCLOAK_DB_PASSWORD               le compte de Keycloak dans sa base ;
+#   KEYCLOAK_ADMIN_PASSWORD            l'administrateur temporaire de Keycloak (identifiant admin, realm master), pour la
+#                                      console http://localhost:8180/admin/.
 #
 # Les routes de l'API ne répondent qu'en HTTPS (SS §7) : l'image sert HTTP, pour un proxy inverse qui assure le HTTPS. Sans proxy,
 # seuls les points de santé répondent ; pour travailler sur l'API, lance-la avec dotnet run, sur la base de ce fichier
@@ -46,5 +56,72 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
 
+  # Base de Keycloak, séparée de celle de WalletFlow : aucun des deux comptes ne voit les tables de l'autre. Port non publié.
+  keycloak-db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Donne KEYCLOAK_DB_PASSWORD}
+    volumes:
+      - keycloak-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "keycloak", "-d", "keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Keycloak en mode développement : HTTP, thème relu à chaque page. Son adresse publique reste http://localhost:8180, même
+  # quand un autre conteneur l'appelle par http://keycloak:8080 : l'émetteur des jetons ne change pas. Le port 9000 (santé)
+  # n'est pas publié.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    command: ["start-dev", "--import-realm"]
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Donne KEYCLOAK_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Donne KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      # Les heures des e-mails d'alerte sont celles de Paris, comme celles de l'API.
+      JAVA_OPTS_APPEND: -Duser.timezone=Europe/Paris
+      # Alertes de sécurité envoyées par Keycloak (GR Notifications, décision D7) : mot de passe changé, double
+      # authentification désactivée, compte bloqué. Les échecs de connexion n'envoient rien : sinon, n'importe qui
+      # pourrait remplir la boîte d'un utilisateur en se trompant de mot de passe.
+      KC_SPI_EVENTS_LISTENER__EMAIL__INCLUDE_EVENTS: update_password,remove_totp,user_disabled_by_temporary_lockout
+    ports:
+      - "127.0.0.1:8180:8080"
+    # Le dossier du realm est monté entier, pas le fichier seul : Docker garderait l'ancien fichier après une modification.
+    # La liste des mots de passe interdits (règle passwordBlacklist du realm, SS §2) va dans le dossier où Keycloak la cherche :
+    # les 100 000 mots de passe les plus utilisés publiés par le NCSC britannique (SecLists), mis en minuscules, sans doublon.
+    volumes:
+      - ./keycloak/realm:/opt/keycloak/data/import:ro
+      - ./keycloak/password-blacklists:/opt/keycloak/data/password-blacklists:ro
+      - ./keycloak/themes/walletflow:/opt/keycloak/themes/walletflow:ro
+    healthcheck:
+      # L'image n'a pas curl : la requête passe par une socket de bash.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # Capteur d'e-mails de développement : Keycloak lui envoie tout par SMTP (mailpit:1025, réseau interne seulement), et
+  # l'interface http://localhost:8025 les montre. Rien ne part vers l'extérieur.
+  mailpit:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports:
+      - "127.0.0.1:8025:8025"
+
 volumes:
   walletflow-db:
+  keycloak-db:

@@ -19,7 +19,8 @@ Les versions ci-dessous viennent des fichiers du projet. Les versions exactes de
 | Web                  | ASP.NET Core (contrôleurs)                                                    | 10.0                                       |
 | Accès aux données    | Entity Framework Core + Npgsql                                                | 10.0.3                                     |
 | Base de données      | PostgreSQL                                                                    | 13 ou plus (développé et testé sur la 18)  |
-| Identité             | Keycloak, jetons vérifiés par `Microsoft.AspNetCore.Authentication.JwtBearer` | 26.8 / 10.0.15                             |
+| Identité             | Keycloak, jetons vérifiés par `Microsoft.AspNetCore.Authentication.JwtBearer` | 26.8.2 / 10.0.15                           |
+| E-mails de Keycloak  | Mailpit, qui les garde en développement au lieu de les envoyer                | 1.34.1                                     |
 | E-mails              | SMTP avec MailKit (TLS 1.2 ou plus)                                           | 4.18.2                                     |
 | Données bancaires    | Enable Banking (information sur les comptes, DSP2)                            | API REST avec signatures RS256             |
 | Contrat de l'API     | OpenAPI (`Microsoft.AspNetCore.OpenApi`)                                      | 10.0.15, publié en développement seulement |
@@ -31,7 +32,7 @@ Les versions ci-dessous viennent des fichiers du projet. Les versions exactes de
 
 - **SDK .NET 10.0** (`dotnet --version` doit afficher 10.0.x).
 - **PostgreSQL 13 ou plus**, avec un compte administrateur et le client `psql`.
-- **Keycloak**, celui de `compose.yaml` en local : il inscrit, connecte et garde la double authentification.
+- **Keycloak**, celui de `compose.yaml` en local : il inscrit, connecte et garde la double authentification. Il demande **Docker** avec Docker Compose (Docker Desktop sur macOS), et son script de vérification **Python 3**.
 - **OpenSSL**, pour créer les clés des sauvegardes (déjà installé sur macOS et la plupart des distributions Linux).
 - Facultatif : une application **Enable Banking** de bac à sable (son identifiant et sa clé privée RSA), pour connecter des banques de test. Sans elle, les routes des banques répondent 503 en développement.
 
@@ -50,7 +51,17 @@ psql -d walletflow -c '\password walletflow_app'
 
 Une base créée plus tôt avec le script du MPD s'adopte une seule fois avec `PGDATABASE=walletflow database/migrate.sh --baseline`.
 
-**2. Ranger les secrets** dans les user-secrets de l'API. Ils ne vont jamais dans le code ni dans Git :
+**2. Démarrer Keycloak**, qui inscrit, connecte et garde la double authentification : l'API ne reconnaît que ses jetons. Il tourne dans Docker avec sa propre base, et Mailpit garde ses e-mails au lieu de les envoyer. Les secrets de `compose.yaml` viennent d'un fichier `.env` à la racine, ignoré par Git (la liste est en tête de `compose.yaml`) :
+
+```bash
+docker compose up -d keycloak
+```
+
+- Keycloak répond sur `http://localhost:8180`, et sa console d'administration sur `http://localhost:8180/admin/` (identifiant `admin`, mot de passe `KEYCLOAK_ADMIN_PASSWORD`). Les e-mails se lisent sur `http://localhost:8025`.
+- Au premier démarrage, Keycloak crée le realm `walletflow` à partir de `keycloak/realm/realm-walletflow.json`, puis ne relit plus ce fichier. Pour repartir du fichier, supprimer la base de Keycloak (et seulement elle) : `docker compose rm -sf keycloak keycloak-db`, puis `docker volume rm` du volume `…_keycloak-db` que liste `docker volume ls`, puis relancer.
+- Les pages de connexion et les e-mails viennent du thème `keycloak/themes/walletflow`, en français tutoyé, relu à chaque page.
+
+**3. Ranger les secrets** dans les user-secrets de l'API. Ils ne vont jamais dans le code ni dans Git :
 
 ```bash
 dotnet user-secrets set "ConnectionStrings:WalletFlowDatabase" "Host=localhost;Port=5432;Database=walletflow;Username=walletflow_app;Password=<le mot de passe choisi plus haut>" --project src/WalletFlow.Api
@@ -66,7 +77,7 @@ dotnet user-secrets set "EnableBanking:PrivateKeyPath" "<chemin absolu du fichie
 
 Les autres réglages de développement (`PublicWebsiteAddress`, `LocalEmailsFolder`, `AllowedHosts`) sont déjà dans `src/WalletFlow.Api/appsettings.Development.json`.
 
-**3. Démarrer l'API** en HTTPS :
+**4. Démarrer l'API** en HTTPS :
 
 ```bash
 dotnet dev-certs https --trust
@@ -81,7 +92,7 @@ dotnet run --project src/WalletFlow.Api --launch-profile https
 - L'API n'a ni session ni cookie : elle ne reconnaît que les jetons de Keycloak de l'application mobile, quand `Keycloak:Issuer` donne l'adresse du realm (`http://localhost:8180/realms/walletflow` pour le Keycloak local de `compose.yaml`). Seul un Keycloak de cette machine peut être en HTTP, et seulement en développement. `Keycloak:Audience` (`walletflow-api` par défaut) et `Keycloak:AllowedClients` (`walletflow-mobile` par défaut, plusieurs séparés par des virgules) se règlent aussi. Sans `Keycloak:Issuer`, tout jeton est refusé, seules les routes publiques répondent, et le journal technique le dit au démarrage. Le guide du frontend (§2) dit comment l'application s'en sert.
 - Pour effacer, débloquer et lire les comptes Keycloak, l'API utilise le client confidentiel `walletflow-serveur` du realm (`Keycloak:AdminClientId`, c'est la valeur par défaut). Keycloak crée son secret au hasard en important le realm : il se lit dans la console d'administration (`http://localhost:8180/admin`, realm `walletflow`, Clients → `walletflow-serveur` → Credentials), puis se range avec `dotnet user-secrets set "Keycloak:AdminClientSecret" "<secret>" --project src/WalletFlow.Api`. Remettre à zéro la base de Keycloak crée un nouveau secret. Sans lui, l'API démarre en développement, mais ce qui touche un compte Keycloak, création du profil comprise, répond 503 ; hors développement, elle refuse de démarrer. Son compte de service lit aussi les événements (`view-events`) : sans ce rôle, l'alerte des connexions par code de secours ne part pas, les blocages de Keycloak manquent aux statistiques, et le journal technique le dit. Un realm importé avant ce rôle le reçoit dans la console (Clients → `walletflow-serveur` → Service accounts roles), ou par un nouvel import.
 
-**4. Donner le rôle d'administrateur** (facultatif). Seul l'administrateur de PostgreSQL le peut, une fois le profil créé par l'application. Les routes d'administration demandent aussi que le compte ait activé la double authentification chez Keycloak. La fonction refuse une adresse que portent plusieurs profils : une adresse changée chez Keycloak se recopie au plus tard la nuit suivante.
+**5. Donner le rôle d'administrateur** (facultatif). Seul l'administrateur de PostgreSQL le peut, une fois le profil créé par l'application. Les routes d'administration demandent aussi que le compte ait activé la double authentification chez Keycloak. La fonction refuse une adresse que portent plusieurs profils : une adresse changée chez Keycloak se recopie au plus tard la nuit suivante.
 
 ```bash
 psql -d walletflow -c "SELECT fn_changer_role('<adresse e-mail du compte>', 'administrateur');"
@@ -161,6 +172,15 @@ dotnet test --no-build
 La CI construit aussi l'image Docker (`src/WalletFlow.Api/Dockerfile`) comme en production, vérifie qu'elle contient le fuseau horaire de Paris et qu'elle tourne avec un utilisateur sans droits, et la scanne avec Trivy (failles connues et secrets oubliés), comme l'image de Keycloak (exceptions datées et expliquées dans `.github/keycloak.trivyignore`). Elle démarre un Keycloak de test en HTTPS : celui de `compose.yaml`, avec `.github/keycloak-https.yaml` et un certificat signé par une autorité jetable. Puis elle démarre l'image en mode production avec des secrets jetables, en deux instances sur la même base, qui reconnaissent les jetons de ce Keycloak. Elle sonde `/health/live`, `/health/ready` et `/health/tasks` sur le port de santé de chacune (8081 et 8091), vérifie que ce port ne sert rien d'autre et que la sonde de l'image répond, puis que les deux instances partagent les limites de débit, liste les failles connues sans correctif, puis attaque l'API en marche avec OWASP ZAP, route par route, d'après sa description OpenAPI. ZAP utilise le jeton d'un administrateur jetable, créé dans ce Keycloak avec sa double authentification et connecté comme l'application (`.zap/compte-admin.py`). Ce jeton est renouvelé chaque minute pendant l'attaque, et les requêtes viennent d'adresses IP tirées au hasard. L'attaque ne commence qu'une fois la connexion vieille de plus de 5 minutes : ZAP atteint toutes les routes, sans pouvoir supprimer son compte ni retirer sa double authentification. Après l'attaque, la CI vérifie d'après les codes de réponse que ZAP a attaqué avec un jeton accepté, que la connexion a tenu sur les deux instances, qu'un rôle retiré en base est refusé par les deux, qu'aucune exception imprévue n'est arrivée, et que leurs journaux n'ont aucun message sur Kerberos (`libgssapi_krb5`). Le conteneur ne sert que du HTTP, sur le port 8080 : le HTTPS revient au proxy inverse placé devant lui.
 
 Chaque test nettoie les lignes qu'il écrit. Ses événements du journal de sécurité restent, rendus anonymes, car le rôle de l'application ne peut qu'ajouter des événements au journal.
+
+Le script `keycloak/tests/test-realm.py` attaque le Keycloak local comme un navigateur : adresses de retour truquées, PKCE absent, flux interdits, mots de passe faibles, liens rejoués, codes de double authentification, blocage et essais en parallèle, sessions, changement d'adresse, passkeys (avec une passkey simulée), forme Unicode des mots de passe, panne d'envoi des e-mails. Il relit les réglages du realm `walletflow` sans y toucher, et fait ses essais sur une copie jetable, `walletflow-essai`, aux durées de blocage et de session courtes, qu'il efface à la fin. Il ne demande que Python 3, Keycloak démarré (étape 2) et le mot de passe de l'administrateur :
+
+```bash
+set -a; . ./.env; set +a
+python3 keycloak/tests/test-realm.py --sans-smtp
+```
+
+`--sans-smtp` arrête Mailpit un moment pour vérifier ce que voit l'utilisateur quand un e-mail ne peut pas partir ; `--parties blocage double` ne lance que ces parties ; `--garder` garde le realm d'essai pour l'examiner dans la console. Les lignes « constat » décrivent un comportement de Keycloak sans le juger. Le passage complet dure environ trois minutes.
 
 
 ## Structure du dépôt et architecture (vue d'ensemble)
