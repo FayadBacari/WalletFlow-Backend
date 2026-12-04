@@ -21,7 +21,7 @@
 - Le compte n'est actif qu'après confirmation de l'adresse e-mail, par un lien envoyé à l'inscription.
 - Si l'e-mail de confirmation ne peut pas partir, l'application invite à le redemander plus tard avec « Mot de passe oublié ».
 - Tant que l'adresse n'est pas confirmée, le lien peut être renvoyé, au plus une fois toutes les 30 secondes, ou redemandé avec « Mot de passe oublié ».
-- Un compte non confirmé est effacé 24 heures après l'inscription.
+- Un compte non confirmé est effacé 25 heures après l'inscription, une heure après la fin de validité de son lien de confirmation.
 - Une inscription dont l'adresse est confirmée, mais dont le mot de passe n'a jamais été choisi, est effacée 7 jours après l'inscription.
 - Le mot de passe contient de 12 à 128 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial.
 - L'utilisateur peut ajouter une passkey à son compte, et la retirer.
