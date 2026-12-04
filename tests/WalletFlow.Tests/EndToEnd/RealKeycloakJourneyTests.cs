@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using WalletFlow.Api.Authentication;
 using WalletFlow.Application.AccountDeletion;
+using WalletFlow.Application.KeycloakProfiles;
 using WalletFlow.Domain.UsersAndSecurity;
 using WalletFlow.Tests.Infrastructure;
 using static WalletFlow.Tests.Api.ApiTestValues;
@@ -85,6 +86,59 @@ public class RealKeycloakJourneyTests
             await DeleteAccountAsync(newEmail);
             await DeleteQueuedEmailsToAsync(email);
             await DeleteQueuedEmailsToAsync(newEmail);
+        }
+    }
+
+    // Le retrait d'une passkey avec le vrai Keycloak (décisions du 4 décembre 2026) : la liste la donne avec son nom ; l'identifiant
+    // du mot de passe, envoyé à sa place, reçoit 404 et le mot de passe reste ; la passkey part, seule, le journal le note, et la
+    // connexion par mot de passe marche encore. Le client de l'API lit aussi la date d'activation de l'application
+    // d'authentification d'un autre compte, celle que l'administration compare à la connexion.
+    [Fact]
+    public async Task OnlyAPasskeyLeavesThroughARealKeycloak()
+    {
+        Assert.SkipUnless(RealKeycloakRealm.IsRequested, RealKeycloakRealm.SkipReason);
+        await using var realm = await RealKeycloakRealm.CreateAsync();
+        using var api = new ApiFactoryWithRealKeycloak(realm);
+        var client = api.CreateClient();
+        var email = CreateUniqueEmail("keycloak-reel-passkey");
+        var installation = Guid.NewGuid().ToString();
+
+        try
+        {
+            var subject = await realm.CreateUserAsync(email, Password, RealKeycloakRealm.ImportedPasskey("Passkey d'essai"));
+            var token = (await realm.LogInAsync(email, Password))["access_token"]!.GetValue<string>();
+            Assert.Equal(HttpStatusCode.OK, (await SendWithBodyAsync(client, HttpMethod.Post, ProfileEndpoint, token, installation, new { acceptsTerms = true, confirmsAdult = true })).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await SendWithInstallationAsync(client, HttpMethod.Put, DevicesEndpoint + installation, token)).StatusCode);
+
+            var listed = (await (await SendWithInstallationAsync(client, HttpMethod.Get, "/api/account/passkeys", token, installation)).Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray().ToList();
+            var passkey = Assert.Single(listed);
+            Assert.Equal("Passkey d'essai", passkey.GetProperty("label").GetString());
+            var passwordId = (await realm.ReadCredentialsAsync(subject)).Single(credential => credential.Type == "password").Id;
+
+            var refused = await SendWithInstallationAsync(client, HttpMethod.Delete, "/api/account/passkeys/" + passwordId, token, installation);
+            Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+            var removed = await SendWithInstallationAsync(client, HttpMethod.Delete, "/api/account/passkeys/" + passkey.GetProperty("id").GetGuid(), token, installation);
+            Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
+
+            Assert.Equal(["password"], (await realm.ReadCredentialsAsync(subject)).Select(credential => credential.Type).ToList());
+            await using (var databaseContext = LocalTestDatabase.CreateDatabaseContext())
+            {
+                var profileId = (await databaseContext.Users.AsNoTracking().SingleAsync(row => row.KeycloakSubject == subject)).Id;
+                Assert.Equal(1, await databaseContext.SecurityEvents.CountAsync(row => row.UserId == profileId && row.Type == SecurityEventType.PasskeyRemoval));
+            }
+
+            Assert.True((await realm.LogInAsync(email, Password)).ContainsKey("access_token"));
+
+            var withApp = await realm.CreateUserAsync(CreateUniqueEmail("keycloak-reel-application"), Password, RealKeycloakRealm.ImportedAuthenticatorApp());
+            var appAddedAt = (await realm.ReadCredentialsAsync(withApp)).Single(credential => credential.Type == "otp").CreatedAt;
+            using var scope = api.Services.CreateScope();
+            var state = await scope.ServiceProvider.GetRequiredService<IKeycloakAccounts>().FindAsync(withApp);
+            Assert.True(state!.IsTwoFactorEnabled);
+            Assert.Equal(appAddedAt, state.TwoFactorEnabledAt);
+        }
+        finally
+        {
+            await DeleteAccountAsync(email);
         }
     }
 

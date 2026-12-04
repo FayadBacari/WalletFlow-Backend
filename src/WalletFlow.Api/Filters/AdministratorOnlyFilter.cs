@@ -14,7 +14,9 @@ namespace WalletFlow.Api.Filters;
 // requête sans jeton valable est déjà refusée (401) par la règle commune à toutes les routes (voir Program.cs). Le rôle est relu
 // en base, et la double authentification chez Keycloak, à chaque requête. Un utilisateur qui n'est pas administrateur reçoit
 // « interdit » (403), et son essai est noté au journal comme un accès refusé (SS §11). Un administrateur sans double
-// authentification reçoit aussi 403, avec ce qu'il doit faire : ce n'est pas une tentative d'accès, rien n'est noté.
+// authentification reçoit aussi 403, avec ce qu'il doit faire : ce n'est pas une tentative d'accès, rien n'est noté. Un jeton né
+// d'une connexion plus ancienne que l'activation de la double authentification reçoit 401 avec la clé « reauthenticationRequired » :
+// l'application relance la connexion de Keycloak, qui demande alors le code.
 public class AdministratorOnlyFilter : IAsyncAuthorizationFilter
 {
     // Rang du filtre : après ProfileRequiredFilter et InstallationRequiredFilter, qui refusent un jeton sans profil ou sans
@@ -40,10 +42,16 @@ public class AdministratorOnlyFilter : IAsyncAuthorizationFilter
     public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
     {
         var userId = ProfileClaims.ReadUserId(context.HttpContext.User);
+        if (KeycloakTokenChecks.ReadAuthenticationTime(context.HttpContext.User) is not DateTime loginAt)
+        {
+            context.Result = KeycloakTokenChecks.CreateReauthenticationAnswer(context.HttpContext, problemDetailsFactory);
+            return;
+        }
+
         AdministratorAccess access;
         try
         {
-            access = await accessService.CheckAsync(userId, context.HttpContext.RequestAborted);
+            access = await accessService.CheckAsync(userId, loginAt, context.HttpContext.RequestAborted);
         }
         catch (KeycloakUnavailableException)
         {
@@ -54,6 +62,12 @@ public class AdministratorOnlyFilter : IAsyncAuthorizationFilter
 
         if (access == AdministratorAccess.Granted)
         {
+            return;
+        }
+
+        if (access == AdministratorAccess.LoginBeforeTwoFactor)
+        {
+            context.Result = KeycloakTokenChecks.CreateReauthenticationAnswer(context.HttpContext, problemDetailsFactory);
             return;
         }
 

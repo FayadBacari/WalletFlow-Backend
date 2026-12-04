@@ -24,6 +24,13 @@ public interface IKeycloakAccounts
     // Retire l'application d'authentification et les codes de secours du compte (GR Auth, lien du support).
     Task RemoveTwoFactorAsync(Guid keycloakSubject, CancellationToken cancellationToken = default);
 
+    // Donne les passkeys du compte, de la plus ancienne à la plus récente (GR Auth). Un compte qui n'existe plus n'en a aucune.
+    Task<List<KeycloakPasskey>> ListPasskeysAsync(Guid keycloakSubject, CancellationToken cancellationToken = default);
+
+    // Retire cette passkey du compte (GR Auth). Renvoie faux si le compte n'a pas, ou plus, de passkey avec cet identifiant : un
+    // autre moyen de connexion (mot de passe, application d'authentification, codes de secours) n'est jamais retiré par ici.
+    Task<bool> RemovePasskeyAsync(Guid keycloakSubject, Guid passkeyId, CancellationToken cancellationToken = default);
+
     // Vérifie le seul mot de passe du compte, sans code, par le flux réservé au client de l'API. Chaque échec compte pour le blocage
     // chez Keycloak ; la session ouverte par un succès est aussitôt refermée.
     Task<bool> IsPasswordRightAsync(string email, string password, CancellationToken cancellationToken = default);
@@ -61,6 +68,14 @@ public sealed class KeycloakListedAccount
     public required bool IsAwaitingPassword { get; init; }
 }
 
+// Une passkey d'un compte : son identifiant chez Keycloak, son nom, s'il en a un, et sa date d'ajout, en UTC.
+public sealed class KeycloakPasskey
+{
+    public required Guid Id { get; init; }
+    public required string? Label { get; init; }
+    public required DateTime CreatedAt { get; init; }
+}
+
 // Une connexion faite avec un code de secours : le compte et son moment, en UTC.
 public sealed class KeycloakRecoveryCodeLogin
 {
@@ -75,7 +90,13 @@ public sealed class KeycloakAccount
     public required string? Email { get; init; }
     public required bool IsEmailConfirmed { get; init; }
     public required bool IsLocked { get; init; }
+    // Vrai si le compte a l'application d'authentification : la connexion par mot de passe demande alors un code. Des codes de
+    // secours restés seuls ne font rien demander.
     public required bool IsTwoFactorEnabled { get; init; }
+
+    // La date d'ajout de l'application d'authentification, ou null si la double authentification n'est pas activée. Une
+    // connexion plus ancienne ne l'a pas forcément utilisée (GR Admin).
+    public required DateTime? TwoFactorEnabledAt { get; init; }
 
     // La date du mot de passe actuel, ou null si le compte n'en a pas encore choisi.
     public required DateTime? PasswordSetAt { get; init; }

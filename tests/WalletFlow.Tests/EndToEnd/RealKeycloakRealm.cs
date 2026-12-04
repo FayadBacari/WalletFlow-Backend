@@ -76,21 +76,82 @@ public sealed class RealKeycloakRealm : IAsyncDisposable
         return new RealKeycloakRealm(http, baseAddress, adminToken, name, issuer, secret["value"]!.GetValue<string>(), redirectUri);
     }
 
-    // Crée un compte à l'adresse confirmée, avec ce mot de passe, et rend son identifiant (sub).
-    public async Task<Guid> CreateUserAsync(string email, string password)
+    // Crée un compte à l'adresse confirmée, avec ce mot de passe et ces autres moyens de connexion importés, et rend son identifiant
+    // (sub).
+    public async Task<Guid> CreateUserAsync(string email, string password, params JsonObject[] importedCredentials)
     {
+        var credentials = new JsonArray(new JsonObject { ["type"] = "password", ["value"] = password, ["temporary"] = false });
+        foreach (var credential in importedCredentials)
+        {
+            credentials.Add(credential);
+        }
+
         var user = new JsonObject
         {
             ["username"] = email,
             ["email"] = email,
             ["enabled"] = true,
             ["emailVerified"] = true,
-            ["credentials"] = new JsonArray(new JsonObject { ["type"] = "password", ["value"] = password, ["temporary"] = false })
+            ["credentials"] = credentials
         };
         using var response = await SendAdminAsync(http, adminToken, HttpMethod.Post, AdminAddress("/users"), user);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
         return Guid.Parse(response.Headers.Location!.Segments[^1]);
+    }
+
+    // Une passkey à importer avec ce nom : une vraie ligne de Keycloak, de type webauthn-passwordless, que l'API voit et retire comme
+    // une autre, mais dont la clé publique est fausse : elle ne sert pas à se connecter.
+    public static JsonObject ImportedPasskey(string label)
+    {
+        var data = new JsonObject
+        {
+            ["aaguid"] = Guid.Empty.ToString(),
+            ["credentialId"] = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(16)),
+            ["credentialPublicKey"] = "pQECAyYgASFYIA==",
+            ["counter"] = 0,
+            ["attestationStatementFormat"] = "none",
+            ["transports"] = new JsonArray()
+        };
+
+        return new JsonObject
+        {
+            ["type"] = "webauthn-passwordless",
+            ["userLabel"] = label,
+            ["credentialData"] = data.ToJsonString(),
+            ["secretData"] = "{}"
+        };
+    }
+
+    // Une application d'authentification à importer, avec un secret jetable : la connexion par mot de passe demanderait alors son
+    // code.
+    public static JsonObject ImportedAuthenticatorApp()
+    {
+        return new JsonObject
+        {
+            ["type"] = "otp",
+            ["userLabel"] = "Application d'essai",
+            ["secretData"] = new JsonObject { ["value"] = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(20)) }.ToJsonString(),
+            ["credentialData"] = new JsonObject
+            {
+                ["subType"] = "totp",
+                ["digits"] = 6,
+                ["counter"] = 0,
+                ["period"] = 30,
+                ["algorithm"] = "HmacSHA1"
+            }.ToJsonString()
+        };
+    }
+
+    // Donne les moyens de connexion du compte chez Keycloak : identifiant, type et date d'ajout, en UTC.
+    public async Task<List<(Guid Id, string Type, DateTime CreatedAt)>> ReadCredentialsAsync(Guid subject)
+    {
+        var credentials = await GetAdminAsync<JsonArray>(http, adminToken, AdminAddress("/users/" + subject + "/credentials"));
+
+        return credentials.Select(credential => (
+            Guid.Parse(credential!["id"]!.GetValue<string>()),
+            credential["type"]!.GetValue<string>(),
+            DateTimeOffset.FromUnixTimeMilliseconds(credential["createdDate"]!.GetValue<long>()).UtcDateTime)).ToList();
     }
 
     // Change l'adresse du compte chez Keycloak, déjà confirmée, comme après un lien de changement d'adresse.

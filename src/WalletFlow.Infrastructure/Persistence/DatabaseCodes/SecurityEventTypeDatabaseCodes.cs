@@ -26,5 +26,6 @@ public static class SecurityEventTypeDatabaseCodes
                 { SecurityEventType.AdminAction, "action_admin" },
                 { SecurityEventType.RoleChange, "changement_role" },
                 { SecurityEventType.AccessDenied, "acces_refuse" },
+                { SecurityEventType.PasskeyRemoval, "retrait_passkey" },
             });
 }

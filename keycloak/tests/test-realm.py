@@ -616,6 +616,8 @@ def check_real_realm(admin):
         "emailTheme": "walletflow", "browserFlow": "walletflow-navigateur", "resetCredentialsFlow": "walletflow-recuperation",
         "webAuthnPolicyPasswordlessPasskeysEnabled": True, "otpPolicyDigits": 6, "otpPolicyPeriod": 30,
         "otpPolicyCodeReusable": False, "eventsEnabled": True, "adminEventsEnabled": True,
+        # Les événements restent un an, même après l'effacement du compte (GR Suppression, décision du 04/12/2026).
+        "eventsExpiration": 31536000,
     }
     for key, value in expected.items():
         check(realm.get(key) == value, f"{key} = {value!r} (lu : {realm.get(key)!r})")
@@ -628,6 +630,7 @@ def check_real_realm(admin):
           "lien de récupération : 30 minutes")
     check(attributes.get("actionTokenGeneratedByUserLifespan.verify-email") == "86400", "lien de confirmation : 24 heures")
     check(attributes.get("actionTokenGeneratedByUserLifespan.update-email") == "86400", "lien de changement d'adresse : 24 heures")
+    check(attributes.get("adminEventsExpiration") == "31536000", "événements d'administration gardés un an")
     _, actions = admin.call("GET", f"/{REAL_REALM}/authentication/required-actions")
     by_alias = {action["alias"]: action for action in actions}
     check(by_alias.get("delete_account", {}).get("enabled") is False, "l'utilisateur ne peut pas supprimer son compte dans Keycloak")
@@ -636,7 +639,9 @@ def check_real_realm(admin):
           "changement d'adresse ouvert, et la nouvelle adresse doit être confirmée par un lien (GR Compte)")
     check(by_alias.get("CONFIGURE_TOTP", {}).get("config", {}).get("add-recovery-codes") == "true",
           "l'activation de la double authentification enchaîne sur les codes de secours")
-    for alias in ("CONFIGURE_TOTP", "delete_credential", "CONFIGURE_RECOVERY_AUTHN_CODES", "webauthn-register-passwordless",
+    check(by_alias.get("delete_credential", {}).get("enabled") is False,
+          "delete_credential est coupé : passkeys et double authentification se retirent par l'API (décision du 04/12/2026)")
+    for alias in ("CONFIGURE_TOTP", "CONFIGURE_RECOVERY_AUTHN_CODES", "webauthn-register-passwordless",
                   "UPDATE_PASSWORD", "UPDATE_EMAIL"):
         _, settings = admin.call("GET", f"/{REAL_REALM}/authentication/required-actions/{alias}/config")
         check(isinstance(settings, dict) and settings.get("config", {}).get("max_auth_age") == "0",
@@ -1156,48 +1161,35 @@ def check_two_factor(realm, admin):
     check(page.form("kc-totp-settings-form") is None and page.form("kc-form-login") is not None,
           "session ouverte : réactiver demande d'abord de confirmer son identité")
 
+    # Keycloak seul retirait l'application en laissant les codes de secours, qui continuaient d'être demandés à la connexion :
+    # delete_credential est coupé, et l'API retire les deux (décision du 04/12/2026).
     otp_id = next(credential["id"] for credential in admin.credentials(realm, user_id) if credential["type"] == "otp")
     browser, page, _ = log_in(realm, address, password, secret)
-    check(browser.app_redirect is not None, "connexion avec le code, juste avant le retrait")
+    check(browser.app_redirect is not None, "connexion avec le code, juste avant l'essai de retrait")
     time.sleep(2)
     verifier, challenge = pkce_pair()
     page = browser.request(authorization_url(realm, challenge, {"kc_action": f"delete_credential:{otp_id}"}))
-    check(page.form("kc-form-login") is not None,
-          "2 secondes après une connexion, retirer l'application demande d'abord de confirmer son identité")
-    page = browser.submit(page, "kc-form-login", {"username": address, "password": password})
+    if page.form("kc-form-login") is not None:
+        page = browser.submit(page, "kc-form-login", {"username": address, "password": password})
     if page.form("kc-otp-login-form") is not None:
         page = browser.submit(page, "kc-otp-login-form", {"otp": unused_code(secret)})
-    check_wording(page.text, "page de retrait")
     confirm = next((form for form in page.reader.forms if any(name == "accept" for name, _ in form["buttons"])), None)
-    check(confirm is not None, f"page de retrait : bouton de confirmation ({page.text[:120]})")
     if confirm is not None:
         page = browser.send(page, confirm, button=("accept", ""))
     types = sorted(credential["type"] for credential in admin.credentials(realm, user_id))
-    check("otp" not in types, f"application retirée ({types})")
-    print(f"  constat désactivation : moyens restants {types}")
+    check(types == ["otp", "password", "recovery-authn-codes"],
+          f"kc_action=delete_credential ne retire plus l'application : rien ne part ({types})")
+    print(f"  constat delete_credential coupé : {'retour vers l application' if browser.app_redirect else page.text[:100]}")
+
+    # Ce que fait l'API (KeycloakAdministrationClient.RemoveTwoFactorAsync) : l'application et les codes, chacun par son identifiant.
+    for credential in admin.credentials(realm, user_id):
+        if credential["type"] in ("otp", "recovery-authn-codes"):
+            admin.call("DELETE", f"/{realm}/users/{user_id}/credentials/{credential['id']}")
+    types = sorted(credential["type"] for credential in admin.credentials(realm, user_id))
+    check(types == ["password"], f"retrait par l'API : l'application et les codes de secours partent ensemble ({types})")
     browser, page, _ = open_login(realm)
     page = browser.submit(page, "kc-form-login", {"username": address, "password": password})
-    print(f"  constat désactivation : connexion par mot de passe seul {'acceptée' if browser.app_redirect else 'refusée'}"
-          f" ({page.text[:100]})")
-    removal_email = wait_for_email(address, "double authentification de ton compte WalletFlow est désactivée")
-    check(removal_email is not None, "e-mail « double authentification désactivée » reçu")
-
-    # Keycloak ne crée pas de codes à la réactivation si les anciens sont restés : l'application retire donc aussi les codes.
-    codes_id = next((credential["id"] for credential in admin.credentials(realm, user_id)
-                     if credential["type"] == "recovery-authn-codes"), None)
-    print(f"  constat désactivation : retirer l'application laisse les codes de secours ({'oui' if codes_id else 'non'})")
-    if codes_id is not None:
-        browser, page, _ = log_in(realm, address, password)
-        time.sleep(2)
-        verifier, challenge = pkce_pair()
-        page = browser.request(authorization_url(realm, challenge, {"kc_action": f"delete_credential:{codes_id}"}))
-        check(page.form("kc-form-login") is not None, "retirer les codes de secours demande d'abord de confirmer son identité")
-        page = browser.submit(page, "kc-form-login", {"username": address, "password": password})
-        confirm = next((form for form in page.reader.forms if any(name == "accept" for name, _ in form["buttons"])), None)
-        if confirm is not None:
-            browser.send(page, confirm, button=("accept", ""))
-        types = sorted(credential["type"] for credential in admin.credentials(realm, user_id))
-        check(types == ["password"], f"codes de secours retirés à leur tour ({types})")
+    check(browser.app_redirect is not None, "après le retrait, le mot de passe seul suffit : aucun code de secours n'est demandé")
 
     secret2, codes2, _, _ = enable_two_factor(realm, address, password)
     check(len(codes2) == 12 and not set(codes2) & set(codes), "réactivation : 12 nouveaux codes de secours")
@@ -1296,6 +1288,52 @@ def check_passkeys(realm, admin):
     check(browser.app_redirect is not None and state.get("disabled") is True and state.get("numFailures") == 5,
           "pendant le blocage, la passkey entre, sans lever le blocage ni remettre le compteur à zéro")
     check(wait_until_unlocked(admin, realm, user_id), "blocage levé à son terme")
+
+    # delete_credential est coupé : une passkey ne se retire plus chez Keycloak, seulement par l'API (décision du 04/12/2026).
+    passkey_id = next(credential["id"] for credential in admin.credentials(realm, user_id)
+                      if credential["type"] == "webauthn-passwordless")
+    browser, page, _ = log_in(realm, address, password, secret)
+    time.sleep(2)
+    verifier, challenge = pkce_pair()
+    page = browser.request(authorization_url(realm, challenge, {"kc_action": f"delete_credential:{passkey_id}"}))
+    if page.form("kc-form-login") is not None:
+        page = browser.submit(page, "kc-form-login", {"username": address, "password": password})
+    if page.form("kc-otp-login-form") is not None:
+        page = browser.submit(page, "kc-otp-login-form", {"otp": unused_code(secret)})
+    confirm = next((form for form in page.reader.forms if any(name == "accept" for name, _ in form["buttons"])), None)
+    if confirm is not None:
+        browser.send(page, confirm, button=("accept", ""))
+    check(any(credential["id"] == passkey_id for credential in admin.credentials(realm, user_id)),
+          "kc_action=delete_credential ne retire plus une passkey")
+
+
+# Des codes de secours peuvent exister sans l'application d'authentification : l'action CONFIGURE_RECOVERY_AUTHN_CODES doit rester
+# ouverte, car l'activation de la double authentification enchaîne sur elle (coupée, l'activation ne donne plus aucun code), et
+# elle en donne aussi à un compte sans application qui l'ouvre lui-même. Ces codes seuls ne font rien demander à la connexion :
+# l'API ne compte donc que l'application comme double authentification, pour le profil comme pour l'administration, et sa
+# désactivation retire aussi des codes restés seuls (décision du 04/12/2026). Ce test fige ce comportement de Keycloak.
+def check_recovery_codes_alone(realm, admin):
+    section("Codes de secours sans application d'authentification")
+    address = new_address("codes-seuls")
+    password = register_confirmed(realm, address)
+    user_id = admin.user(realm, address)["id"]
+    browser, page, _ = log_in(realm, address, password)
+    time.sleep(2)
+    verifier, challenge = pkce_pair()
+    page = browser.request(authorization_url(realm, challenge, {"kc_action": "CONFIGURE_RECOVERY_AUTHN_CODES"}))
+    if page.form("kc-form-login") is not None:
+        page = browser.submit(page, "kc-form-login", {"username": address, "password": password})
+    codes_form = page.form("kc-recovery-codes-settings-form")
+    codes = codes_form["fields"].get("generatedRecoveryAuthnCodes", "").split(",") if codes_form else []
+    if codes_form is not None:
+        page = browser.submit(page, "kc-recovery-codes-settings-form", {"kcRecoveryCodesConfirmationCheck": "on"})
+    types = sorted(credential["type"] for credential in admin.credentials(realm, user_id))
+    print(f"  constat codes seuls : l'action ouverte seule donne {len(codes)} codes ({types})")
+    browser, page, _ = open_login(realm)
+    page = browser.submit(page, "kc-form-login", {"username": address, "password": password})
+    check(browser.app_redirect is not None,
+          f"des codes de secours seuls ne font demander aucun second facteur : le mot de passe suffit"
+          f" ({'entré' if browser.app_redirect else page.text[:160]})")
 
 
 # Attaque la forme Unicode des mots de passe (SS §2) : chaque page à mot de passe charge le script du thème qui les met en NFC
@@ -1505,6 +1543,7 @@ def main():
         "geant": lambda admin: check_huge_password(TEST_REALM),
         "passkey": lambda admin: check_passkeys(TEST_REALM, admin),
         "unicode": lambda admin: check_password_unicode(TEST_REALM, admin),
+        "codes": lambda admin: check_recovery_codes_alone(TEST_REALM, admin),
     }
     parser = argparse.ArgumentParser(description="Attaque le realm walletflow d'un Keycloak local.")
     parser.add_argument("--sans-smtp", action="store_true", help="arrête Mailpit un instant pour tester la panne d'envoi")

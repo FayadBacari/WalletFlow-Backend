@@ -14,7 +14,7 @@ namespace WalletFlow.Api.Configuration;
 // connecté sur plusieurs appareils, ou qui change d'adresse IP, garde le même compteur.
 public static class RateLimitingConfiguration
 {
-    public const string TwoFactorSettingsPolicy = "reglage-de-la-double-authentification-par-adresse-ip";
+    public const string SignInMethodsPolicy = "moyens-de-connexion-par-adresse-ip";
     public const string CostlyReadPolicy = "lecture-couteuse-par-utilisateur";
     public const string VisitorSupportPolicy = "support-visiteur-par-adresse-ip";
     public const string TwoFactorSupportLinkPolicy = "lien-de-desactivation-de-la-double-auth-par-adresse-ip";
@@ -26,8 +26,9 @@ public static class RateLimitingConfiguration
     // Lien du support qui désactive la double authentification : 10 par heure et par adresse IP.
     public static readonly AttemptLimit TwoFactorSupportLinkLimit = new AttemptLimit(TwoFactorSupportLinkPolicy, 10, TimeSpan.FromHours(1));
 
-    // Désactivation de la double authentification d'un compte Keycloak : 10 par heure et par adresse IP.
-    public static readonly AttemptLimit TwoFactorSettingsLimit = new AttemptLimit(TwoFactorSettingsPolicy, 10, TimeSpan.FromHours(1));
+    // Désactivation de la double authentification et retrait d'une passkey d'un compte Keycloak : 10 par heure et par adresse IP,
+    // ensemble.
+    public static readonly AttemptLimit SignInMethodsLimit = new AttemptLimit(SignInMethodsPolicy, 10, TimeSpan.FromHours(1));
 
     // Demande de suppression du compte : 10 par heure et par adresse IP.
     public static readonly AttemptLimit AccountDeletionLimit = new AttemptLimit(AccountDeletionPolicy, 10, TimeSpan.FromHours(1));
@@ -58,7 +59,7 @@ public static class RateLimitingConfiguration
     // Chaque limite de route, par son nom, avec ce qu'elle compte : l'utilisateur connecté, ou l'adresse IP.
     private static readonly Dictionary<string, RouteLimit> RouteLimits = new List<RouteLimit>
     {
-        new RouteLimit(TwoFactorSettingsLimit, false),
+        new RouteLimit(SignInMethodsLimit, false),
         new RouteLimit(CostlyReadLimit, true),
         new RouteLimit(VisitorSupportLimit, false),
         new RouteLimit(TwoFactorSupportLinkLimit, false),

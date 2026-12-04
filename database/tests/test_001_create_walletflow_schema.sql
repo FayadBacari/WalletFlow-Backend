@@ -561,11 +561,11 @@ BEGIN
     INSERT INTO evenement_securite (type_evenement, resultat_evenement)
     VALUES ('connexion', 'succes'), ('blocage', 'succes'), ('deblocage', 'succes'),
            ('recuperation_mdp', 'succes'), ('changement_mdp', 'succes'), ('changement_email', 'succes'),
-           ('activation_double_auth', 'succes'), ('desactivation_double_auth', 'succes'),
+           ('activation_double_auth', 'succes'), ('desactivation_double_auth', 'succes'), ('retrait_passkey', 'succes'),
            ('connexion_banque', 'succes'), ('deconnexion_banque', 'succes'), ('export_donnees', 'succes'),
            ('demande_suppression', 'succes'), ('annulation_suppression', 'succes'), ('action_admin', 'succes'),
            ('changement_role', 'succes'), ('acces_refuse', 'succes');
-    RAISE NOTICE 'OK : le journal accepte les 16 types d''événement du dictionnaire de données';
+    RAISE NOTICE 'OK : le journal accepte les 17 types d''événement du dictionnaire de données';
 
     PERFORM pg_temp.verifier_que_la_base_refuse_cette_instruction(
         $sql$INSERT INTO evenement_securite (type_evenement, resultat_evenement)
