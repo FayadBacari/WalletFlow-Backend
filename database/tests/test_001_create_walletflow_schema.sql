@@ -1130,7 +1130,7 @@ END;
 $$;
 
 
--- 24. DD §5.4 : une règle de classement appartient à l'utilisateur de sa catégorie, et un utilisateur n'a qu'une règle par
+-- 24. DD §6.2 : une règle de classement appartient à l'utilisateur de sa catégorie, et un utilisateur n'a qu'une règle par
 --     libellé. Un autre utilisateur peut avoir une règle pour le même libellé.
 DO $$
 DECLARE

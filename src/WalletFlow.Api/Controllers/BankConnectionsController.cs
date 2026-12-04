@@ -11,9 +11,9 @@ namespace WalletFlow.Api.Controllers;
 
 // Connexions bancaires de l'utilisateur connecté, en lecture seule (GR Comptes, SS §7) : la liste des banques, la connexion
 // et son renouvellement, les comptes et leurs soldes, le solde total, leur mise à jour, et la déconnexion.
-// Ces routes demandent une session, que [Authorize] redit, et le jeton anti-CSRF, comme toute route (voir Program.cs).
+// Ces routes demandent un jeton de Keycloak, que [Authorize] redit, comme toute route (voir Program.cs).
 // La connexion d'un autre utilisateur répond 404, comme une adresse qui n'existe pas (SS §4). Les routes qui appellent le
-// prestataire partagent une limite par session (SS §6) : le prestataire limite les appels de toute l'application.
+// prestataire partagent une limite par utilisateur (SS §6) : le prestataire limite les appels de toute l'application.
 [ApiController]
 [Route("api")]
 [Authorize]

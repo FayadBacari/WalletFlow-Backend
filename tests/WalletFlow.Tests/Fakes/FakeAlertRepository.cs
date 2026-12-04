@@ -7,7 +7,7 @@ namespace WalletFlow.Tests.Fakes;
 // en mémoire. Ce qui est préparé n'est gardé qu'avec les autres changements (voir FakeDatabaseUnitOfWork). Comme les index
 // uniques de la vraie base, une alerte gardée deux fois fait échouer l'enregistrement : un cas d'utilisation qui la
 // préparerait deux fois est en faute, et le test le voit. Les noms visés par un e-mail se lisent dans les faux dépôts
-// des catégories, des sacs et des connexions que le test relie. Les requêtes SQL elles-mêmes sont testées sur la vraie
+// des catégories et des connexions que le test relie. Les requêtes SQL elles-mêmes sont testées sur la vraie
 // base (AlertRepositoryTests). Chaque vue (voir CreateView) a ses propres changements en attente, comme un DbContext, sur la même fausse base.
 public class FakeAlertRepository : IAlertRepository, ITransactionalFakeRepository
 {

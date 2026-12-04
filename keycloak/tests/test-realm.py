@@ -661,6 +661,12 @@ def check_real_realm(admin):
     mobile = by_client.get("walletflow-mobile", {})
     check("kc-admin-api" not in mobile.get("defaultClientScopes", []) + mobile.get("optionalClientScopes", []),
           "les jetons de l'application ne visent jamais l'API d'administration de Keycloak")
+    # Le rôle d'administrateur vit dans la base de WalletFlow, donné depuis le serveur (GR Admin) : un rôle du realm du même nom
+    # ne servirait à rien, et laisserait croire qu'il protège quelque chose.
+    _, realm_roles = admin.call("GET", f"/{REAL_REALM}/roles")
+    _, mobile_roles = admin.call("GET", f"/{REAL_REALM}/clients/{mobile.get('id')}/scope-mappings/realm")
+    check("administrateur" not in [role["name"] for role in realm_roles or []] and not mobile_roles,
+          "aucun rôle d'administrateur chez Keycloak, et aucun rôle du realm dans les jetons de l'application")
     _, keys = admin.call("GET", f"/{REAL_REALM}/keys")
     algorithms = {key["algorithm"] for key in keys.get("keys", []) if key.get("status") == "ACTIVE"}
     check("RS256" in algorithms, "le realm a sa propre clé RS256, créée à l'import")

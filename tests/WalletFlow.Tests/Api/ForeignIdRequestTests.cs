@@ -37,7 +37,7 @@ public class ForeignIdRequestTests
     private sealed record OwnedIds(
         Guid Category, Guid Transaction, Guid Connection, Guid BankAccount, Guid Suggestion, Guid SupportRequest);
 
-    // Un utilisateur connecté : son navigateur, son jeton anti-CSRF, son compte et ses ressources.
+    // Un utilisateur connecté : son client, qui porte son jeton et son installation, son compte et ses ressources.
     private sealed record LoggedInUser(HttpClient Client, User Account, OwnedIds Ids);
 
     // Une requête à envoyer : sa méthode, son adresse et son corps JSON s'il en a un.

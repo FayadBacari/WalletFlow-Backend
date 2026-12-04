@@ -71,15 +71,6 @@
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": false,
 
-  "roles": {
-    "realm": [
-      {
-        "name": "administrateur",
-        "description": "Administrateur de WalletFlow (GR Administrateur et administration)."
-      }
-    ]
-  },
-
   "clients": [
     {
       "clientId": "walletflow-mobile",
@@ -203,13 +194,6 @@
       { "client": "walletflow-serveur", "roles": ["view-users", "manage-users", "view-events"] }
     ]
   },
-
-  "scopeMappings": [
-    {
-      "client": "walletflow-mobile",
-      "roles": ["administrateur"]
-    }
-  ],
 
   "components": {
     "org.keycloak.userprofile.UserProfileProvider": [

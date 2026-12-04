@@ -19,7 +19,9 @@
 #
 # Les routes de l'API ne répondent qu'en HTTPS (SS §7) : l'image sert HTTP, pour un proxy inverse qui assure le HTTPS. Sans proxy,
 # seuls les points de santé répondent ; pour travailler sur l'API, lance-la avec dotnet run, sur la base de ce fichier
-# (localhost:5432).
+# (localhost:5432). L'API du conteneur ne reconnaît non plus aucun jeton : elle n'a pas de réglage Keycloak:Issuer, et
+# l'émetteur des jetons, http://localhost:8180, serait injoignable depuis un conteneur. Seule l'API lancée avec dotnet run
+# les reconnaît.
 services:
   db:
     image: postgres:18
