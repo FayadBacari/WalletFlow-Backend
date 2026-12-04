@@ -1,182 +1,103 @@
 @WalletFlow_Api_HostAddress = http://localhost:5150
 
-# Les cookies de connexion sont Secure : la connexion et les routes suivantes s'essaient avec le profil https.
-@WalletFlow_Api_SecureAddress = https://localhost:7078
+# Les comptes sont chez Keycloak (GR Auth, SS §3) : chaque route connectée demande son jeton d'accès. Il s'obtient par la page
+# de connexion de Keycloak, avec le flux par code et PKCE du client walletflow-mobile, comme l'application. Un mot de passe
+# envoyé directement à Keycloak donne un jeton sans auth_time, que l'API refuse. Le jeton ne vit que 5 minutes.
+@token = colle-ici-le-jeton-d-acces-de-keycloak
 
-# Description OpenAPI de l'API (en développement seulement)
+# L'identifiant d'installation de l'appareil (SS §3), envoyé avec chaque requête connectée. Après la création du profil, il
+# s'enregistre avec PUT api/devices/{installation}.
+@installation = 3f6b9a52-4c1e-4d7a-9b2e-6a0c8e1f5d34
+
+# Un identifiant à remplacer par celui d'une catégorie, d'une opération, d'une connexion, d'une stratégie ou d'une demande.
+@id = colle-ici-l-identifiant
+
+# Description OpenAPI de l'API (en développement seulement).
 GET {{WalletFlow_Api_HostAddress}}/openapi/v1.json
 Accept: application/json
 
 ###
 
-# Inscription d'un visiteur (GR Auth). En développement, l'e-mail arrive dans le dossier .local-emails.
-POST {{WalletFlow_Api_HostAddress}}/api/account/register
+# --- Compte (GR Auth, GR Compte)
+
+# Création du profil, la première fois, après la connexion à Keycloak : CGU acceptées et majorité confirmée.
+POST {{WalletFlow_Api_HostAddress}}/api/account/profile
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
 
 {
-  "email": "exemple@exemple.test",
-  "password": "Exemple-De-Mot-De-Passe-1"
+  "acceptsTerms": true,
+  "confirmsAdult": true
 }
 
 ###
 
-# Confirmation de l'adresse (GR Auth) : le jeton se lit après « #token= » dans le lien de l'e-mail.
-POST {{WalletFlow_Api_HostAddress}}/api/account/confirm-email
+# Enregistrement de l'installation : sans lui, les autres routes répondent 403.
+PUT {{WalletFlow_Api_HostAddress}}/api/devices/{{installation}}
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+# Profil de l'utilisateur connecté.
+GET {{WalletFlow_Api_HostAddress}}/api/account/profile
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+# Nom et prénom.
+POST {{WalletFlow_Api_HostAddress}}/api/account/name
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
 
 {
-  "token": "colle-ici-le-jeton-du-lien",
-  "password": "Exemple-De-Mot-De-Passe-1"
+  "lastName": "Exemple",
+  "firstName": "Camille"
 }
 
 ###
 
-# Connexion (GR Auth) : la réponse écrit le cookie de session et le cookie d'appareil.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/login
-Content-Type: application/json
-
-{
-  "email": "exemple@exemple.test",
-  "password": "Exemple-De-Mot-De-Passe-1"
-}
+# Export des données (GR Compte) : demande une connexion à Keycloak de moins de 5 minutes.
+POST {{WalletFlow_Api_HostAddress}}/api/account/export
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Jeton anti-CSRF de l'utilisateur connecté, à joindre aux requêtes qui modifient des données (SS §6).
-GET {{WalletFlow_Api_SecureAddress}}/api/account/csrf-token
-Accept: application/json
+# Demande de suppression du compte (GR Suppression) : connexion de moins de 5 minutes ; ferme les sessions chez Keycloak.
+POST {{WalletFlow_Api_HostAddress}}/api/account/delete
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Déconnexion (GR Auth) : détruit la session côté serveur.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/logout
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
+# Désactivation de la double authentification (GR Auth) : connexion de moins de 5 minutes ; retire aussi les codes de secours.
+DELETE {{WalletFlow_Api_HostAddress}}/api/account/two-factor
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Mot de passe oublié (GR Auth) : même réponse pour toutes les adresses, l'e-mail part en arrière-plan.
-POST {{WalletFlow_Api_HostAddress}}/api/account/forgot-password
-Content-Type: application/json
-
-{
-  "email": "exemple@exemple.test"
-}
+# Passkeys du compte, lues chez Keycloak.
+GET {{WalletFlow_Api_HostAddress}}/api/account/passkeys
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Nouveau mot de passe (GR Auth) : le jeton se lit après « #token= » dans le lien de l'e-mail.
-POST {{WalletFlow_Api_HostAddress}}/api/account/reset-password
-Content-Type: application/json
-
-{
-  "token": "colle-ici-le-jeton-du-lien",
-  "newPassword": "Nouveau-Mot-De-Passe-2"
-}
+# Retrait d'une passkey : connexion de moins de 5 minutes ; l'identifiant vient de la liste ci-dessus.
+DELETE {{WalletFlow_Api_HostAddress}}/api/account/passkeys/{{id}}
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Déblocage (GR Auth) : le jeton se lit après « #token= » dans le lien de l'e-mail. Ne connecte personne.
-POST {{WalletFlow_Api_HostAddress}}/api/account/unlock
-Content-Type: application/json
-
-{
-  "token": "colle-ici-le-jeton-du-lien"
-}
-
-###
-
-# Fin de la connexion (GR Auth) : si la connexion répond isTwoFactorCodeRequired, envoie ici un code de l'application ou un code de secours.
-# Le cookie de la connexion en attente est renvoyé automatiquement.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/login/two-factor
-Content-Type: application/json
-
-{
-  "code": "123456"
-}
-
-###
-
-# Début de l'activation (GR Auth, SS §2) : il faut être connecté et envoyer le jeton anti-CSRF. Donne le secret à ajouter à l'application.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/two-factor/start-activation
-Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
-
-{
-  "password": "Exemple-De-Mot-De-Passe-1"
-}
-
-###
-
-# Fin de l'activation : un premier code juste active tout, et donne les 10 codes de secours, cette seule fois.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/two-factor/finish-activation
-Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
-
-{
-  "code": "123456"
-}
-
-###
-
-# Désactivation : le mot de passe et un code de l'application ou de secours.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/two-factor/deactivate
-Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
-
-{
-  "password": "Exemple-De-Mot-De-Passe-1",
-  "code": "123456"
-}
-
-###
-
-# Profil (GR Compte) : l'adresse, le nom, le prénom et l'état de la double authentification. Il faut être connecté.
-GET {{WalletFlow_Api_SecureAddress}}/api/account/profile
-
-###
-
-# Nom et prénom : sans mot de passe. Un champ vide ou absent efface ce qu'il y avait.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/name
-Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
-
-{
-  "lastName": "Dupont",
-  "firstName": "Élise"
-}
-
-###
-
-# Changement du mot de passe (GR Compte, SS §3) : le code n'est demandé que si la double authentification est activée.
-# Les autres sessions sont fermées, et la session en cours reçoit un nouveau cookie.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/password
-Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
-
-{
-  "currentPassword": "Exemple-De-Mot-De-Passe-1",
-  "newPassword": "Nouveau-Mot-De-Passe-2",
-  "code": null
-}
-
-###
-
-# Demande d'une nouvelle adresse (GR Compte, SS §2) : la réponse est la même, que l'adresse soit libre ou déjà utilisée.
-POST {{WalletFlow_Api_SecureAddress}}/api/account/email
-Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
-
-{
-  "password": "Exemple-De-Mot-De-Passe-1",
-  "newEmail": "nouvelle-adresse@exemple.test",
-  "code": null
-}
-
-###
-
-# Confirmation de la nouvelle adresse : le jeton se lit après « #token= » dans le lien reçu, et le mot de passe est redemandé.
-# Cette route est appelée sans session.
-POST {{WalletFlow_Api_HostAddress}}/api/account/confirm-email-change
+# Lien du support qui désactive la double authentification (GR Auth), ouvert sans jeton : le jeton se lit après « #token= »
+# dans le lien de l'e-mail, et le mot de passe est vérifié par Keycloak.
+POST {{WalletFlow_Api_HostAddress}}/api/account/disable-two-factor
 Content-Type: application/json
 
 {
@@ -186,70 +107,81 @@ Content-Type: application/json
 
 ###
 
-# Catégories de l'utilisateur connecté, avec leur budget en centimes, dans l'ordre alphabétique, « Autres » à la fin (GR Dépenses).
-GET {{WalletFlow_Api_SecureAddress}}/api/categories
+# --- Catégories (GR Dépenses)
+
+GET {{WalletFlow_Api_HostAddress}}/api/categories
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Création d'une catégorie (1 à 50 caractères, un nom pas encore utilisé, 100 catégories au plus).
-POST {{WalletFlow_Api_SecureAddress}}/api/categories
+POST {{WalletFlow_Api_HostAddress}}/api/categories
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "name": "Abonnements"
+  "name": "Sport"
 }
 
 ###
 
-# Nouveau nom d'une catégorie : l'identifiant se lit dans la liste. « Autres » ne se renomme pas.
-PUT {{WalletFlow_Api_SecureAddress}}/api/categories/colle-ici-l-identifiant/name
+PUT {{WalletFlow_Api_HostAddress}}/api/categories/{{id}}/name
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "name": "Streaming"
+  "name": "Sport et loisirs"
 }
 
 ###
 
-# Budget mensuel en centimes (de 1 à 1 000 000 000), ou null pour l'enlever. Le champ doit être écrit.
-PUT {{WalletFlow_Api_SecureAddress}}/api/categories/colle-ici-l-identifiant/budget
+# Budget mensuel en centimes ; null le retire.
+PUT {{WalletFlow_Api_HostAddress}}/api/categories/{{id}}/budget
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "monthlyBudgetInCents": 3000
+  "monthlyBudgetInCents": 15000
 }
 
 ###
 
-# Suppression d'une catégorie : ses transactions passent dans « Autres ». « Autres » ne se supprime pas.
-DELETE {{WalletFlow_Api_SecureAddress}}/api/categories/colle-ici-l-identifiant
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
+DELETE {{WalletFlow_Api_HostAddress}}/api/categories/{{id}}
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Banques que l'utilisateur peut connecter (GR Comptes). Il faut une application Enable Banking configurée.
-GET {{WalletFlow_Api_SecureAddress}}/api/banks
+# --- Banque (GR Comptes bancaires)
+
+# Banques proposées par le prestataire.
+GET {{WalletFlow_Api_HostAddress}}/api/banks
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Début de la connexion d'une banque : la réponse donne l'adresse de sa page, où l'utilisateur s'identifie.
-POST {{WalletFlow_Api_SecureAddress}}/api/bank-connections
+# Début d'une connexion : la réponse donne l'adresse de la banque, à ouvrir dans le navigateur.
+POST {{WalletFlow_Api_HostAddress}}/api/bank-connections
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "bankName": "Mock ASPSP"
+  "bankName": "Nom de la banque"
 }
 
 ###
 
-# Retour de la banque : le code et le state se lisent dans l'adresse de la page /bank-callback où la banque a renvoyé l'utilisateur.
-POST {{WalletFlow_Api_SecureAddress}}/api/bank-connections/finish
+# Fin de la connexion ou du renouvellement : la banque renvoie vers /bank-callback, qui ouvre l'application ; celle-ci envoie
+# ici le code et le state reçus, avec son jeton (guide du frontend, §3).
+POST {{WalletFlow_Api_HostAddress}}/api/bank-connections/finish
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
   "code": "colle-ici-le-code",
@@ -258,43 +190,53 @@ X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 ###
 
-# Banques connectées, comptes, soldes et date de chaque solde.
-GET {{WalletFlow_Api_SecureAddress}}/api/bank-connections
+GET {{WalletFlow_Api_HostAddress}}/api/bank-connections
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Mise à jour des soldes, à l'ouverture de l'application : une fois par minute au plus.
-POST {{WalletFlow_Api_SecureAddress}}/api/bank-connections/refresh
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
+# Mise à jour à la demande des comptes et des opérations.
+POST {{WalletFlow_Api_HostAddress}}/api/bank-connections/refresh
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Renouvellement de l'autorisation d'une connexion : la réponse donne l'adresse de la banque.
-POST {{WalletFlow_Api_SecureAddress}}/api/bank-connections/colle-ici-l-identifiant/renew
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
+# Renouvellement de l'autorisation (180 jours) : la réponse donne l'adresse de la banque.
+POST {{WalletFlow_Api_HostAddress}}/api/bank-connections/{{id}}/renew
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Déconnexion d'une banque : l'autorisation est révoquée, puis la banque, ses comptes et leurs transactions sont supprimés.
-DELETE {{WalletFlow_Api_SecureAddress}}/api/bank-connections/colle-ici-l-identifiant
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
+# Déconnexion d'une banque : l'autorisation est révoquée chez le prestataire.
+DELETE {{WalletFlow_Api_HostAddress}}/api/bank-connections/{{id}}
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Solde total, tous comptes confondus, avec la date du plus ancien des soldes additionnés.
-GET {{WalletFlow_Api_SecureAddress}}/api/balance
+# Solde total des comptes.
+GET {{WalletFlow_Api_HostAddress}}/api/balance
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Recherche d'opérations : chaque critère est facultatif. Le montant est en centimes et cherché sans son signe.
-GET {{WalletFlow_Api_SecureAddress}}/api/transactions?text=carrefour&amountInCents=1250&from=2026-01-01&to=2026-12-31&page=1
+# --- Opérations (GR Dépenses)
+
+# Recherche : texte, montant en centimes, période, compte, catégorie et page sont facultatifs.
+GET {{WalletFlow_Api_HostAddress}}/api/transactions?text=carrefour&amountInCents=1250&from=2026-01-01&to=2026-12-31&page=1
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Changement de catégorie d'une opération, et, si demandé, des prochaines opérations qui ont le même libellé.
-PUT {{WalletFlow_Api_SecureAddress}}/api/transactions/colle-ici-l-identifiant/category
+PUT {{WalletFlow_Api_HostAddress}}/api/transactions/{{id}}/category
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
   "categoryId": "colle-ici-l-identifiant-de-la-categorie",
@@ -303,10 +245,10 @@ X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 ###
 
-# Marque d'une opération comme transfert entre deux comptes de l'utilisateur, ou retrait de cette marque.
-PUT {{WalletFlow_Api_SecureAddress}}/api/transactions/colle-ici-l-identifiant/transfer
+PUT {{WalletFlow_Api_HostAddress}}/api/transactions/{{id}}/transfer
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
   "isInternalTransfer": true
@@ -314,105 +256,186 @@ X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 ###
 
-# Répartition des dépenses par catégorie entre deux dates comprises, pour tous les comptes ou un seul (accountId).
-GET {{WalletFlow_Api_SecureAddress}}/api/charts/categories?from=2026-11-01&to=2026-11-30
+# --- Graphiques (GR Dépenses et graphiques)
+
+GET {{WalletFlow_Api_HostAddress}}/api/charts/categories?from=2026-11-01&to=2026-11-30
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Revenus, dépenses et épargne de chaque mois de la période.
-GET {{WalletFlow_Api_SecureAddress}}/api/charts/months?from=2026-01-01&to=2026-12-31
+GET {{WalletFlow_Api_HostAddress}}/api/charts/months?from=2026-01-01&to=2026-12-31
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Le mois en cours face à la moyenne des 3 mois complets d'avant, catégorie par catégorie, avec les budgets.
-GET {{WalletFlow_Api_SecureAddress}}/api/charts/comparison
+GET {{WalletFlow_Api_HostAddress}}/api/charts/comparison
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Sacs, avec leur solde et leur progression, le solde total, le total des sacs et l'argent disponible.
-GET {{WalletFlow_Api_SecureAddress}}/api/bags
+# --- Stratégies d'économies (GR Épargne)
+
+GET {{WalletFlow_Api_HostAddress}}/api/suggestions
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###
 
-# Création d'un sac vide. L'objectif (montant en centimes, date facultative) peut être omis.
-POST {{WalletFlow_Api_SecureAddress}}/api/bags
+# Acceptation : setBudget propose aussi le budget de la stratégie à la catégorie.
+POST {{WalletFlow_Api_HostAddress}}/api/suggestions/{{id}}/accept
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "name": "Vacances",
-  "targetAmountInCents": 150000,
-  "targetDate": "2027-07-01"
+  "setBudget": true
 }
 
 ###
 
-# Nouveau nom d'un sac.
-PUT {{WalletFlow_Api_SecureAddress}}/api/bags/colle-ici-l-identifiant/name
+POST {{WalletFlow_Api_HostAddress}}/api/suggestions/{{id}}/ignore
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+# --- Alertes (GR Notif)
+
+GET {{WalletFlow_Api_HostAddress}}/api/alert-settings
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+# Canal des alertes : « email », « phone » ou « emailAndPhone ».
+PUT {{WalletFlow_Api_HostAddress}}/api/alert-settings/channel
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "name": "Voyage"
+  "channel": "email"
 }
 
 ###
 
-# Objectif d'un sac. Deux null enlèvent l'objectif.
-PUT {{WalletFlow_Api_SecureAddress}}/api/bags/colle-ici-l-identifiant/goal
+# Active ou coupe un type d'alerte, par exemple budgetReached ou newSuggestion.
+PUT {{WalletFlow_Api_HostAddress}}/api/alert-settings/alerts/budgetReached
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "targetAmountInCents": 200000,
-  "targetDate": null
+  "isEnabled": false
 }
 
 ###
 
-# Déplacement d'argent. Un sac null est l'argent disponible.
-POST {{WalletFlow_Api_SecureAddress}}/api/bags/movements
+# --- Support (GR Support)
+
+GET {{WalletFlow_Api_HostAddress}}/api/support-requests
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+GET {{WalletFlow_Api_HostAddress}}/api/support-requests/{{id}}
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+POST {{WalletFlow_Api_HostAddress}}/api/support-requests
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "sourceBagId": null,
-  "destinationBagId": "colle-ici-l-identifiant",
-  "amountInCents": 5000
+  "message": "Je ne vois pas mon compte d'épargne."
 }
 
 ###
 
-# Historique d'un sac, les mouvements les plus récents d'abord, 50 par page.
-GET {{WalletFlow_Api_SecureAddress}}/api/bags/colle-ici-l-identifiant/movements?page=1
-
-###
-
-# Suppression d'un sac : son argent revient dans l'argent disponible.
-DELETE {{WalletFlow_Api_SecureAddress}}/api/bags/colle-ici-l-identifiant
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
-
-###
-
-# Suggestions d'épargne du dernier mois complet, et économies réalisées. La première lecture à partir du 5 calcule le mois d'avant.
-GET {{WalletFlow_Api_SecureAddress}}/api/suggestions
-
-###
-
-# Accepter une suggestion : son montant, ou un montant plus petit, va de l'argent disponible vers le sac choisi.
-POST {{WalletFlow_Api_SecureAddress}}/api/suggestions/colle-ici-l-identifiant/accept
+# Formulaire des visiteurs, ouvert sans jeton : 3 demandes par heure et par adresse IP.
+POST {{WalletFlow_Api_HostAddress}}/api/support-requests/visitor
 Content-Type: application/json
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
 
 {
-  "bagId": "colle-ici-l-identifiant-du-sac",
-  "amountInCents": 5000
+  "contactEmail": "exemple@exemple.test",
+  "message": "Je n'arrive pas à créer mon compte."
 }
 
 ###
 
-# Ignorer une suggestion : sa règle ne propose plus rien pendant 30 jours.
-POST {{WalletFlow_Api_SecureAddress}}/api/suggestions/colle-ici-l-identifiant/ignore
-X-CSRF-TOKEN: colle-ici-le-jeton-anti-csrf
+# --- Administration (GR Admin) : un administrateur avec la double authentification, et une connexion plus récente que son
+# activation ; sinon 403, ou 401 avec la clé reauthenticationRequired.
+
+POST {{WalletFlow_Api_HostAddress}}/api/admin/accounts/search
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+Content-Type: application/json
+
+{
+  "email": "exemple@exemple.test"
+}
+
+###
+
+# Efface chez Keycloak une inscription sans profil (son identifiant Keycloak).
+DELETE {{WalletFlow_Api_HostAddress}}/api/admin/signups/{{id}}
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+POST {{WalletFlow_Api_HostAddress}}/api/admin/accounts/{{id}}/unlock
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+# Envoie à l'utilisateur le lien qui désactive sa double authentification.
+POST {{WalletFlow_Api_HostAddress}}/api/admin/accounts/{{id}}/two-factor-link
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+# Demandes de support, filtrées par état : sent, inProgress ou resolved (facultatif).
+GET {{WalletFlow_Api_HostAddress}}/api/admin/support-requests?status=sent
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+GET {{WalletFlow_Api_HostAddress}}/api/admin/support-requests/{{id}}
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+POST {{WalletFlow_Api_HostAddress}}/api/admin/support-requests/{{id}}/responses
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+Content-Type: application/json
+
+{
+  "content": "Ton compte d'épargne apparaîtra après la prochaine mise à jour."
+}
+
+###
+
+POST {{WalletFlow_Api_HostAddress}}/api/admin/support-requests/{{id}}/resolve
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
+
+###
+
+GET {{WalletFlow_Api_HostAddress}}/api/admin/statistics
+Authorization: Bearer {{token}}
+X-Installation-Id: {{installation}}
 
 ###

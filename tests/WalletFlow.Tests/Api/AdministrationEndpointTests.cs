@@ -11,6 +11,7 @@ using WalletFlow.Api.Controllers;
 using WalletFlow.Api.Filters;
 using WalletFlow.Domain.NotificationsAndSupport;
 using WalletFlow.Domain.UsersAndSecurity;
+using WalletFlow.Tests.EndToEnd;
 using WalletFlow.Tests.Fakes;
 using static WalletFlow.Tests.Api.KeycloakTokenLogin;
 using static WalletFlow.Tests.Api.ApiTestValues;
@@ -184,6 +185,37 @@ public class AdministrationEndpointTests
 
         await AssertProblemTitleAsync(response, HttpStatusCode.Forbidden, ErrorMessages.AdministratorTwoFactorRequired);
         Assert.Equal(0, CountAccessDenied(api, administrator.Account));
+    }
+
+    // Un jeton né d'une connexion plus ancienne que l'activation de la double authentification ne s'en est pas servi : chaque
+    // route répond 401 avec la clé qui demande de se reconnecter, sans rien lire, changer ni noter. Un jeton qui ne dit pas quand
+    // la connexion a eu lieu est refusé dès son authentification (401). Une connexion plus récente que l'activation passe.
+    [Fact]
+    public async Task LoginOlderThanTheTwoFactorMustLogInAgain()
+    {
+        using var api = new ApiFactoryWithFakes();
+        var administrator = LogInWithToken(api, Email, UserRole.Administrator, withKeycloakTwoFactor: true);
+        var request = AddRequest(api, null);
+        api.Keycloak.Get(administrator.Subject)!.TwoFactorEnabledAt = api.Clock.GetUtcNow().UtcDateTime.AddSeconds(-5);
+
+        foreach (var adminRequest in CreateOneRequestPerRoute(administrator.Account.Id, request.Id))
+        {
+            var response = await SendAsync(administrator.Client, adminRequest);
+
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal(["reauthenticationRequired"], (await ReadJsonAsync(response)).GetProperty("errors").EnumerateObject().Select(error => error.Name).ToList());
+        }
+
+        Assert.Empty(api.SecurityEventRepository.SavedSecurityEvents);
+        Assert.Empty(api.SupportRepository.SavedResponses);
+        api.Keycloak.Get(administrator.Subject)!.TwoFactorEnabledAt = api.Clock.GetUtcNow().UtcDateTime.AddMinutes(-1);
+        var statistics = new AdminRequest(HttpMethod.Get, "/api/admin/statistics", null);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(administrator.Client, statistics)).StatusCode);
+
+        administrator.Client.DefaultRequestHeaders.Authorization = KeycloakTestTokens.AsHeader(
+            KeycloakTestTokens.Create(administrator.Subject, administrator.Account.Email, claims => claims.Remove("auth_time")));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(administrator.Client, statistics)).StatusCode);
+        Assert.Empty(api.SecurityEventRepository.SavedSecurityEvents);
     }
 
     // --- Comptes

@@ -30,6 +30,11 @@ public class ForeignIdRequestTests
     // Les routes d'administration agissent sur tous les comptes : un identifiant qu'elles reçoivent n'est jamais celui « d'un
     // autre » (GR Admin). Elles sont réservées à l'administrateur, ce que vérifient leurs propres tests (AdministrationEndpointTests).
     private const string AdministrationRoutePrefix = "api/admin/";
+
+    // L'identifiant d'une passkey vit chez Keycloak, qui ne dit pas à quel compte il appartient : celui d'un autre compte ne se
+    // distingue pas d'un identifiant inconnu, et n'est donc pas noté au journal (SS §11). Sa réponse, le même 404 sans rien
+    // retirer, est vérifiée par KeycloakPasskeyJourneyTests.
+    private const string KeycloakPasskeyId = "DELETE api/account/passkeys/{passkeyId:guid} → passkeyId";
     private const string ChartPeriod = "from=2026-11-01&to=2026-11-30";
     private static readonly DateOnly September = new DateOnly(2026, 9, 1);
 
@@ -179,6 +184,7 @@ public class ForeignIdRequestTests
     {
         var received = ReadIdsReceivedByRoutes();
         var covered = Cases.Select(testCase => NameOf(testCase.Route, testCase.IdName)).ToList();
+        Assert.True(received.Remove(KeycloakPasskeyId), "La route des passkeys a changé : revois son exception.");
 
         received.Sort(StringComparer.Ordinal);
         covered.Sort(StringComparer.Ordinal);

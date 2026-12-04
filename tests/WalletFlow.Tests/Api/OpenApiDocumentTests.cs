@@ -80,7 +80,7 @@ public class OpenApiDocumentTests
             Assert.NotEmpty(ReadSchemaName(schema.TryGetProperty("items", out var items) ? items : schema));
         }
 
-        Assert.Equal(46, operations.Count);
+        Assert.Equal(48, operations.Count);
     }
 
     // Une erreur est toujours un « problem details », avec les messages de chaque champ pour une requête refusée.
@@ -146,6 +146,8 @@ public class OpenApiDocumentTests
     [InlineData("post", "/api/account/profile", "200 400 401 403 409 413 415 429 500 503")]
     [InlineData("put", "/api/devices/{installationId}", "204 400 401 403 409 413 429 500")]
     [InlineData("delete", "/api/account/two-factor", "200 401 403 409 413 429 500 503")]
+    [InlineData("get", "/api/account/passkeys", "200 401 403 429 500 503")]
+    [InlineData("delete", "/api/account/passkeys/{passkeyId}", "200 401 403 404 413 429 500 503")]
     [InlineData("delete", "/api/admin/signups/{keycloakId}", "204 401 403 404 409 413 429 500 503")]
     public async Task OperationAnnouncesExactlyItsResponses(string method, string path, string expectedCodes)
     {
@@ -161,6 +163,7 @@ public class OpenApiDocumentTests
     [InlineData("get", "/api/suggestions", "200", "SuggestionListResponse")]
     [InlineData("post", "/api/account/export", "200", "DataExportFile")]
     [InlineData("post", "/api/account/profile", "200", "AccountProfileResponse")]
+    [InlineData("get", "/api/account/passkeys", "200", "PasskeyResponse")]
     public async Task SuccessNamesItsRealType(string method, string path, string statusCode, string schemaName)
     {
         var operation = (await ReadOperationsAsync()).Single(candidate => candidate.Method == method && candidate.Path == path);

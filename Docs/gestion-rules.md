@@ -21,7 +21,7 @@
 - Le compte n'est actif qu'après confirmation de l'adresse e-mail, par un lien envoyé à l'inscription.
 - Si l'e-mail de confirmation ne peut pas partir, l'application invite à le redemander plus tard avec « Mot de passe oublié ».
 - Tant que l'adresse n'est pas confirmée, le lien peut être renvoyé, au plus une fois toutes les 30 secondes, ou redemandé avec « Mot de passe oublié ».
-- Un compte non confirmé est effacé 24 heures après l'inscription.
+- Un compte non confirmé est effacé 25 heures après l'inscription, une heure après la fin de validité de son lien de confirmation.
 - Une inscription dont l'adresse est confirmée, mais dont le mot de passe n'a jamais été choisi, est effacée 7 jours après l'inscription.
 - Le mot de passe contient de 12 à 128 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial.
 - L'utilisateur peut ajouter une passkey à son compte, et la retirer.
@@ -132,8 +132,8 @@
 - Le fichier contient toutes les données que l'utilisateur voit dans l'application, sans les montants calculés à partir d'elles, et sans aucun mot de passe, code ni secret de connexion, ni le journal de sécurité.
 - Changer le mot de passe ou l'adresse e-mail, ou télécharger ses données, demande de confirmer son identité : le mot de passe, et un code de l'application ou un code de secours si la double authentification est activée, ou une passkey.
 - La nouvelle adresse e-mail doit être confirmée par un lien. L'ancienne adresse reçoit un message qui prévient du changement.
-- Pour confirmer sa nouvelle adresse, l'utilisateur ouvre le lien reçu et saisit son mot de passe. Tant qu'elle n'est pas confirmée, l'ancienne reste valable. Un nouveau lien remplace l'ancien.
-- La demande de changement affiche le même message, que la nouvelle adresse soit libre ou déjà utilisée.
+- Pour confirmer sa nouvelle adresse, l'utilisateur ouvre le lien reçu : son identité a déjà été confirmée au moment de la demande. Tant qu'elle n'est pas confirmée, l'ancienne reste valable. Un nouveau lien remplace l'ancien.
+- Si la nouvelle adresse est déjà utilisée par un autre compte, la demande est refusée et l'application le dit, comme à l'inscription.
 - L'ancienne adresse est prévenue une fois le changement confirmé.
 - Après un changement ou une récupération de mot de passe, les autres appareils connectés sont déconnectés.
 
@@ -175,4 +175,5 @@
 - La suppression demande de confirmer son identité : le mot de passe, et un code si la double authentification est activée, ou une passkey, puis de confirmer.
 - La demande de suppression révoque aussi l'autorisation donnée à la banque. Les comptes et les transactions restent jusqu'à l'effacement, sans mise à jour.
 - Après la demande, l'utilisateur a 30 jours pour changer d'avis : se reconnecter annule la suppression. Il retrouve alors toutes ses données, et n'a qu'à renouveler l'autorisation de sa banque. Passé ce délai, toutes ses données sont effacées définitivement, y compris des sauvegardes au plus tard 30 jours après. Dans le journal de sécurité, ses événements perdent son identifiant et son adresse IP.
+- Le service d'identité garde l'historique des connexions, adresse e-mail et adresse IP comprises, un an après chaque connexion, même après l'effacement du compte : il sert à la sécurité.
 - Un e-mail confirme la demande de suppression, un autre son annulation, et un dernier l'effacement définitif.

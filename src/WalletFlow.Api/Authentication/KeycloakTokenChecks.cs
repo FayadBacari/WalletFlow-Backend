@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using WalletFlow.Api.Contracts;
 using WalletFlow.Application.KeycloakProfiles;
@@ -123,11 +124,17 @@ public static class KeycloakTokenChecks
     // « reauthenticationRequired » : l'application relance la connexion de Keycloak, puis refait la demande.
     public static ObjectResult AnswerReauthenticationRequired(this ControllerBase controller)
     {
+        return CreateReauthenticationAnswer(controller.HttpContext, controller.ProblemDetailsFactory);
+    }
+
+    // Donne la même réponse depuis un filtre, qui n'a pas de contrôleur.
+    public static ObjectResult CreateReauthenticationAnswer(HttpContext httpContext, ProblemDetailsFactory problemDetailsFactory)
+    {
         var errors = new ModelStateDictionary();
         errors.AddModelError(ErrorMessages.ReauthenticationRequiredKey, ErrorMessages.ReauthenticationRequired);
-        var problem = controller.ProblemDetailsFactory.CreateValidationProblemDetails(
-            controller.HttpContext, errors, StatusCodes.Status401Unauthorized, WalletFlowAuthentication.LoginRequiredMessage);
-        controller.Response.Headers.WWWAuthenticate = "Bearer";
+        var problem = problemDetailsFactory.CreateValidationProblemDetails(
+            httpContext, errors, StatusCodes.Status401Unauthorized, WalletFlowAuthentication.LoginRequiredMessage);
+        httpContext.Response.Headers.WWWAuthenticate = "Bearer";
 
         return new ObjectResult(problem) { StatusCode = StatusCodes.Status401Unauthorized };
     }

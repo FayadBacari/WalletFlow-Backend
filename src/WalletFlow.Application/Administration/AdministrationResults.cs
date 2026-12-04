@@ -3,14 +3,18 @@ namespace WalletFlow.Application.Administration;
 // Ce que donne la vérification d'une route d'administration (SS §4, §8).
 public enum AdministratorAccess
 {
-    // L'utilisateur est administrateur, avec la double authentification activée.
+    // L'utilisateur est administrateur, avec la double authentification activée, et sa connexion est plus récente qu'elle.
     Granted,
 
     // L'utilisateur n'est pas administrateur.
     NotAdministrator,
 
     // L'administrateur n'a pas activé la double authentification : il doit le faire avant d'utiliser l'administration.
-    TwoFactorRequired
+    TwoFactorRequired,
+
+    // La connexion du jeton est plus ancienne que l'activation de la double authentification : elle ne s'en est pas servie.
+    // L'administrateur doit se reconnecter.
+    LoginBeforeTwoFactor
 }
 
 // Résultat de la recherche d'un compte par son adresse : toujours une seule des formes écrites ici.

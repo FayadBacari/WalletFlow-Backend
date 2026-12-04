@@ -28,6 +28,12 @@ public sealed class KeycloakAccountsNotConfigured : IKeycloakAccounts
     // Refuse le retrait de la double authentification.
     public Task RemoveTwoFactorAsync(Guid keycloakSubject, CancellationToken cancellationToken = default) => throw new KeycloakUnavailableException(Reason);
 
+    // Refuse la lecture des passkeys.
+    public Task<List<KeycloakPasskey>> ListPasskeysAsync(Guid keycloakSubject, CancellationToken cancellationToken = default) => throw new KeycloakUnavailableException(Reason);
+
+    // Refuse le retrait d'une passkey.
+    public Task<bool> RemovePasskeyAsync(Guid keycloakSubject, Guid passkeyId, CancellationToken cancellationToken = default) => throw new KeycloakUnavailableException(Reason);
+
     // Refuse la vérification du mot de passe.
     public Task<bool> IsPasswordRightAsync(string email, string password, CancellationToken cancellationToken = default) => throw new KeycloakUnavailableException(Reason);
 

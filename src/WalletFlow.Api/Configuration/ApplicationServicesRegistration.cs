@@ -89,6 +89,7 @@ public static class ApplicationServicesRegistration
         services.AddScoped<BackupCodeAlertService>();
         services.AddScoped<KeycloakTwoFactorLinkService>();
         services.AddScoped<KeycloakTwoFactorRemovalService>();
+        services.AddScoped<KeycloakPasskeyService>();
         services.AddScoped<UnconfirmedAccountsCleanupService>();
         services.AddScoped<LinkEmailPreparation>();
         services.AddScoped<NoticeEmailPreparation>();

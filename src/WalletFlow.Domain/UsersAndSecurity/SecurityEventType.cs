@@ -18,5 +18,6 @@ public enum SecurityEventType
     DeletionCancellation,  // annulation_suppression
     AdminAction,           // action_admin
     RoleChange,            // changement_role
-    AccessDenied           // acces_refuse
+    AccessDenied,          // acces_refuse
+    PasskeyRemoval         // retrait_passkey
 }

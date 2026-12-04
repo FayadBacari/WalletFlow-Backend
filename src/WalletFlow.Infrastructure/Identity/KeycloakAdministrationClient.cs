@@ -17,6 +17,7 @@ public sealed class KeycloakAdministrationClient : IKeycloakAccounts, IDisposabl
 
     private const string OtpCredential = "otp";
     private const string RecoveryCodesCredential = "recovery-authn-codes";
+    private const string PasskeyCredential = "webauthn-passwordless";
     private const string PasswordCredential = "password";
     private const string UpdatePasswordAction = "UPDATE_PASSWORD";
     private const string TemporaryLockoutEvent = "USER_DISABLED_BY_TEMPORARY_LOCKOUT";
@@ -146,6 +147,35 @@ public sealed class KeycloakAdministrationClient : IKeycloakAccounts, IDisposabl
                 await SendWithoutAnswerAsync(HttpMethod.Delete, "/users/" + keycloakSubject + "/credentials/" + credentialId, cancellationToken);
             }
         }
+    }
+
+    // Lit les moyens de connexion du compte et garde ses passkeys. Un compte qui n'existe plus n'en a aucune.
+    public async Task<List<KeycloakPasskey>> ListPasskeysAsync(Guid keycloakSubject, CancellationToken cancellationToken = default)
+    {
+        var credentials = await GetJsonAsync("/users/" + keycloakSubject + "/credentials", cancellationToken);
+
+        return credentials == null ? new List<KeycloakPasskey>() : ReadPasskeys(credentials.Value);
+    }
+
+    // Retire la passkey seulement si ce compte en a une avec cet identifiant : l'identifiant d'un autre moyen de connexion, ou
+    // d'un autre compte, ne retire rien. Une passkey retirée entre-temps par une autre requête donne faux.
+    public async Task<bool> RemovePasskeyAsync(Guid keycloakSubject, Guid passkeyId, CancellationToken cancellationToken = default)
+    {
+        var passkeys = await ListPasskeysAsync(keycloakSubject, cancellationToken);
+        if (passkeys.All(passkey => passkey.Id != passkeyId))
+        {
+            return false;
+        }
+
+        var path = "/users/" + keycloakSubject + "/credentials/" + passkeyId;
+        using var response = await SendAdminAsync(HttpMethod.Delete, path, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+
+        EnsureSuccess(response, path);
+        return true;
     }
 
     // Demande un jeton avec ce mot de passe seul, par le flux réservé au client de l'API, puis referme aussitôt la session.
@@ -348,6 +378,15 @@ public sealed class KeycloakAdministrationClient : IKeycloakAccounts, IDisposabl
         var types = credentials.EnumerateArray().Select(credential => ReadString(credential, "type")).ToList();
         var password = credentials.EnumerateArray().FirstOrDefault(credential => ReadString(credential, "type") == PasswordCredential);
 
+        // Seule l'application d'authentification fait demander un second facteur à la connexion par mot de passe : des codes de
+        // secours restés seuls n'y changent rien (keycloak/tests/test-realm.py le vérifie). Keycloak accepte plusieurs
+        // applications : la double authentification date de la première. Une application sans date ne permet pas de dater
+        // l'activation : l'administration reste alors fermée, plutôt que d'accepter une connexion peut-être plus ancienne.
+        var appDates = credentials.EnumerateArray()
+            .Where(credential => ReadString(credential, "type") == OtpCredential)
+            .Select(credential => ReadMoment(credential, "createdDate"))
+            .ToList();
+
         return new KeycloakAccount
         {
             Subject = Guid.Parse(ReadString(user, "id") ?? throw new KeycloakUnavailableException("Keycloak a donné un compte sans identifiant.")),
@@ -355,10 +394,31 @@ public sealed class KeycloakAdministrationClient : IKeycloakAccounts, IDisposabl
             IsEmailConfirmed = user.TryGetProperty("emailVerified", out var verified) && verified.ValueKind == JsonValueKind.True,
             IsLocked = lockout.TryGetProperty("disabled", out var disabled) && disabled.ValueKind == JsonValueKind.True,
             IsTwoFactorEnabled = types.Contains(OtpCredential),
+            TwoFactorEnabledAt = appDates.Contains(null) ? null : appDates.Min(),
             PasswordSetAt = password.ValueKind == JsonValueKind.Object ? ReadMoment(password, "createdDate") : null,
             HasCredentials = types.Count > 0,
             CreatedAt = ReadMoment(user, "createdTimestamp") ?? DateTime.UnixEpoch
         };
+    }
+
+    // Garde les passkeys d'une liste de moyens de connexion, de la plus ancienne à la plus récente.
+    private static List<KeycloakPasskey> ReadPasskeys(JsonElement credentials)
+    {
+        var passkeys = new List<KeycloakPasskey>();
+        foreach (var credential in credentials.EnumerateArray())
+        {
+            if (ReadString(credential, "type") == PasskeyCredential && Guid.TryParse(ReadString(credential, "id"), out var passkeyId))
+            {
+                passkeys.Add(new KeycloakPasskey
+                {
+                    Id = passkeyId,
+                    Label = ReadString(credential, "userLabel"),
+                    CreatedAt = ReadMoment(credential, "createdDate") ?? DateTime.UnixEpoch
+                });
+            }
+        }
+
+        return passkeys.OrderBy(passkey => passkey.CreatedAt).ToList();
     }
 
     // Lit un texte de l'objet JSON, ou null s'il manque.

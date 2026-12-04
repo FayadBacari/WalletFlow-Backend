@@ -15,6 +15,9 @@ public sealed class FakeKeycloakAccounts : IKeycloakAccounts
     public ConcurrentQueue<Guid> Deleted { get; } = new ConcurrentQueue<Guid>();
     public ConcurrentQueue<Guid> Unlocked { get; } = new ConcurrentQueue<Guid>();
     public ConcurrentQueue<Guid> TwoFactorRemoved { get; } = new ConcurrentQueue<Guid>();
+
+    // Les passkeys retirées, par leur identifiant, dans l'ordre.
+    public ConcurrentQueue<Guid> PasskeysRemoved { get; } = new ConcurrentQueue<Guid>();
     public ConcurrentQueue<string> PasswordChecks { get; } = new ConcurrentQueue<string>();
 
     // Des comptes que la liste des non confirmés donne quand même, comme une liste lue juste avant leur confirmation.
@@ -121,10 +124,32 @@ public sealed class FakeKeycloakAccounts : IKeycloakAccounts
         if (Get(keycloakSubject) is FakeAccount account)
         {
             account.IsTwoFactorEnabled = false;
+            account.TwoFactorEnabledAt = null;
         }
 
         TwoFactorRemoved.Enqueue(keycloakSubject);
         return Task.CompletedTask;
+    }
+
+    // Donne les passkeys du compte, de la plus ancienne à la plus récente.
+    public Task<List<KeycloakPasskey>> ListPasskeysAsync(Guid keycloakSubject, CancellationToken cancellationToken = default)
+    {
+        FailIfDown();
+        var passkeys = Get(keycloakSubject)?.Passkeys.Values.OrderBy(passkey => passkey.CreatedAt).ToList();
+        return Task.FromResult(passkeys ?? new List<KeycloakPasskey>());
+    }
+
+    // Retire la passkey si le compte l'a encore, et note le retrait : de deux retraits simultanés, un seul réussit.
+    public Task<bool> RemovePasskeyAsync(Guid keycloakSubject, Guid passkeyId, CancellationToken cancellationToken = default)
+    {
+        FailIfDown();
+        if (Get(keycloakSubject) is not FakeAccount account || !account.Passkeys.TryRemove(passkeyId, out _))
+        {
+            return Task.FromResult(false);
+        }
+
+        PasskeysRemoved.Enqueue(passkeyId);
+        return Task.FromResult(true);
     }
 
     // Compare le mot de passe, et note la vérification.
@@ -209,7 +234,16 @@ public sealed class FakeKeycloakAccounts : IKeycloakAccounts
         public required string Password { get; set; }
         public bool IsLocked { get; set; }
         public bool IsTwoFactorEnabled { get; set; }
+
+        // La date d'activation de la double authentification ; sans date, une double authentification activée date de 1970.
+        public DateTime? TwoFactorEnabledAt { get; set; }
+
+        // Une application d'authentification que Keycloak donnerait sans date d'ajout : le vrai client ne date alors pas l'activation.
+        public bool IsTwoFactorUndated { get; set; }
         public DateTime? PasswordSetAt { get; set; }
+
+        // Les passkeys du compte, par leur identifiant.
+        public ConcurrentDictionary<Guid, KeycloakPasskey> Passkeys { get; } = new ConcurrentDictionary<Guid, KeycloakPasskey>();
         public required DateTime CreatedAt { get; init; }
 
         // Une inscription abandonnée après le clic : Keycloak attend le mot de passe, et le compte n'a aucun moyen de connexion.
@@ -226,6 +260,7 @@ public sealed class FakeKeycloakAccounts : IKeycloakAccounts
                 IsEmailConfirmed = IsEmailConfirmed,
                 IsLocked = IsLocked,
                 IsTwoFactorEnabled = IsTwoFactorEnabled,
+                TwoFactorEnabledAt = IsTwoFactorEnabled && !IsTwoFactorUndated ? TwoFactorEnabledAt ?? DateTime.UnixEpoch : null,
                 PasswordSetAt = PasswordSetAt,
                 HasCredentials = HasCredentials,
                 CreatedAt = CreatedAt

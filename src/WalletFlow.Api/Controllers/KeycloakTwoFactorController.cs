@@ -14,7 +14,7 @@ namespace WalletFlow.Api.Controllers;
 [ApiController]
 [Route("api/account/two-factor")]
 [Authorize]
-[RouteLimit(RateLimitingConfiguration.TwoFactorSettingsPolicy)]
+[RouteLimit(RateLimitingConfiguration.SignInMethodsPolicy)]
 public class KeycloakTwoFactorController : ControllerBase
 {
     public const string DeactivatedMessage = "La double authentification est désactivée.";

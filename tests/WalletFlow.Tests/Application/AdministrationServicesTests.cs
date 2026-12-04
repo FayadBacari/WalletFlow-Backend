@@ -112,17 +112,43 @@ public class AdministrationServicesTests
         var administratorWithoutTwoFactor = AddAccount("admin-sans-double-auth@exemple.test", UserRole.Administrator);
         var accessService = new AdministratorAccessService(accounts, keycloak);
 
-        Assert.Equal(AdministratorAccess.Granted, await accessService.CheckAsync(administrator.Id));
-        Assert.Equal(AdministratorAccess.TwoFactorRequired, await accessService.CheckAsync(administratorWithoutTwoFactor.Id));
-        Assert.Equal(AdministratorAccess.NotAdministrator, await accessService.CheckAsync(user.Id));
-        Assert.Equal(AdministratorAccess.NotAdministrator, await accessService.CheckAsync(Guid.NewGuid()));
+        Assert.Equal(AdministratorAccess.Granted, await accessService.CheckAsync(administrator.Id, Now));
+        Assert.Equal(AdministratorAccess.TwoFactorRequired, await accessService.CheckAsync(administratorWithoutTwoFactor.Id, Now));
+        Assert.Equal(AdministratorAccess.NotAdministrator, await accessService.CheckAsync(user.Id, Now));
+        Assert.Equal(AdministratorAccess.NotAdministrator, await accessService.CheckAsync(Guid.NewGuid(), Now));
 
         keycloak.IsDown = true;
-        await Assert.ThrowsAsync<KeycloakUnavailableException>(() => accessService.CheckAsync(administrator.Id));
+        await Assert.ThrowsAsync<KeycloakUnavailableException>(() => accessService.CheckAsync(administrator.Id, Now));
         keycloak.IsDown = false;
 
         EntityValues.WriteProperty(administrator, nameof(User.Role), UserRole.User);
-        Assert.Equal(AdministratorAccess.NotAdministrator, await accessService.CheckAsync(administrator.Id));
+        Assert.Equal(AdministratorAccess.NotAdministrator, await accessService.CheckAsync(administrator.Id, Now));
+    }
+
+    // Une connexion plus ancienne que l'activation de la double authentification ne s'en est pas servie : elle est refusée, et
+    // l'administrateur doit se reconnecter. « auth_time » compte en secondes entières : la seconde même de l'activation passe.
+    [Fact]
+    public async Task ALoginOlderThanTheTwoFactorIsRefused()
+    {
+        var enabledAt = new DateTime(2026, 12, 4, 10, 0, 0, 700, DateTimeKind.Utc);
+        keycloak.Get(administrator.KeycloakSubject)!.TwoFactorEnabledAt = enabledAt;
+        var accessService = new AdministratorAccessService(accounts, keycloak);
+
+        Assert.Equal(AdministratorAccess.LoginBeforeTwoFactor,
+            await accessService.CheckAsync(administrator.Id, new DateTime(2026, 12, 4, 9, 59, 59, DateTimeKind.Utc)));
+        Assert.Equal(AdministratorAccess.LoginBeforeTwoFactor, await accessService.CheckAsync(administrator.Id, enabledAt.AddDays(-30)));
+        Assert.Equal(AdministratorAccess.Granted,
+            await accessService.CheckAsync(administrator.Id, new DateTime(2026, 12, 4, 10, 0, 0, DateTimeKind.Utc)));
+        Assert.Equal(AdministratorAccess.Granted, await accessService.CheckAsync(administrator.Id, enabledAt.AddMinutes(5)));
+
+        // Une activation sans date ne dit pas si la connexion l'a suivie : l'administration reste fermée.
+        keycloak.Get(administrator.KeycloakSubject)!.IsTwoFactorUndated = true;
+        Assert.Equal(AdministratorAccess.TwoFactorRequired, await accessService.CheckAsync(administrator.Id, enabledAt.AddMinutes(5)));
+        keycloak.Get(administrator.KeycloakSubject)!.IsTwoFactorUndated = false;
+
+        // Sans double authentification, l'heure de la connexion ne change rien : il faut d'abord l'activer.
+        keycloak.Get(administrator.KeycloakSubject)!.IsTwoFactorEnabled = false;
+        Assert.Equal(AdministratorAccess.TwoFactorRequired, await accessService.CheckAsync(administrator.Id, enabledAt.AddMinutes(5)));
     }
 
     // --- Recherche d'un compte

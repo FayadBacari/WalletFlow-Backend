@@ -63,6 +63,7 @@ public class EnumCodeTablesTests
     [InlineData(SecurityEventType.AdminAction, "action_admin")]
     [InlineData(SecurityEventType.RoleChange, "changement_role")]
     [InlineData(SecurityEventType.AccessDenied, "acces_refuse")]
+    [InlineData(SecurityEventType.PasskeyRemoval, "retrait_passkey")]
     public void SecurityEventTypeIsConvertedIntoItsDatabaseCodeAndBack(
         SecurityEventType securityEventType, string databaseCode)
     {
