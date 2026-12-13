@@ -237,9 +237,14 @@ public sealed class FauxSaltEdge : HttpMessageHandler
         }
 
         return _consentements.TryGetValue(id, out var c) && _connexions.TryGetValue(idConnexion, out var connexion) && connexion.IdConsentement == id
-            ? Reponse(HttpStatusCode.OK, new { data = new { id, status = c.Statut, expires_at = c.ExpireLe, connection_id = idConnexion } })
+            ? Reponse(HttpStatusCode.OK, new { data = new { id, status = c.Statut, expires_at = AuDixiemeDeMicroseconde(c.ExpireLe), connection_id = idConnexion } })
             : Absent();
     }
+
+    // Date avec des fractions de microseconde, comme DateTimeOffset.UtcNow sous Linux, que la base ne garde pas.
+    // Sous macOS, l'horloge s'arrête à la microseconde : sans cela, les tests n'y verraient pas l'écart.
+    private static DateTimeOffset? AuDixiemeDeMicroseconde(DateTimeOffset? date) =>
+        date?.AddTicks(7 - (date.Value.Ticks % 10));
 
     // GET /accounts?connection_id=…
     private HttpResponseMessage LireComptes(System.Collections.Specialized.NameValueCollection requete)

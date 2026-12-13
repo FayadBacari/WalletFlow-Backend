@@ -88,6 +88,18 @@ public sealed class ConnexionTests
     }
 
     [Fact]
+    public void Une_fin_de_consentement_relue_plus_precise_que_la_base_n_est_pas_un_renouvellement()
+    {
+        var connexion = Nouvelle();
+        connexion.EnregistrerEchec(Maintenant);
+        connexion.Renouveler(Maintenant.AddDays(180).AddTicks(7)).ShouldBeFalse();
+        connexion.EchecsDepuis.ShouldBe(Maintenant);
+
+        connexion.Renouveler(Maintenant.AddDays(180).AddTicks(7).AddSeconds(1)).ShouldBeTrue();
+        connexion.EchecsDepuis.ShouldBeNull();
+    }
+
+    [Fact]
     public void Une_tentative_de_doublon_est_signalee_une_heure()
     {
         var connexion = Nouvelle();

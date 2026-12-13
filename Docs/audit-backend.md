@@ -867,7 +867,8 @@ n'y a plus d'écart.
 | Deux refus 429 simultanés écrivaient chacun leur ligne au journal | Suite complète : 2 lignes au lieu d'une | Réservation atomique de la minute. Nouveau test de 16 refus simultanés ; l'ancienne logique y écrit 8 lignes |
 | Le premier test d'i34 ne détectait pas la mutation (« ı » n'est pas ramené à « i ») | Mutation non détectée | Cas remplacé par U+0947, que la base distingue et que l'ancien code effaçait |
 | Code Wolverine généré périmé après le changement d'une signature | Compilation en échec | Procédure écrite dans `deploiement.md` §5 |
-| Une synchronisation redemandée repartait de la connexion chargée au premier passage, sans voir ce qui avait changé en base entre-temps | Première exécution de la CI : 1 test sur 430 en échec, sur un serveur plus lent. Reproduit en local en retardant de 3 s la reprise du bail | Chaque nouveau passage relit la connexion en base (`RelireConnexionAsync`). Nouveau test qui provoque ce croisement à coup sûr : sans la relecture, il échoue |
+| Une synchronisation redemandée repartait de la connexion chargée au premier passage, sans voir ce qui avait changé en base entre-temps | Analyse du premier échec de la CI, reproduit en local en retardant de 3 s la reprise du bail. Ce n'était pas la cause de cet échec : voir la ligne suivante | Chaque nouveau passage relit la connexion en base (`RelireConnexionAsync`). Nouveau test qui provoque ce croisement à coup sûr : sans la relecture, il échoue |
+| La fin du consentement, relue chez le fournisseur avec des fractions de microseconde que la base ne garde pas, passait pour un renouvellement à chaque synchronisation : les échecs étaient oubliés et la connexion ne passait jamais en erreur | Deux exécutions de la CI en échec sous Linux. Invisible sous macOS, dont l'horloge s'arrête à la microseconde. Reproduit en local en donnant au faux fournisseur des dates à 100 ns près | Renouvellement seulement si la fin recule d'au moins une seconde ; test unitaire de cette borne. Le faux Salt Edge renvoie toujours des dates à 100 ns près. L'ancienne règle et une borne stricte sont toutes deux détectées |
 | Les demandes NuGet de Dependabot échouaient dès la restauration : fichiers de verrouillage incomplets (`NU1004`), et versions majeures qui mélangent deux générations de paquets (`NU1109` pour Wolverine 7) | Première exécution de la CI. Chaque demande rejouée sur une copie | Workflow `dependabot-verrouillage.yml`, qui régénère tous les fichiers puis relance la CI ; versions majeures ignorées. Sur une copie, après régénération, les demandes Npgsql 11 et paquets Microsoft 11 compilaient et passaient les 431 tests ; Wolverine 7 ne compile pas (`MultipleHandlerBehavior` a disparu) |
 | Un test comptait toutes les requêtes du faux Salt Edge, que les classes de tests partagent en tournant en parallèle | Échec dans 2 passages sur 3 de la suite complète | Le test ne regarde plus que son propre utilisateur. Une mutation qui appelle le fournisseur avant de refuser le code est détectée |
 
@@ -875,7 +876,7 @@ n'y a plus d'écart.
 
 | Essai | Résultat |
 |---|---|
-| Suites de tests | 232 unitaires, 37 d'architecture, 162 d'intégration (contrat OpenAPI compris), 88 SQL : tous passent. Suite complète rejouée 7 fois, dont 2 limitées à 2 processeurs : 431 tests sur 431 à chaque fois |
+| Suites de tests | 233 unitaires, 37 d'architecture, 162 d'intégration (contrat OpenAPI compris), 88 SQL : tous passent. Suite complète rejouée 7 fois, dont 2 limitées à 2 processeurs : 432 tests sur 432 à chaque fois |
 | Compilation et format | Release : 0 avertissement, 0 erreur ; `dotnet format --verify-no-changes` : aucun écart |
 | Code Wolverine | Régénéré : identique au code versionné (22 fichiers) |
 | Keycloak 26.8.2 jetable | Realm importé. Réglages relus par `verifier-realm.sh`, qui signale un `sslRequired`, un SMTP et un secret différents de ceux attendus. HTTP refusé. Adresse e-mail refusée comme mot de passe. Secret erroné : enregistré comme événement, absent du journal du serveur. `--reinitialiser` et l'avertissement de realm déjà présent vérifiés |
@@ -918,7 +919,7 @@ Ce sont des estimations faites par l'auteur des corrections. Un nouvel audit ind
 | Job | Résultat |
 |---|---|
 | `secrets`, `sbom`, `codeql`, `realm` | Réussis. Le realm, importé dans un vrai Keycloak 26.8.2, est conforme |
-| `compilation-tests` | 429 tests sur 430. Le seul échec révèle un défaut de synchronisation, corrigé depuis (voir 9.6) |
+| `compilation-tests` | 429 tests sur 430. L'échec venait de la précision des dates du consentement (voir 9.6). La pull request n° 5 a encore échoué pour cette raison, avant sa correction |
 | `image` | Pas lancé : il attend la réussite des tests |
 
 Les demandes NuGet de Dependabot échouaient dès la restauration, sauf celle des analyseurs : voir 9.6 et 9.8.
