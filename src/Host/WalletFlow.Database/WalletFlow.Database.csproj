@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <!-- Scripts du schéma (ADR 0006) : le 001 est le MPD de Docs, les suivants vivent dans database/migrations. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../../Docs/merise/mpd.sql" LogicalName="Migrations.001_schema_initial.sql" />
+    <EmbeddedResource Include="../../../database/migrations/*.sql" LogicalName="Migrations.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+</Project>

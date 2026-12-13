@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UserSecretsId>25924e2c-66a1-425b-85a8-ecf50a11b927</UserSecretsId>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- Image conteneur construite par le SDK (dotnet publish -t:PublishContainer), sans Dockerfile.
+       Base aspnet « chiseled » : ni shell ni gestionnaire de paquets, utilisateur non root « app », port 8080.
+       Variante « extra » : elle contient ICU et tzdata, dont l'API a besoin (dates en fr-FR, jours de Paris). -->
+  <PropertyGroup>
+    <ContainerRepository>walletflow-api</ContainerRepository>
+    <ContainerFamily>noble-chiseled-extra</ContainerFamily>
+    <ContainerUser>app</ContainerUser>
+  </PropertyGroup>
+
+  <!-- Les réglages du poste de développement ne partent pas en production. -->
+  <ItemGroup>
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Scalar.AspNetCore" />
+    <PackageReference Include="WolverineFx.RuntimeCompilation" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../Modules/Users/WalletFlow.Users.Infrastructure/WalletFlow.Users.Infrastructure.csproj" />
+    <ProjectReference Include="../../Modules/Banking/WalletFlow.Banking.Infrastructure/WalletFlow.Banking.Infrastructure.csproj" />
+    <ProjectReference Include="../../Modules/Ledger/WalletFlow.Ledger.Infrastructure/WalletFlow.Ledger.Infrastructure.csproj" />
+    <ProjectReference Include="../../Modules/Subscriptions/WalletFlow.Subscriptions.Infrastructure/WalletFlow.Subscriptions.Infrastructure.csproj" />
+    <ProjectReference Include="../../Modules/Notifications/WalletFlow.Notifications.Infrastructure/WalletFlow.Notifications.Infrastructure.csproj" />
+    <ProjectReference Include="../../Aspire/WalletFlow.ServiceDefaults/WalletFlow.ServiceDefaults.csproj" />
+  </ItemGroup>
+</Project>

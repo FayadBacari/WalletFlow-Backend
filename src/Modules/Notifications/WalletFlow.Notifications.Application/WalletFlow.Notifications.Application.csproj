@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../WalletFlow.Notifications.Domain/WalletFlow.Notifications.Domain.csproj" />
+    <ProjectReference Include="../../Users/WalletFlow.Users.Contracts/WalletFlow.Users.Contracts.csproj" />
+    <ProjectReference Include="../../Banking/WalletFlow.Banking.Contracts/WalletFlow.Banking.Contracts.csproj" />
+    <ProjectReference Include="../../Subscriptions/WalletFlow.Subscriptions.Contracts/WalletFlow.Subscriptions.Contracts.csproj" />
+  </ItemGroup>
+</Project>

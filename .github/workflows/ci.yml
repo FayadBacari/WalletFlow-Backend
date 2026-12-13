@@ -1,0 +1,237 @@
+# Intégration continue : format, compilation (analyseurs bloquants), audit NuGet bloquant à la restauration (paquets
+# directs et indirects, Directory.Build.props), code Wolverine pré-généré, tests unitaires, d'architecture et
+# d'intégration sur un vrai PostgreSQL 18, image conteneur démarrée, realm Keycloak importé et relu, analyse CodeQL,
+# recherche de secrets, garde du secret Keycloak, SBOM.
+# Chaque action est épinglée par l'empreinte de son commit (la version est en commentaire).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  compilation-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-seulement
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      WALLETFLOW_TESTS_PG: Host=localhost;Port=5432;Database=postgres;Username=ci;Password=ci-seulement
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restauration (fichiers de verrouillage)
+        run: dotnet restore WalletFlow.slnx --locked-mode
+      - name: Format
+        run: dotnet format WalletFlow.slnx --verify-no-changes --no-restore
+      - name: Compilation
+        run: dotnet build WalletFlow.slnx -c Release --no-restore
+      - name: Code Wolverine pré-généré à jour
+        # La production charge ce code sans rien compiler (mode Static) : un gestionnaire ajouté ou modifié
+        # sans « codegen write » la ferait échouer au premier message.
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+        run: |
+          dotnet run --project src/Host/WalletFlow.Api -c Release --no-build -- codegen write
+          git add --intent-to-add src/Host/WalletFlow.Api/Internal/Generated
+          git diff --exit-code -- src/Host/WalletFlow.Api/Internal/Generated
+      - name: Tests
+        run: dotnet test --solution WalletFlow.slnx -c Release --no-build
+
+  image:
+    # Image conteneur construite par le SDK, puis démarrée en production contre une base migrée : elle doit
+    # tourner sous l'utilisateur non root, trouver ICU et tzdata, répondre sur ses points de santé et refuser
+    # un appel sans jeton.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: compilation-tests
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-seulement
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: localhost
+      PGUSER: ci
+      PGPASSWORD: ci-seulement
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Image (archive, sans démon Docker)
+        run: >-
+          dotnet publish src/Host/WalletFlow.Api -c Release -r linux-x64 -t:PublishContainer
+          -p:RestoreLockedMode=true -p:ContainerImageTag=ci
+          -p:ContainerArchiveOutputPath="$RUNNER_TEMP/walletflow-api.tar.gz"
+      - name: Base migrée
+        env:
+          WALLETFLOW_MIGRATIONS_CONNEXION: Host=localhost;Port=5432;Database=walletflow_image;Username=ci;Password=ci-seulement
+        run: |
+          psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE walletflow_image"
+          dotnet run --project src/Host/WalletFlow.Database -c Release -p:RestoreLockedMode=true -- appliquer
+          psql -d walletflow_image -v ON_ERROR_STOP=1 -c "ALTER ROLE walletflow_api WITH LOGIN PASSWORD 'ci-seulement'; ALTER ROLE walletflow_systeme WITH LOGIN PASSWORD 'ci-seulement';"
+      - name: Démarrage de l'image
+        run: |
+          docker load --input "$RUNNER_TEMP/walletflow-api.tar.gz"
+          test "$(docker image inspect walletflow-api:ci --format '{{.Config.User}}')" = "app"
+          # Réglages de production factices mais complets : l'API refuse de démarrer s'il en manque un (§8).
+          cle_callbacks="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout)"
+          reglages=(
+            --env ASPNETCORE_ENVIRONMENT=Production
+            --env AllowedHosts=localhost
+            --env Proxy__Reseaux__0=10.0.0.0/8
+            --env "ConnectionStrings__WalletFlowApi=Host=localhost;Database=walletflow_image;Username=walletflow_api;Password=ci-seulement"
+            --env "ConnectionStrings__WalletFlowSysteme=Host=localhost;Database=walletflow_image;Username=walletflow_systeme;Password=ci-seulement"
+            --env Messagerie__ModeDurabilite=Solo
+            --env Keycloak__Autorite=https://auth.ci.test/realms/walletflow
+            --env Keycloak__SecretAdministration=secret-ci-seulement
+            --env Emails__Hote=smtp.ci.test
+            --env Emails__Expediteur=alertes@ci.test
+            --env SaltEdge__AppId=app-id-ci
+            --env SaltEdge__Secret=secret-ci-seulement
+            --env "SaltEdge__CleCallbackPublique=$cle_callbacks"
+            --env SaltEdge__AdresseCallbacks=https://api.ci.test/v1/salt-edge/callbacks
+          )
+          # Un secret manquant : le conteneur doit s'arrêter en erreur au lieu de démarrer (124 : il tournait encore).
+          code=0
+          timeout 60 docker run --name sans-secret --network host "${reglages[@]}" --env SaltEdge__Secret= walletflow-api:ci || code=$?
+          docker rm --force sans-secret > /dev/null 2>&1 || true
+          if [ "$code" -eq 0 ] || [ "$code" -eq 124 ]; then
+            echo "L'API a démarré sans SaltEdge:Secret (code $code)"; exit 1
+          fi
+          docker run --detach --name api --network host "${reglages[@]}" walletflow-api:ci
+          for essai in $(seq 1 30); do
+            if curl --silent --fail http://localhost:8080/sante/pret > /dev/null; then break; fi
+            sleep 2
+          done
+          curl --silent --fail http://localhost:8080/sante/vivant
+          curl --silent --fail http://localhost:8080/sante/pret
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:8080/v1/me)" = "401"
+      - name: Journaux de l'API
+        if: always()
+        run: docker logs api || true
+
+  realm:
+    # Le realm versionné est importé par la version de Keycloak visée, puis ses réglages de sécurité sont relus par
+    # l'API d'administration (keycloak/verifier-realm.sh) : un fichier qui ne s'importe plus, ou un réglage perdu,
+    # arrête la CI. Aucune variable ne remplace les valeurs par défaut du fichier : ce sont celles de production.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Import du realm et relecture de ses réglages
+        run: |
+          KC_BOOTSTRAP_ADMIN_USERNAME=admin-ci
+          KC_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          KC_ADMIN_CLIENT_SECRET="$(openssl rand -hex 32)"
+          export KC_BOOTSTRAP_ADMIN_USERNAME KC_BOOTSTRAP_ADMIN_PASSWORD KC_ADMIN_CLIENT_SECRET
+          keycloak/verifier-secret-avant-import.sh
+          docker run --detach --name keycloak --network host \
+            --env KC_BOOTSTRAP_ADMIN_USERNAME --env KC_BOOTSTRAP_ADMIN_PASSWORD --env KC_ADMIN_CLIENT_SECRET \
+            --volume "$PWD/keycloak/walletflow-realm.json:/opt/keycloak/data/import/walletflow-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.8.2 start-dev --http-port 8080 --health-enabled true --import-realm
+          for essai in $(seq 1 60); do
+            if curl --silent --fail http://localhost:9000/health/ready > /dev/null; then break; fi
+            sleep 3
+          done
+          keycloak/verifier-realm.sh http://localhost:8080
+      - name: Journaux de Keycloak
+        if: always()
+        run: docker logs keycloak || true
+
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: csharp
+          build-mode: manual
+          queries: security-extended
+      - run: dotnet build WalletFlow.slnx -c Release
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Secret du client d'administration Keycloak
+        # Le realm ne contient que la variable, jamais une valeur ; la garde d'import refuse une variable
+        # absente, vide, courte ou restée sous forme de texte de substitution.
+        run: |
+          test "$(grep -c '"secret": "${KC_ADMIN_CLIENT_SECRET}"' keycloak/walletflow-realm.json)" -eq 1
+          if grep -nE '"secret": "[^$]' keycloak/walletflow-realm.json; then exit 1; fi
+          garde=keycloak/verifier-secret-avant-import.sh
+          if env -u KC_ADMIN_CLIENT_SECRET "$garde"; then exit 1; fi
+          if KC_ADMIN_CLIENT_SECRET='${KC_ADMIN_CLIENT_SECRET}-0123456789abcdef0123456789' "$garde"; then exit 1; fi
+          if KC_ADMIN_CLIENT_SECRET=court "$garde"; then exit 1; fi
+          KC_ADMIN_CLIENT_SECRET="$(openssl rand -hex 32)" "$garde"
+
+  sbom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          artifact-name: walletflow-sbom.spdx.json

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../WalletFlow.Banking.Application/WalletFlow.Banking.Application.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WalletFlow.BuildingBlocks.Infrastructure/WalletFlow.BuildingBlocks.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

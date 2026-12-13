@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="../../../BuildingBlocks/WalletFlow.BuildingBlocks/WalletFlow.BuildingBlocks.csproj" />
+  </ItemGroup>
+</Project>

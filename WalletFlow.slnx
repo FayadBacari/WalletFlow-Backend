@@ -1,0 +1,51 @@
+<Solution>
+  <Folder Name="/src/Aspire/">
+    <Project Path="src/Aspire/WalletFlow.ServiceDefaults/WalletFlow.ServiceDefaults.csproj" />
+  </Folder>
+  <Folder Name="/src/BuildingBlocks/">
+    <Project Path="src/BuildingBlocks/WalletFlow.BuildingBlocks.Infrastructure/WalletFlow.BuildingBlocks.Infrastructure.csproj" />
+    <Project Path="src/BuildingBlocks/WalletFlow.BuildingBlocks/WalletFlow.BuildingBlocks.csproj" />
+  </Folder>
+  <Folder Name="/src/Host/">
+    <Project Path="src/Host/WalletFlow.Api/WalletFlow.Api.csproj" />
+    <Project Path="src/Host/WalletFlow.Database/WalletFlow.Database.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Banking/">
+    <Project Path="src/Modules/Banking/WalletFlow.Banking.Application/WalletFlow.Banking.Application.csproj" />
+    <Project Path="src/Modules/Banking/WalletFlow.Banking.Contracts/WalletFlow.Banking.Contracts.csproj" />
+    <Project Path="src/Modules/Banking/WalletFlow.Banking.Domain/WalletFlow.Banking.Domain.csproj" />
+    <Project Path="src/Modules/Banking/WalletFlow.Banking.Infrastructure/WalletFlow.Banking.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Ledger/">
+    <Project Path="src/Modules/Ledger/WalletFlow.Ledger.Application/WalletFlow.Ledger.Application.csproj" />
+    <Project Path="src/Modules/Ledger/WalletFlow.Ledger.Contracts/WalletFlow.Ledger.Contracts.csproj" />
+    <Project Path="src/Modules/Ledger/WalletFlow.Ledger.Domain/WalletFlow.Ledger.Domain.csproj" />
+    <Project Path="src/Modules/Ledger/WalletFlow.Ledger.Infrastructure/WalletFlow.Ledger.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Notifications/">
+    <Project Path="src/Modules/Notifications/WalletFlow.Notifications.Application/WalletFlow.Notifications.Application.csproj" />
+    <Project Path="src/Modules/Notifications/WalletFlow.Notifications.Domain/WalletFlow.Notifications.Domain.csproj" />
+    <Project Path="src/Modules/Notifications/WalletFlow.Notifications.Infrastructure/WalletFlow.Notifications.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Subscriptions/">
+    <Project Path="src/Modules/Subscriptions/WalletFlow.Subscriptions.Application/WalletFlow.Subscriptions.Application.csproj" />
+    <Project Path="src/Modules/Subscriptions/WalletFlow.Subscriptions.Contracts/WalletFlow.Subscriptions.Contracts.csproj" />
+    <Project Path="src/Modules/Subscriptions/WalletFlow.Subscriptions.Domain/WalletFlow.Subscriptions.Domain.csproj" />
+    <Project Path="src/Modules/Subscriptions/WalletFlow.Subscriptions.Infrastructure/WalletFlow.Subscriptions.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Users/">
+    <Project Path="src/Modules/Users/WalletFlow.Users.Application/WalletFlow.Users.Application.csproj" />
+    <Project Path="src/Modules/Users/WalletFlow.Users.Contracts/WalletFlow.Users.Contracts.csproj" />
+    <Project Path="src/Modules/Users/WalletFlow.Users.Domain/WalletFlow.Users.Domain.csproj" />
+    <Project Path="src/Modules/Users/WalletFlow.Users.Infrastructure/WalletFlow.Users.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WalletFlow.ArchitectureTests/WalletFlow.ArchitectureTests.csproj" />
+    <Project Path="tests/WalletFlow.Banking.UnitTests/WalletFlow.Banking.UnitTests.csproj" />
+    <Project Path="tests/WalletFlow.IntegrationTests/WalletFlow.IntegrationTests.csproj" />
+    <Project Path="tests/WalletFlow.Ledger.UnitTests/WalletFlow.Ledger.UnitTests.csproj" />
+    <Project Path="tests/WalletFlow.Notifications.UnitTests/WalletFlow.Notifications.UnitTests.csproj" />
+    <Project Path="tests/WalletFlow.Subscriptions.UnitTests/WalletFlow.Subscriptions.UnitTests.csproj" />
+    <Project Path="tests/WalletFlow.Users.UnitTests/WalletFlow.Users.UnitTests.csproj" />
+  </Folder>
+</Solution>

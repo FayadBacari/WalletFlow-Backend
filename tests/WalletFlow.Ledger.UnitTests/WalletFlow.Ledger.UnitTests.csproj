@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="CsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Modules/Ledger/WalletFlow.Ledger.Domain/WalletFlow.Ledger.Domain.csproj" />
+    <ProjectReference Include="../../src/Modules/Ledger/WalletFlow.Ledger.Application/WalletFlow.Ledger.Application.csproj" />
+    <ProjectReference Include="../../src/Modules/Ledger/WalletFlow.Ledger.Infrastructure/WalletFlow.Ledger.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

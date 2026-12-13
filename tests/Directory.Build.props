@@ -1,0 +1,8 @@
+<Project>
+  <!-- Réglages communs des projets de tests, en plus de ceux de la racine. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

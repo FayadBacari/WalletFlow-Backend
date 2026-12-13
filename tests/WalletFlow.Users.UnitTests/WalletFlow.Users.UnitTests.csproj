@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Modules/Users/WalletFlow.Users.Domain/WalletFlow.Users.Domain.csproj" />
+    <ProjectReference Include="../../src/Modules/Users/WalletFlow.Users.Application/WalletFlow.Users.Application.csproj" />
+    <ProjectReference Include="../../src/Modules/Users/WalletFlow.Users.Infrastructure/WalletFlow.Users.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

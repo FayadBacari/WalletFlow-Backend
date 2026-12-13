@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="CsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Modules/Notifications/WalletFlow.Notifications.Domain/WalletFlow.Notifications.Domain.csproj" />
+    <ProjectReference Include="../../src/Modules/Notifications/WalletFlow.Notifications.Application/WalletFlow.Notifications.Application.csproj" />
+    <ProjectReference Include="../../src/Modules/Notifications/WalletFlow.Notifications.Infrastructure/WalletFlow.Notifications.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

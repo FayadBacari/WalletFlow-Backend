@@ -1,0 +1,29 @@
+# Compilation
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+*.suo
+.vs/
+.idea/
+.vscode/
+
+# Outils téléchargés en local (Keycloak, etc.) et leurs données
+.outils/
+
+# Fichiers du système
+.DS_Store
+
+# Rapports
+StrykerOutput/
+coverage*/
+
+# Secrets
+*.pfx
+*.pem
+.env
+appsettings.*.local.json
+
+# Contrat OpenAPI produit par le test quand il diffère de l'instantané
+*.recu.json

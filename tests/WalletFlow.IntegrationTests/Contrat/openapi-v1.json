@@ -1,0 +1,2509 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "WalletFlow",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/comptes": {
+      "get": {
+        "tags": [
+          "Connexions bancaires"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CompteDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "tags": [
+          "Profil"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfilDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Profil"
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/me/cgu": {
+      "post": {
+        "tags": [
+          "Profil"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccepterCguRequete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/me/preferences": {
+      "put": {
+        "tags": [
+          "Profil"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesRequete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/me/export": {
+      "get": {
+        "tags": [
+          "Profil"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/connexions": {
+      "get": {
+        "tags": [
+          "Connexions bancaires"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnexionDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Connexions bancaires"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OuvrirConnexionRequete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionConnexionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/connexions/{id}/actualisation": {
+      "post": {
+        "tags": [
+          "Connexions bancaires"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/connexions/{id}/renouvellement": {
+      "post": {
+        "tags": [
+          "Connexions bancaires"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionConnexionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/connexions/{id}": {
+      "delete": {
+        "tags": [
+          "Connexions bancaires"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/categories": {
+      "get": {
+        "tags": [
+          "Catégories"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CategorieDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Catégories"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategorieRequete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategorieDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/categories/{id}": {
+      "put": {
+        "tags": [
+          "Catégories"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategorieRequete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategorieDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Catégories"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "remplacement",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/paiements": {
+      "get": {
+        "tags": [
+          "Paiements"
+        ],
+        "parameters": [
+          {
+            "name": "debut",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "fin",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "categorie",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "avecSousCategories",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "comptes",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "name": "statut",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/StatutPaiement"
+            }
+          },
+          {
+            "name": "apres",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taille",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagePaiementsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/paiements/{id}": {
+      "get": {
+        "tags": [
+          "Paiements"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaiementDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/paiements/{id}/categorie": {
+      "put": {
+        "tags": [
+          "Paiements"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChoixCategorieRequete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaiementDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Paiements"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaiementDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/regles": {
+      "get": {
+        "tags": [
+          "Règles de classement"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegleDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/regles/{id}": {
+      "delete": {
+        "tags": [
+          "Règles de classement"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/statistiques/repartition": {
+      "get": {
+        "tags": [
+          "Graphique des dépenses"
+        ],
+        "parameters": [
+          {
+            "name": "mois",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "debut",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "fin",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "devise",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "comptes",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepartitionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/statistiques/categories/{id}": {
+      "get": {
+        "tags": [
+          "Graphique des dépenses"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mois",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "debut",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "fin",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "devise",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "comptes",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepartitionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/statistiques/categories/{id}/evolution": {
+      "get": {
+        "tags": [
+          "Graphique des dépenses"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "devise",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "comptes",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvolutionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/abonnements": {
+      "get": {
+        "tags": [
+          "Abonnements"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AbonnementDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/abonnements/{id}": {
+      "get": {
+        "tags": [
+          "Abonnements"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetailAbonnementDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Abonnements"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbonnementRequete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbonnementDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/alertes": {
+      "get": {
+        "tags": [
+          "Alertes"
+        ],
+        "parameters": [
+          {
+            "name": "nonLues",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "apres",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taille",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageAlertesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/alertes/{id}/lue": {
+      "put": {
+        "tags": [
+          "Alertes"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/v1/alertes/{id}": {
+      "delete": {
+        "tags": [
+          "Alertes"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Jeton absent, invalide ou expiré."
+          },
+          "default": {
+            "description": "Erreur : refus métier (400, 403, 404, 409), limite de débit (429) ou panne (500, 503).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probleme"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AbonnementDto": {
+        "required": [
+          "id",
+          "nom",
+          "periodicite",
+          "devise",
+          "montantActuel",
+          "dernierPaiementLe",
+          "prochainPaiementLe",
+          "decision",
+          "activite",
+          "alertesPrix",
+          "detecteLe"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "periodicite": {
+            "$ref": "#/components/schemas/Periodicite"
+          },
+          "devise": {
+            "type": "string"
+          },
+          "montantActuel": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "dernierPaiementLe": {
+            "type": "string",
+            "format": "date"
+          },
+          "prochainPaiementLe": {
+            "type": "string",
+            "format": "date"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "activite": {
+            "$ref": "#/components/schemas/Activite"
+          },
+          "alertesPrix": {
+            "type": "boolean"
+          },
+          "detecteLe": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AbonnementRequete": {
+        "required": [
+          "nom",
+          "decision",
+          "alertesPrix"
+        ],
+        "type": "object",
+        "properties": {
+          "nom": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Decision"
+              }
+            ]
+          },
+          "alertesPrix": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        }
+      },
+      "AccepterCguRequete": {
+        "required": [
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "Activite": {
+        "enum": [
+          "Actif",
+          "Termine"
+        ]
+      },
+      "AlerteDto": {
+        "required": [
+          "id",
+          "type",
+          "idAbonnement",
+          "idConnexion",
+          "nom",
+          "montantPrecedent",
+          "montant",
+          "devise",
+          "datePrecedente",
+          "date",
+          "creeLe",
+          "lueLe"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TypeAlerte"
+          },
+          "idAbonnement": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "idConnexion": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "montantPrecedent": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "montant": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "devise": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "datePrecedente": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "creeLe": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lueLe": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "CategorieDto": {
+        "required": [
+          "id",
+          "nom",
+          "couleur",
+          "idParent",
+          "codeSysteme",
+          "estSysteme",
+          "horsDepenses"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "couleur": {
+            "type": "string"
+          },
+          "idParent": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "codeSysteme": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "estSysteme": {
+            "type": "boolean"
+          },
+          "horsDepenses": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CategorieRequete": {
+        "required": [
+          "nom",
+          "couleur",
+          "idParent"
+        ],
+        "type": "object",
+        "properties": {
+          "nom": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "couleur": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "idParent": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "ChoixCategorieRequete": {
+        "required": [
+          "idCategorie",
+          "appliquerAuxSimilaires"
+        ],
+        "type": "object",
+        "properties": {
+          "idCategorie": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "appliquerAuxSimilaires": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        }
+      },
+      "CompteDto": {
+        "required": [
+          "id",
+          "idConnexion",
+          "nom",
+          "type",
+          "devise",
+          "clos"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idConnexion": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TypeCompte"
+          },
+          "devise": {
+            "type": "string"
+          },
+          "clos": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConnexionDto": {
+        "required": [
+          "id",
+          "nomBanque",
+          "codeBanque",
+          "etat",
+          "finConsentement",
+          "derniereSynchroLe",
+          "actualisationPossibleLe",
+          "premierImportFini",
+          "tentativeDoublonLe",
+          "comptes"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nomBanque": {
+            "type": "string"
+          },
+          "codeBanque": {
+            "type": "string"
+          },
+          "etat": {
+            "$ref": "#/components/schemas/EtatConnexion"
+          },
+          "finConsentement": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "derniereSynchroLe": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "actualisationPossibleLe": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "premierImportFini": {
+            "type": "boolean"
+          },
+          "tentativeDoublonLe": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "comptes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompteDto"
+            }
+          }
+        }
+      },
+      "Decision": {
+        "enum": [
+          "AConfirmer",
+          "Confirme",
+          "Ignore"
+        ]
+      },
+      "DetailAbonnementDto": {
+        "required": [
+          "abonnement",
+          "historique",
+          "prelevements"
+        ],
+        "type": "object",
+        "properties": {
+          "abonnement": {
+            "$ref": "#/components/schemas/AbonnementDto"
+          },
+          "historique": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MontantDate"
+            }
+          },
+          "prelevements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrelevementDto"
+            }
+          }
+        }
+      },
+      "EtatConnexion": {
+        "enum": [
+          "Active",
+          "ConsentementExpire",
+          "EnErreur"
+        ]
+      },
+      "EvolutionDto": {
+        "required": [
+          "idCategorie",
+          "devise",
+          "mois"
+        ],
+        "type": "object",
+        "properties": {
+          "idCategorie": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "devise": {
+            "type": "string"
+          },
+          "mois": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoisDto"
+            }
+          }
+        }
+      },
+      "LigneStatistique": {
+        "required": [
+          "idCategorie",
+          "nom",
+          "couleur",
+          "total",
+          "part",
+          "nombre",
+          "nombreEnAttente"
+        ],
+        "type": "object",
+        "properties": {
+          "idCategorie": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nom": {
+            "type": "string"
+          },
+          "couleur": {
+            "type": "string"
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "part": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "nombre": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "nombreEnAttente": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "MoisDto": {
+        "required": [
+          "annee",
+          "mois",
+          "total",
+          "debits",
+          "credits",
+          "nombre"
+        ],
+        "type": "object",
+        "properties": {
+          "annee": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "mois": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "debits": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "credits": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "nombre": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "MontantDate": {
+        "required": [
+          "date",
+          "montant"
+        ],
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "montant": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "OuvrirConnexionRequete": {
+        "required": [
+          "codeBanque"
+        ],
+        "type": "object",
+        "properties": {
+          "codeBanque": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "PageAlertesDto": {
+        "required": [
+          "alertes",
+          "nonLues",
+          "suivant"
+        ],
+        "type": "object",
+        "properties": {
+          "alertes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlerteDto"
+            }
+          },
+          "nonLues": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "suivant": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "PagePaiementsDto": {
+        "required": [
+          "elements",
+          "suivant"
+        ],
+        "type": "object",
+        "properties": {
+          "elements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaiementDto"
+            }
+          },
+          "suivant": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "PaiementDto": {
+        "required": [
+          "id",
+          "idCompte",
+          "dateOperation",
+          "montant",
+          "devise",
+          "libelle",
+          "nomMarchand",
+          "montantOrigine",
+          "deviseOrigine",
+          "statut",
+          "idCategorie",
+          "sourceCategorie",
+          "regleProposable"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idCompte": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dateOperation": {
+            "type": "string",
+            "format": "date"
+          },
+          "montant": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "devise": {
+            "type": "string"
+          },
+          "libelle": {
+            "type": "string"
+          },
+          "nomMarchand": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "montantOrigine": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "deviseOrigine": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "statut": {
+            "$ref": "#/components/schemas/StatutPaiement"
+          },
+          "idCategorie": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceCategorie": {
+            "$ref": "#/components/schemas/SourceCategorie"
+          },
+          "regleProposable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Periodicite": {
+        "enum": [
+          "Hebdomadaire",
+          "Mensuelle",
+          "Trimestrielle",
+          "Annuelle"
+        ]
+      },
+      "PreferencesRequete": {
+        "required": [
+          "alertesEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "alertesEmail": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        }
+      },
+      "PrelevementDto": {
+        "required": [
+          "idPaiement",
+          "date",
+          "montant"
+        ],
+        "type": "object",
+        "properties": {
+          "idPaiement": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "montant": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "Probleme": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "urn:walletflow:erreur:{code}"
+          },
+          "title": {
+            "type": "string",
+            "description": "Message pour l'utilisateur."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "code": {
+            "type": "string",
+            "description": "Code stable de l'erreur, par exemple taille-invalide."
+          },
+          "traceId": {
+            "type": "string"
+          }
+        },
+        "description": "Erreur au format ProblemDetails (RFC 9457)."
+      },
+      "ProfilDto": {
+        "required": [
+          "id",
+          "email",
+          "versionCguAcceptee",
+          "cguAccepteesLe",
+          "versionCguCourante",
+          "cguAJour",
+          "alertesEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "versionCguAcceptee": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cguAccepteesLe": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "versionCguCourante": {
+            "type": "string"
+          },
+          "cguAJour": {
+            "type": "boolean"
+          },
+          "alertesEmail": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RegleDto": {
+        "required": [
+          "id",
+          "cleMarchand",
+          "nomMarchand",
+          "idCategorie",
+          "creeLe"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cleMarchand": {
+            "type": "string"
+          },
+          "nomMarchand": {
+            "type": "string"
+          },
+          "idCategorie": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "creeLe": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RepartitionDto": {
+        "required": [
+          "debut",
+          "fin",
+          "devise",
+          "total",
+          "categories"
+        ],
+        "type": "object",
+        "properties": {
+          "debut": {
+            "type": "string",
+            "format": "date"
+          },
+          "fin": {
+            "type": "string",
+            "format": "date"
+          },
+          "devise": {
+            "type": "string"
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LigneStatistique"
+            }
+          }
+        }
+      },
+      "SessionConnexionDto": {
+        "required": [
+          "url",
+          "expireLe"
+        ],
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expireLe": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SourceCategorie": {
+        "enum": [
+          "Manuelle",
+          "Regle",
+          "Defaut"
+        ]
+      },
+      "StatutPaiement": {
+        "enum": [
+          "EnAttente",
+          "Comptabilise"
+        ]
+      },
+      "TypeAlerte": {
+        "enum": [
+          "Doublon",
+          "HaussePrix",
+          "ConsentementBientotExpire",
+          "ConsentementExpire",
+          "ConnexionEnErreur"
+        ]
+      },
+      "TypeCompte": {
+        "enum": [
+          "Courant",
+          "Epargne",
+          "Carte",
+          "Credit",
+          "Autre"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "Bearer": {
+        "type": "http",
+        "description": "Jeton d'accès Keycloak du realm WalletFlow (flux Authorization Code + PKCE).",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Connexions bancaires"
+    },
+    {
+      "name": "Profil"
+    },
+    {
+      "name": "Catégories"
+    },
+    {
+      "name": "Paiements"
+    },
+    {
+      "name": "Règles de classement"
+    },
+    {
+      "name": "Graphique des dépenses"
+    },
+    {
+      "name": "Abonnements"
+    },
+    {
+      "name": "Alertes"
+    }
+  ]
+}

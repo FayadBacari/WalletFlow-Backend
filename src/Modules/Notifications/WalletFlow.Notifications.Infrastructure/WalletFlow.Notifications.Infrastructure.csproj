@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="MailKit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../WalletFlow.Notifications.Application/WalletFlow.Notifications.Application.csproj" />
+    <ProjectReference Include="../../../BuildingBlocks/WalletFlow.BuildingBlocks.Infrastructure/WalletFlow.BuildingBlocks.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

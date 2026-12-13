@@ -1,0 +1,36 @@
+# Mises à jour des dépendances : paquets NuGet (versions centrales) et actions GitHub (empreintes de commit).
+# Les paquets qui doivent changer ensemble arrivent dans une même demande ; un paquet va au premier groupe qui
+# le reconnaît, d'où les groupes précis avant le groupe général « dotnet ».
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Les tables de Wolverine sont créées par la migration 002 : le test de schéma de Wolverine signale toute
+      # différence apportée par une nouvelle version (ADR 0005).
+      wolverine:
+        patterns: ["WolverineFx*"]
+      # Le fournisseur Npgsql d'EF Core suit la version majeure d'EF Core.
+      efcore-npgsql:
+        patterns: ["Npgsql*", "Microsoft.EntityFrameworkCore*"]
+      opentelemetry:
+        patterns: ["OpenTelemetry*"]
+      roslyn:
+        patterns: ["Microsoft.CodeAnalysis*"]
+      fluentvalidation:
+        patterns: ["FluentValidation*"]
+      tests:
+        patterns: ["xunit*", "Microsoft.NET.Test.Sdk", "Shouldly", "CsCheck", "TngTech.ArchUnitNET*"]
+      analyseurs:
+        patterns: ["Meziantou.Analyzer", "SonarAnalyzer.CSharp"]
+      dotnet:
+        patterns: ["Microsoft.*", "System.*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

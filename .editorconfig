@@ -1,0 +1,98 @@
+# Style et analyse du code (plan §8.1). Vérifié en compilation (EnforceCodeStyleInBuild) et par dotnet format en CI.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,props,targets,csproj,slnx,xml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.cs]
+# --- Organisation ---
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+csharp_style_namespace_declarations = file_scoped:error
+csharp_using_directive_placement = outside_namespace:error
+
+# --- Style ---
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = true:suggestion
+csharp_prefer_braces = true:error
+csharp_style_expression_bodied_methods = when_on_single_line:suggestion
+csharp_style_prefer_primary_constructors = true:suggestion
+dotnet_style_qualification_for_field = false:error
+dotnet_style_qualification_for_property = false:error
+dotnet_style_qualification_for_method = false:error
+dotnet_style_qualification_for_event = false:error
+dotnet_style_readonly_field = true:error
+dotnet_style_prefer_auto_properties = true:suggestion
+csharp_new_line_before_open_brace = all
+
+# --- Règles imposées en compilation ---
+dotnet_diagnostic.IDE0005.severity = error   # using inutile
+dotnet_diagnostic.IDE0161.severity = error   # espace de noms en portée de fichier
+dotnet_diagnostic.IDE0011.severity = error   # accolades obligatoires
+dotnet_diagnostic.IDE0044.severity = error   # champ readonly
+dotnet_diagnostic.IDE0055.severity = error   # mise en forme
+
+# --- Règles écartées, avec la raison ---
+# Produit uniquement en français : pas de ressources localisées.
+dotnet_diagnostic.CA1303.severity = none
+# ASP.NET Core n'a pas de contexte de synchronisation : ConfigureAwait(false) n'apporte rien.
+dotnet_diagnostic.CA2007.severity = none
+dotnet_diagnostic.MA0004.severity = none
+# Les types nullables (Nullable=enable, avertissements = erreurs) couvrent déjà les arguments null.
+dotnet_diagnostic.CA1062.severity = none
+# Les modules exposent volontairement leurs types publics entre assemblages (contrats, enregistrement).
+dotnet_diagnostic.CA1515.severity = none
+# Classes instanciées par l'injection de dépendances ou par Wolverine.
+dotnet_diagnostic.CA1812.severity = none
+# Noms de domaine en français : « Paiement », « Compte »… ne sont pas des collisions réelles.
+dotnet_diagnostic.CA1724.severity = none
+# Le suffixe « Async » est porté par les méthodes asynchrones ; les points d'entrée HTTP n'en ont pas besoin.
+dotnet_diagnostic.MA0137.severity = none
+# Les chaînes de format des journaux passent par [LoggerMessage], déjà vérifiées par le générateur.
+dotnet_diagnostic.CA1848.severity = none
+# Messages de journal en texte libre français, structurés par [LoggerMessage].
+dotnet_diagnostic.CA1873.severity = none
+# Les records de contrat exposent des listes en lecture seule : immuables par construction.
+dotnet_diagnostic.CA1002.severity = none
+# Double emploi avec IDE0005, et IDE0005 suffit.
+dotnet_diagnostic.S1128.severity = none
+# Les arguments nommés suffisent : Meziantou demande des noms pour tous les booléens littéraux.
+dotnet_diagnostic.MA0003.severity = none
+# Règle de Sonar redondante avec CA1031 (traitée au cas par cas, avec justification).
+dotnet_diagnostic.S2221.severity = none
+# Les TODO sont interdits par la revue, pas par la compilation.
+dotnet_diagnostic.S1135.severity = none
+# Tranches verticales : une requête, sa réponse et son traitement vivent dans le même fichier.
+dotnet_diagnostic.MA0048.severity = none
+# Le type Resultat offre déjà des fabriques nommées (Succes, Echec) à côté des conversions implicites.
+dotnet_diagnostic.CA2225.severity = none
+# Fabriques statiques nommées d'un type générique (Resultat<T>.Succes) : idiome assumé.
+dotnet_diagnostic.CA1000.severity = none
+
+[tests/**.cs]
+# Les autres règles s'appliquent aux tests comme au code ; seules celles-ci sont coupées, chacune pour sa raison.
+# Noms de tests descriptifs avec soulignés : Methode_Situation_Resultat.
+dotnet_diagnostic.CA1707.severity = none
+# Les routes de l'API sont appelées par leur chemin relatif (« /v1/me ») : un Uri par appel n'ajoute que du bruit.
+dotnet_diagnostic.CA2234.severity = none
+# « == » entre deux chaînes compare déjà en ordinal.
+dotnet_diagnostic.MA0006.severity = none
+# Les collections de chaînes des tests (assertions Shouldly, Distinct, ToHashSet) portent des identifiants et des
+# codes : le comparateur par défaut, ordinal, est celui qu'on veut.
+dotnet_diagnostic.MA0002.severity = none
+# Réponses HTTP et clients de test ne vivent que le temps d'un test, et l'hôte de test les libère avec lui.
+dotnet_diagnostic.CA2000.severity = none
+# Les simulations du détecteur tirent au hasard avec une graine fixe : reproductibles, et sans enjeu de sécurité.
+dotnet_diagnostic.CA5394.severity = none
