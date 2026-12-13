@@ -10,9 +10,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.353, )",
-        "resolved": "3.0.353",
-        "contentHash": "u483r2VxXoBb2ptZNxJpfvDIjbOaHLiY5TbzDt9CgSrE5PStfpeNkaECm2jfl8BY2TpQhTnjr7ro1sZ354gbNQ=="
+        "requested": "[3.0.355, )",
+        "resolved": "3.0.355",
+        "contentHash": "MVFGOHOsHCqPPp3Bzmkzrp36/fNQFzl7Sz6Dt5BXGlLa1vWsSMxxJNn981pzY3mJT/H9NbpOHPA+mZXzsCcv5Q=="
       },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "Direct",
@@ -65,12 +65,6 @@
         }
       },
       "walletflow.subscriptions.domain": {
-        "type": "Project",
-        "dependencies": {
-          "WalletFlow.BuildingBlocks": "[1.0.0, )"
-        }
-      },
-      "walletflow.users.contracts": {
         "type": "Project",
         "dependencies": {
           "WalletFlow.BuildingBlocks": "[1.0.0, )"
