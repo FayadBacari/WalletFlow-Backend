@@ -21,8 +21,8 @@
       },
       "FastExpressionCompiler": {
         "type": "Transitive",
-        "resolved": "5.4.1",
-        "contentHash": "nqMykMspK5cQd35Y8ulQzAujxCcCwZVUne32pC5xNpXqrbPCuKOPMWkKHJ3LveAZPm6dsVvump0TJ1SZ9RzfTQ=="
+        "resolved": "6.0.0",
+        "contentHash": "EvY3eiWFnSYAUd4F4zvt3VTe8z75XxfqEUW3Fp2SsM1El4rfSNzah49/DLk6VlkL5yOLHZXf6XL19HQrcgTDxg=="
       },
       "Humanizer.Core": {
         "type": "Transitive",
@@ -36,10 +36,10 @@
       },
       "JasperFx": {
         "type": "Transitive",
-        "resolved": "2.102.0",
-        "contentHash": "C0d8tXlR1avOvaBpYWri0VzJtpgfmVkK8opXAu2A7fVxsxPVof1xIQj+s0qAOSN8uav7E18iMA6Xhfamh267jg==",
+        "resolved": "3.24.2",
+        "contentHash": "ztLSdEsTz807f06SwInAZWXTYQKKetzxpXqGHmshem0bFK1L2c4HiU4sHXiHdZL6UsAcy4cVLwcFtRTIkkETMA==",
         "dependencies": {
-          "FastExpressionCompiler": "5.4.1",
+          "FastExpressionCompiler": "6.0.0",
           "ImTools": "4.0.0",
           "Microsoft.Bcl.TimeProvider": "10.0.0",
           "Polly.Core": "8.6.5",
@@ -49,16 +49,16 @@
       },
       "JasperFx.Events": {
         "type": "Transitive",
-        "resolved": "2.102.0",
-        "contentHash": "xDAgHYqNwiX4+S6gnevMNhLjI03NRUb2gGqIpAHTd0CXcprcqGb4nivvExHgPoAEh5H0HFNJvn6fVjNGrhhSZg==",
+        "resolved": "3.24.2",
+        "contentHash": "7sGWkN+vfs5vBMSE57RRric6dI4YofpCrBxs+MBqERU6gGQfwG4P4mUuHekqGoBHcHDhaCtBIBxXhZxKdXGwug==",
         "dependencies": {
-          "JasperFx": "2.102.0"
+          "JasperFx": "3.24.2"
         }
       },
       "JasperFx.SourceGenerator": {
         "type": "Transitive",
-        "resolved": "2.102.0",
-        "contentHash": "gvaAyjd2cDZDfSMtEHwZhGQnhJeoQsVNLTP6NkB5tJ/zcB70jOzKFtC0OJI4pgK7W38vdHQuoCJQl1+nCPgghA=="
+        "resolved": "3.24.2",
+        "contentHash": "AksyhVFY0Bv+2toy0ucSpUWHS/2C3ryYGPpM7fB4KzwHlemhoXqCSLwcF3xac6HEwgW2owT6ziX3iNxbFgkQxw=="
       },
       "Microsoft.Bcl.TimeProvider": {
         "type": "Transitive",
@@ -101,6 +101,11 @@
           "Newtonsoft.Json": "13.0.3"
         }
       },
+      "Microsoft.Extensions.DependencyInjection.Abstractions": {
+        "type": "Transitive",
+        "resolved": "11.0.0",
+        "contentHash": "a2c4Kp55miXT6G+DSb75pczXQJHgNMzPyZEyMxrrKxuQrgvctcDWJWD9fVe/uGbQdu4Z0c3B7AVKp1DXmD64nQ=="
+      },
       "Microsoft.Extensions.DependencyModel": {
         "type": "Transitive",
         "resolved": "10.0.4",
@@ -121,8 +126,8 @@
       },
       "NetTopologySuite": {
         "type": "Transitive",
-        "resolved": "2.5.0",
-        "contentHash": "5/+2O2ADomEdUn09mlSigACdqvAf0m/pVPGtIPEPQWnyrVykYY0NlfXLIdkMgi41kvH9kNrPqYaFBTZtHYH7Xw=="
+        "resolved": "2.6.0",
+        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
       },
       "NetTopologySuite.IO.PostGis": {
         "type": "Transitive",
@@ -144,12 +149,12 @@
       },
       "Npgsql.NetTopologySuite": {
         "type": "Transitive",
-        "resolved": "9.0.4",
-        "contentHash": "7AwBLPz8EPmgAXveZ55K0Tz/9bNb8j4VI4pkTOQjyHrce8wWfAA9pefm3REidy+Kt2UFiAWef34YVi7sb/kB4A==",
+        "resolved": "11.0.0",
+        "contentHash": "zVBn87xjPtDmrGNOVyVO7IPPN1dW0l5zbgU4NaJYeTKitfPUi+ea/n0kNhZdFDxXYqe3JqXwbLyvtqZ6pAi7MQ==",
         "dependencies": {
-          "NetTopologySuite": "2.5.0",
+          "NetTopologySuite": "2.6.0",
           "NetTopologySuite.IO.PostGIS": "2.1.0",
-          "Npgsql": "9.0.4"
+          "Npgsql": "11.0.0"
         }
       },
       "Polly.Core": {
@@ -230,39 +235,44 @@
       },
       "Weasel.Core": {
         "type": "Transitive",
-        "resolved": "9.51.2",
-        "contentHash": "xG90aK/KszywGYv1FRL8Bng7BQiUAmhJUFpvGjdFmy05tzJCnymHjDiP54u0c4iXoBKoVlBrx0BOP+q1h/N2/Q==",
+        "resolved": "10.0.3",
+        "contentHash": "No49s9+NWtbwLHTRtPbSE9bOWsB1j4XNZyB2zJTQHigcLI5rq0GyXyHUF9Cos11xlbxCM1m5uic7+j10Ryjazg==",
         "dependencies": {
-          "JasperFx": "2.101.0"
+          "JasperFx": "3.20.1"
         }
       },
       "Weasel.EntityFrameworkCore": {
         "type": "Transitive",
-        "resolved": "9.51.2",
-        "contentHash": "GfC46SATGxGsIUJgXD+lV2SKzmiYs8fa9/XLLxRToDgDmj13tu7xnTeniT1GIKUqDMAJJ6w6gimzpLENm7f7rw==",
+        "resolved": "10.0.3",
+        "contentHash": "bGvmFGelpvDntVnp0XXGM451iojbFc+s+xS737z44NqPYFcDa3RzyBxJ8pjMmIIElroldQW3QmofxezenJMDjw==",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "10.0.0",
-          "Weasel.Core": "9.51.2"
+          "Weasel.Core": "10.0.3"
         }
       },
       "Weasel.Postgresql": {
         "type": "Transitive",
-        "resolved": "9.51.2",
-        "contentHash": "t7SxckIZzwecgg4Wi7Yn8xVPcgh2r2FADwTPQgxtss4wZyyyhBMhtP1bfv+eHYEMZuIPiOV69qRaTO+/5Iz5Iw==",
+        "resolved": "10.0.3",
+        "contentHash": "PbbbOtU8WkYnG35BdBF/6Ywb8zKsbQB0El7TieJkS7U8lj0xsO1ZAi3x1xug+Nm1gNmH5g2uCXxz3TYyQkodTw==",
         "dependencies": {
-          "JasperFx.Events": "2.101.0",
-          "Npgsql": "9.0.4",
-          "Npgsql.NetTopologySuite": "9.0.4",
-          "Weasel.Core": "9.51.2"
+          "JasperFx.Events": "3.20.1",
+          "Npgsql": "11.0.0",
+          "Npgsql.NetTopologySuite": "11.0.0",
+          "Weasel.Core": "10.0.3"
         }
+      },
+      "WolverineFx.Analyzers": {
+        "type": "Transitive",
+        "resolved": "7.1.0",
+        "contentHash": "haweJt9m+G8+xXtClrkNOcmwO4xDIfr9+Jcs0+vBqkveO0RetpbU/urm9+x6gBibevoHmwA8+jIFhFGuDRR4uw=="
       },
       "WolverineFx.RDBMS": {
         "type": "Transitive",
-        "resolved": "6.68.2",
-        "contentHash": "iSGwrO1z5cNqyRTua/qy/3BrY+miWTKQLnoTY9ymTTee4h/bQc2Jo95rq/dZvWQiXIlM7JRVnkS77oX9DzMPHQ==",
+        "resolved": "7.1.0",
+        "contentHash": "dohPnvAIfA4oLEwb/qjziOWSVPGopyrz+394UUyHp1iYREUo8RkgkFm60MPgjeITu8z4D1wYyErkvrM+ek574w==",
         "dependencies": {
-          "Weasel.Core": "9.51.2",
-          "WolverineFx": "6.68.2"
+          "Weasel.Core": "10.0.3",
+          "WolverineFx": "7.1.0"
         }
       },
       "walletflow.banking.contracts": {
@@ -282,9 +292,9 @@
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "WalletFlow.BuildingBlocks": "[1.0.0, )",
-          "WolverineFx": "[6.68.2, )",
-          "WolverineFx.EntityFrameworkCore": "[6.68.2, )",
-          "WolverineFx.Postgresql": "[6.68.2, )"
+          "WolverineFx": "[7.1.0, )",
+          "WolverineFx.EntityFrameworkCore": "[7.1.0, )",
+          "WolverineFx.Postgresql": "[7.1.0, )"
         }
       },
       "walletflow.ledger.application": {
@@ -401,11 +411,21 @@
           "Microsoft.EntityFrameworkCore": "10.0.16"
         }
       },
+      "Microsoft.Extensions.Logging.Abstractions": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "DBqfxE5p/mFWbrJECJHtSUL5PYVjcdFabCdhiolUiMAUNGAI56m2yxKKcpXvWczgNk0YECquO9lC5kh1T9nzig=="
+      },
       "Npgsql": {
         "type": "CentralTransitive",
-        "requested": "[10.0.4, )",
-        "resolved": "10.0.4",
-        "contentHash": "m2VCpcU9MKD8lLxTn+YaNIRWd+Gz3y/9wIaM+2ifDF24xZ2Kvvjx4CDB2BIgobr1Gj6a/gsdmfz1sQ+kmd7liw=="
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "ozQ8GJcEAiW6XSKz2RUpdJDvM4l380BdHx/MRB7QJHL2cTH/0js7f/cisCaYMrZvVUj4/HIW80UjXxI+ikQQzQ==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "11.0.0",
+          "Microsoft.Extensions.Logging.Abstractions": "11.0.0"
+        }
       },
       "Npgsql.EntityFrameworkCore.PostgreSQL": {
         "type": "CentralTransitive",
@@ -420,38 +440,41 @@
       },
       "WolverineFx": {
         "type": "CentralTransitive",
-        "requested": "[6.68.2, )",
-        "resolved": "6.68.2",
-        "contentHash": "bKt97AV3Dxiv/xGSBCEZMHH3tmqXU8ctv+hS7M3xFT1ImFSepta9uvVm+mLpitXToVh1tQuU592GzdUy7HX1cQ==",
+        "requested": "[7.1.0, )",
+        "resolved": "7.1.0",
+        "contentHash": "lR2slUUX5ov0oI6po6ymfnYdHoUp7mI93f28rSVoCy4SsYXhSkHLGcB6PND/+G1/mhGe1fgLi61JCQRZWDWZlw==",
         "dependencies": {
           "Cronos": "0.11.0",
-          "JasperFx": "2.102.0",
-          "JasperFx.Events": "2.102.0",
-          "JasperFx.SourceGenerator": "2.102.0",
-          "NewId": "4.0.1"
+          "JasperFx": "3.24.2",
+          "JasperFx.Events": "3.24.2",
+          "JasperFx.SourceGenerator": "3.24.2",
+          "NewId": "4.0.1",
+          "WolverineFx.Analyzers": "7.1.0"
         }
       },
       "WolverineFx.EntityFrameworkCore": {
         "type": "CentralTransitive",
-        "requested": "[6.68.2, )",
-        "resolved": "6.68.2",
-        "contentHash": "nk4l6udiMjDczgrrjFVNCCp9lAlNNkNxgT2AjC8gG8bFdxaICRhPoat15ZYvwQLTR5DvWmg6SKBgbLZ2A3Oiqw==",
+        "requested": "[7.1.0, )",
+        "resolved": "7.1.0",
+        "contentHash": "q0NnzMqyDc7oWrYwDOCaz0+so0SvlmGL433W81H8m2dDpavakbgeCafEtHAUxLTGZJCbcwe2pyb8eG5bCNQiJg==",
         "dependencies": {
+          "Microsoft.CodeAnalysis.CSharp.Workspaces": "5.9.0",
+          "Microsoft.CodeAnalysis.Workspaces.MSBuild": "5.9.0",
           "Microsoft.EntityFrameworkCore": "10.0.4",
           "Microsoft.EntityFrameworkCore.Design": "10.0.4",
           "Microsoft.EntityFrameworkCore.Relational": "10.0.4",
-          "Weasel.EntityFrameworkCore": "9.51.2",
-          "WolverineFx.RDBMS": "6.68.2"
+          "Weasel.EntityFrameworkCore": "10.0.3",
+          "WolverineFx.RDBMS": "7.1.0"
         }
       },
       "WolverineFx.Postgresql": {
         "type": "CentralTransitive",
-        "requested": "[6.68.2, )",
-        "resolved": "6.68.2",
-        "contentHash": "oMQMD0cKWr3tF3msfwXA5R/6SKo1tDQhV9ypgffNmLfTDATfVmapjlLrOLG6dbsbFY8n8o1WaKY0aMXUdMuwfg==",
+        "requested": "[7.1.0, )",
+        "resolved": "7.1.0",
+        "contentHash": "nE5tRPvKWFJVCnPjdQGI55qrArskQXaqQpSHAvPH0eb5KQsQnIOyq+TP1krwVb3PIPsSbdGsR6e5x/gVaQo5/g==",
         "dependencies": {
-          "Weasel.Postgresql": "9.51.2",
-          "WolverineFx.RDBMS": "6.68.2"
+          "Weasel.Postgresql": "10.0.3",
+          "WolverineFx.RDBMS": "7.1.0"
         }
       }
     },
