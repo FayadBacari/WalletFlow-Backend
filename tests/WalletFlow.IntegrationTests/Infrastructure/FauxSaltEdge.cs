@@ -20,6 +20,7 @@ public sealed class FauxSaltEdge : HttpMessageHandler
     private readonly Dictionary<string, ConsentementFaux> _consentements = new(StringComparer.Ordinal);
     private readonly RSA _cleCallbacks = RSA.Create(2048);
     private readonly ConcurrentDictionary<string, PauseFausse> _pauses = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, PauseFausse> _pausesLecture = new(StringComparer.Ordinal);
     private long _suivant = 100_000;
 
     public ConcurrentQueue<RequeteRecue> Requetes { get; } = new();
@@ -34,6 +35,10 @@ public sealed class FauxSaltEdge : HttpMessageHandler
     // Suspend les lectures de paiements d'une connexion jusqu'à la reprise : la synchronisation qui les lit
     // reste arrêtée en plein appel au fournisseur.
     public PauseFausse Suspendre(string idConnexion) => _pauses[idConnexion] = new PauseFausse();
+
+    // Suspend les lectures de la connexion elle-même jusqu'à la reprise : la synchronisation reste arrêtée à son
+    // premier appel au fournisseur, la connexion locale déjà chargée.
+    public PauseFausse SuspendreLecture(string idConnexion) => _pausesLecture[idConnexion] = new PauseFausse();
 
     // Identifiant numérique suivant, en texte comme dans l'API.
     public string NouvelId() => Interlocked.Increment(ref _suivant).ToString(CultureInfo.InvariantCulture);
@@ -112,7 +117,13 @@ public sealed class FauxSaltEdge : HttpMessageHandler
 
         var segments = chemin.Split('/');
         var requete = HttpUtility.ParseQueryString(uri.Query);
-        if (segments is ["transactions"] && _pauses.TryGetValue(requete["connection_id"] ?? string.Empty, out var pause))
+        var pause = (request.Method.Method, segments) switch
+        {
+            ("GET", ["transactions"]) => _pauses.GetValueOrDefault(requete["connection_id"] ?? string.Empty),
+            ("GET", ["connections", var id]) => _pausesLecture.GetValueOrDefault(id),
+            _ => null,
+        };
+        if (pause is not null)
         {
             pause.Atteinte.TrySetResult();
             await pause.Reprise.Task.WaitAsync(cancellationToken);
@@ -226,9 +237,14 @@ public sealed class FauxSaltEdge : HttpMessageHandler
         }
 
         return _consentements.TryGetValue(id, out var c) && _connexions.TryGetValue(idConnexion, out var connexion) && connexion.IdConsentement == id
-            ? Reponse(HttpStatusCode.OK, new { data = new { id, status = c.Statut, expires_at = c.ExpireLe, connection_id = idConnexion } })
+            ? Reponse(HttpStatusCode.OK, new { data = new { id, status = c.Statut, expires_at = AuDixiemeDeMicroseconde(c.ExpireLe), connection_id = idConnexion } })
             : Absent();
     }
+
+    // Date avec des fractions de microseconde, comme DateTimeOffset.UtcNow sous Linux, que la base ne garde pas.
+    // Sous macOS, l'horloge s'arrête à la microseconde : sans cela, les tests n'y verraient pas l'écart.
+    private static DateTimeOffset? AuDixiemeDeMicroseconde(DateTimeOffset? date) =>
+        date?.AddTicks(7 - (date.Value.Ticks % 10));
 
     // GET /accounts?connection_id=…
     private HttpResponseMessage LireComptes(System.Collections.Specialized.NameValueCollection requete)
@@ -342,7 +358,8 @@ public sealed class TransportSaltEdge(FauxSaltEdge faux) : HttpMessageHandler
 // Requête reçue par le faux fournisseur.
 public sealed record RequeteRecue(string Methode, string Chemin, string? Corps);
 
-// Pause des lectures de paiements d'une connexion : atteinte quand une lecture attend, levée par la reprise.
+// Pause des lectures d'une connexion chez le faux fournisseur : atteinte quand une lecture attend, levée par la
+// reprise.
 public sealed class PauseFausse
 {
     public TaskCompletionSource Atteinte { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

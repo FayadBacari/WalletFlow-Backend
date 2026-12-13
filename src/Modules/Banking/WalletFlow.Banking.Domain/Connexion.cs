@@ -23,6 +23,11 @@ public sealed class Connexion
     // Durée pendant laquelle une seconde connexion refusée à cette banque est signalée (RG-CNX-05).
     public static readonly TimeSpan DureeSignalDoublon = TimeSpan.FromHours(1);
 
+    // Recul minimal de la fin du consentement qui fait un renouvellement (RG-CNX-08). La base garde les dates à la
+    // microseconde et le fournisseur peut en donner de plus précises : une fin relue qui ne diffère que par sa
+    // précision n'est pas un nouveau consentement. Un vrai renouvellement la repousse de plusieurs jours.
+    private static readonly TimeSpan ReculRenouvellement = TimeSpan.FromSeconds(1);
+
     private Connexion()
     {
     }
@@ -82,11 +87,11 @@ public sealed class Connexion
     public void FixerActualisationPossible(DateTimeOffset? date) => ActualisationPossibleLe = date;
 
     // Consentement valide lu chez le fournisseur (RG-CNX-08). Un consentement expiré, ou un nouveau consentement
-    // (fin repoussée), rend la connexion active et oublie ses échecs, même en erreur : l'utilisateur vient de
-    // la renouveler. Vrai si c'est un renouvellement effectif.
+    // (fin repoussée d'au moins une seconde), rend la connexion active et oublie ses échecs, même en erreur :
+    // l'utilisateur vient de la renouveler. Vrai si c'est un renouvellement effectif.
     public bool Renouveler(DateTimeOffset finConsentement)
     {
-        var renouvelee = Etat == EtatConnexion.ConsentementExpire || finConsentement > FinConsentement;
+        var renouvelee = Etat == EtatConnexion.ConsentementExpire || finConsentement - FinConsentement >= ReculRenouvellement;
         FinConsentement = finConsentement;
         if (renouvelee)
         {

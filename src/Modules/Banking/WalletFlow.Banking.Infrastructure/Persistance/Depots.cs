@@ -45,6 +45,10 @@ public sealed class DepotBanking(UniteDeTravailBanking unite, SourceDonneesApi s
     public async Task<Connexion?> LireConnexionAsync(Guid idConnexion, CancellationToken annulation) =>
         await (await unite.ContexteAsync(annulation)).Connexions.SingleOrDefaultAsync(c => c.IdConnexion == idConnexion, annulation);
 
+    // Relit la connexion en base.
+    public async Task RelireConnexionAsync(Connexion connexion, CancellationToken annulation) =>
+        await (await unite.ContexteAsync(annulation)).Entry(connexion).ReloadAsync(annulation);
+
     // Connexion par identifiant du fournisseur.
     public async Task<Connexion?> LireConnexionParFournisseurAsync(string identifiantFournisseur, CancellationToken annulation) =>
         await (await unite.ContexteAsync(annulation)).Connexions.SingleOrDefaultAsync(c => c.IdentifiantFournisseur == identifiantFournisseur, annulation);

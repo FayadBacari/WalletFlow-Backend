@@ -106,7 +106,9 @@ public sealed partial class SynchroniserConnexion(
 
     // Passages successifs sous bail, tant que des signaux arrivent ; le bail est rendu à la fin, ou abandonné
     // après un échec, un bail perdu ou trop de passages, pour qu'une reprise puisse le prendre aussitôt.
-    // Le résultat garde la création et le renouvellement constatés à n'importe quel passage.
+    // Chaque nouveau passage relit la connexion en base, car elle a pu changer pendant le précédent : sinon il
+    // déciderait sur l'état chargé au premier. Le résultat garde la création et le renouvellement constatés à
+    // n'importe quel passage.
     private async Task<ResultatSynchro> SynchroniserSousBailAsync(Connexion locale, BailSynchro bail, bool creee, CancellationToken annulation)
     {
         BailSynchro? detenu = bail;
@@ -118,7 +120,14 @@ public sealed partial class SynchroniserConnexion(
             {
                 if (passage > 0)
                 {
+                    // Un bail gardé vient d'être réécrit dans cette transaction : la ligne reste verrouillée
+                    // jusqu'à la validation, donc la connexion ne peut pas disparaître avant d'être relue.
                     detenu = await depot.RendreBailAsync(detenu, DureeBail, annulation);
+                    if (detenu is not null)
+                    {
+                        await depot.RelireConnexionAsync(locale, annulation);
+                    }
+
                     await unite.ValiderAsync(annulation);
                     if (detenu is null)
                     {

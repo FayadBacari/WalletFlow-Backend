@@ -50,11 +50,19 @@ public sealed class ConnexionsTests(EnvironnementTests environnement)
     [InlineData("revolut_fr'; --")]
     public async Task Un_code_de_banque_invalide_est_refuse_sans_appeler_le_fournisseur(string code)
     {
-        using var client = await environnement.UtilisateurPretAsync();
-        var avant = SaltEdge.Requetes.Count;
+        var sub = Guid.NewGuid().ToString();
+        using var client = await environnement.UtilisateurPretAsync(sub);
         using var reponse = await client.PostAsJsonAsync("/v1/connexions", new { codeBanque = code }, _annulation);
         reponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        SaltEdge.Requetes.Count.ShouldBe(avant);
+
+        // Le faux fournisseur sert en même temps les autres classes de tests : seules comptent les requêtes de cet
+        // utilisateur. Sans client chez le fournisseur, aucune connexion n'a pu y être demandée.
+        (await environnement.ValeurAsync<long>(
+            "SELECT count(*) FROM banking.client_bancaire b JOIN users.utilisateur u USING (id_utilisateur) WHERE u.sub_keycloak = $1",
+            sub)).ShouldBe(0);
+        SaltEdge.RequetesVers("POST", "connections/connect")
+            .Where(r => JsonNode.Parse(r.Corps!)!["data"]!["provider"]!["code"]!.GetValue<string>() == code)
+            .ShouldBeEmpty();
     }
 
     [Fact]
@@ -525,6 +533,46 @@ public sealed class ConnexionsTests(EnvironnementTests environnement)
             async () => await environnement.ValeurAsync<string>("SELECT etat FROM banking.connexion WHERE id_connexion = $1", idConnexion) == "active",
             description: "retour à l'état actif");
         (await client.GetFromJsonAsync<JsonElement>("/v1/connexions", _annulation)).EnumerateArray().Single().GetProperty("etat").GetString().ShouldBe("Active");
+    }
+
+    [Fact]
+    public async Task Un_signal_recu_pendant_une_synchronisation_est_traite_sur_l_etat_relu_en_base()
+    {
+        var (_, idConnexion, distante) = await ConnexionImporteeAsync();
+        distante.EchoueeLe = DateTimeOffset.UtcNow;
+        using (var premier = await _banque.CallbackAsync("fail", distante.IdClient, distante.Id))
+        {
+            premier.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        await environnement.AttendreMessagesTraitesAsync(distante.Id);
+        (await environnement.ValeurAsync<DateTime?>("SELECT echecs_depuis FROM banking.connexion WHERE id_connexion = $1", idConnexion)).ShouldNotBeNull();
+
+        // La synchronisation suivante s'arrête à sa première lecture chez le fournisseur, la connexion déjà chargée.
+        var pause = SaltEdge.SuspendreLecture(distante.Id);
+        using (var second = await _banque.CallbackAsync("fail", distante.IdClient, distante.Id))
+        {
+            second.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        await pause.Atteinte.Task.WaitAsync(TimeSpan.FromSeconds(30), _annulation);
+
+        // Pendant ce temps, les échecs durent depuis trois jours et un troisième signal arrive : il est mis en attente.
+        await environnement.ExecuterAsync("UPDATE banking.connexion SET echecs_depuis = now() - interval '3 days 1 minute' WHERE id_connexion = $1", idConnexion);
+        using (var troisieme = await _banque.CallbackAsync("fail", distante.IdClient, distante.Id))
+        {
+            troisieme.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        await Outils.AttendreAsync(
+            async () => await environnement.ValeurAsync<bool>("SELECT synchro_redemandee FROM banking.connexion WHERE id_connexion = $1", idConnexion),
+            description: "synchronisation redemandée");
+
+        // Le passage en cours décide sur la connexion chargée avant ; le passage redemandé, sur celle relue en base.
+        pause.Reprise.SetResult();
+        await Outils.AttendreAsync(
+            async () => await environnement.ValeurAsync<string>("SELECT etat FROM banking.connexion WHERE id_connexion = $1", idConnexion) == "en_erreur",
+            description: "passage en erreur");
     }
 
     [Fact]

@@ -2,7 +2,7 @@
 
 > 12/12/2026. Ce rapport couvre tout le backend : le code, les scripts de base, la configuration, les tests, la CI, le realm Keycloak et les documents. Chaque défaut grave a été rejoué pour le confirmer. Aucun fichier du projet n'a été modifié ; ce rapport est le seul ajout.
 >
-> 13/12/2026 : tous les constats ont été traités ; la [section 9](#9-corrections-du-13122026) dit comment, avec les preuves et ce qui reste.
+> 13/12/2026 : tous les constats ont été traités ; la [section 9](#9-corrections-du-13122026) dit comment, avec les preuves et ce qui reste. La CI a tourné pour la première fois le même jour (9.10).
 
 ## 1. Périmètre et méthode
 
@@ -712,9 +712,9 @@ restauré. Toutes les mutations ont été détectées.
 |---|---|---|---|---|
 | C | 1 | 1 | 0 | 0 |
 | M | 4 | 4 | 0 | 0 |
-| m | 44 | 43 | 0 | 1 (m35) |
+| m | 44 | 43 | 1 (m35) | 0 |
 | i | 67 | 61 | 6 (i6, i28, i37, i43, i44, i58) | 0 |
-| **Total** | **116** | **109** | **6** | **1** |
+| **Total** | **116** | **109** | **7** | **0** |
 
 ### 9.2 Décisions
 
@@ -786,7 +786,7 @@ restauré. Toutes les mutations ont été détectées.
 | m30 | Table `choix_attente` : le choix survit au paiement en attente |
 | m31 | Date en toutes lettres dans l'e-mail |
 | m32, m33, m34 | Tests isolés du faux fournisseur partagé, dates relatives, tests ajoutés là où les essais avaient trouvé des défauts |
-| m35 | **Non corrigeable ici** : sans dépôt git ni GitHub, la CI ne peut pas tourner |
+| m35 | **En partie** : la CI a tourné sur GitHub le 13/12 (voir 9.10). Le job `image` n'a pas encore tourné |
 | m36 | Groupes Dependabot |
 | m37 | SMTP du realm : STARTTLS et authentification par défaut (`KC_SMTP_*`) |
 | m38 | `keycloak/nginx-exemple.conf` : 5 envois par minute et par adresse IP sur les formulaires d'inscription et de mot de passe |
@@ -867,12 +867,16 @@ n'y a plus d'écart.
 | Deux refus 429 simultanés écrivaient chacun leur ligne au journal | Suite complète : 2 lignes au lieu d'une | Réservation atomique de la minute. Nouveau test de 16 refus simultanés ; l'ancienne logique y écrit 8 lignes |
 | Le premier test d'i34 ne détectait pas la mutation (« ı » n'est pas ramené à « i ») | Mutation non détectée | Cas remplacé par U+0947, que la base distingue et que l'ancien code effaçait |
 | Code Wolverine généré périmé après le changement d'une signature | Compilation en échec | Procédure écrite dans `deploiement.md` §5 |
+| Une synchronisation redemandée repartait de la connexion chargée au premier passage, sans voir ce qui avait changé en base entre-temps | Analyse du premier échec de la CI, reproduit en local en retardant de 3 s la reprise du bail. Ce n'était pas la cause de cet échec : voir la ligne suivante | Chaque nouveau passage relit la connexion en base (`RelireConnexionAsync`). Nouveau test qui provoque ce croisement à coup sûr : sans la relecture, il échoue |
+| La fin du consentement, relue chez le fournisseur avec des fractions de microseconde que la base ne garde pas, passait pour un renouvellement à chaque synchronisation : les échecs étaient oubliés et la connexion ne passait jamais en erreur | Deux exécutions de la CI en échec sous Linux. Invisible sous macOS, dont l'horloge s'arrête à la microseconde. Reproduit en local en donnant au faux fournisseur des dates à 100 ns près | Renouvellement seulement si la fin recule d'au moins une seconde ; test unitaire de cette borne. Le faux Salt Edge renvoie toujours des dates à 100 ns près. L'ancienne règle et une borne stricte sont toutes deux détectées |
+| Les demandes NuGet de Dependabot échouaient dès la restauration : fichiers de verrouillage incomplets (`NU1004`), et versions majeures qui mélangent deux générations de paquets (`NU1109` pour Wolverine 7) | Première exécution de la CI. Chaque demande rejouée sur une copie | Workflow `dependabot-verrouillage.yml`, qui régénère tous les fichiers puis relance la CI ; versions majeures ignorées. Sur une copie, après régénération, les demandes Npgsql 11 et paquets Microsoft 11 compilaient et passaient les 431 tests ; Wolverine 7 ne compile pas (`MultipleHandlerBehavior` a disparu) |
+| Un test comptait toutes les requêtes du faux Salt Edge, que les classes de tests partagent en tournant en parallèle | Échec dans 2 passages sur 3 de la suite complète | Le test ne regarde plus que son propre utilisateur. Une mutation qui appelle le fournisseur avant de refuser le code est détectée |
 
 ### 9.7 Essais rejoués
 
 | Essai | Résultat |
 |---|---|
-| Suites de tests | 232 unitaires, 37 d'architecture, 161 d'intégration (contrat OpenAPI compris), 88 SQL : tous passent |
+| Suites de tests | 233 unitaires, 37 d'architecture, 162 d'intégration (contrat OpenAPI compris), 88 SQL : tous passent. Suite complète rejouée 7 fois, dont 2 limitées à 2 processeurs : 432 tests sur 432 à chaque fois |
 | Compilation et format | Release : 0 avertissement, 0 erreur ; `dotnet format --verify-no-changes` : aucun écart |
 | Code Wolverine | Régénéré : identique au code versionné (22 fichiers) |
 | Keycloak 26.8.2 jetable | Realm importé. Réglages relus par `verifier-realm.sh`, qui signale un `sslRequired`, un SMTP et un secret différents de ceux attendus. HTTP refusé. Adresse e-mail refusée comme mot de passe. Secret erroné : enregistré comme événement, absent du journal du serveur. `--reinitialiser` et l'avertissement de realm déjà présent vérifiés |
@@ -882,8 +886,11 @@ n'y a plus d'écart.
 
 ### 9.8 Ce qui reste
 
-- **m35** : la CI tournera au premier dépôt GitHub. Aucun de ses jobs n'a encore été exécuté. Le job `realm` télécharge
-  l'image `quay.io/keycloak/keycloak:26.8.2`.
+- **CI** : la correction de la synchronisation (9.6) n'y est pas encore passée. Le job `image` n'a jamais tourné, car il
+  attend la réussite des tests.
+- **Dependabot** : le workflow `dependabot-verrouillage.yml` n'a encore jamais tourné sur GitHub. Les demandes de
+  versions majeures déjà ouvertes (Wolverine 7, Npgsql 11, paquets Microsoft 11) sont à fermer : chacune se fera comme
+  une migration. Wolverine 7 demande des changements de code.
 - Rejouer l'inscription, la connexion et la suppression dans un vrai Keycloak en CI ; ajouter le scan Trivy de l'image.
 - Au déploiement : déposer la liste de mots de passe compromis ; passer à un lien HTTPS revendiqué dès qu'un domaine
   existe.
@@ -900,9 +907,19 @@ Ce sont des estimations faites par l'auteur des corrections. Un nouvel audit ind
 
 | Axe | Avant | Après | Ce qui retient la note |
 |---|---|---|---|
-| Qualité du code | 14 | 16 | CI jamais exécutée ; gros fichiers par ressource |
+| Qualité du code | 14 | 16 | CI pas encore au vert ; gros fichiers par ressource |
 | Cohérence du code entre les pages | 15 | 16 | Quelques copies de SQL à la main (i58) |
 | Qualité de l'architecture logicielle | 15 | 16 | Lecture directe de l'historique de Ledger par Subscriptions (i44) |
 | Stratégie de sécurité | 14 | 16 | Pas de Keycloak réel dans les tests ; pas de scan d'image ; `manage-users` plus large que nécessaire |
 | Cohérence de l'architecture pour ce genre de projet | 16 | 16 | — |
 | **Moyenne** | **14,8** | **16** | |
+
+### 9.10 Première exécution de la CI (13/12/2026)
+
+| Job | Résultat |
+|---|---|
+| `secrets`, `sbom`, `codeql`, `realm` | Réussis. Le realm, importé dans un vrai Keycloak 26.8.2, est conforme |
+| `compilation-tests` | 429 tests sur 430. L'échec venait de la précision des dates du consentement (voir 9.6). La pull request n° 5 a encore échoué pour cette raison, avant sa correction |
+| `image` | Pas lancé : il attend la réussite des tests |
+
+Les demandes NuGet de Dependabot échouaient dès la restauration, sauf celle des analyseurs : voir 9.6 et 9.8.
