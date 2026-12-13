@@ -7,6 +7,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Une version majeure change de génération (.NET 11, Npgsql 11, Wolverine 7) : elle se fait comme une migration à
+    # part, avec tous les paquets liés à la fois, et non par des demandes séparées qui mélangent deux générations.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       # Les tables de Wolverine sont créées par la migration 002 : le test de schéma de Wolverine signale toute
       # différence apportée par une nouvelle version (ADR 0005).

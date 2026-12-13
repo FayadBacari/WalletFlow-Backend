@@ -31,6 +31,9 @@ public interface IDepotBanking
     // Connexion par son identifiant.
     Task<Connexion?> LireConnexionAsync(Guid idConnexion, CancellationToken annulation);
 
+    // Relit en base une connexion déjà chargée, en écrasant les valeurs gardées en mémoire.
+    Task RelireConnexionAsync(Connexion connexion, CancellationToken annulation);
+
     // Connexion par l'identifiant du fournisseur.
     Task<Connexion?> LireConnexionParFournisseurAsync(string identifiantFournisseur, CancellationToken annulation);
 

@@ -1,0 +1,68 @@
+# Fichiers de verrouillage des demandes NuGet de Dependabot. Dependabot ne met à jour que ceux des projets qui citent
+# directement le paquet : les projets qui le reçoivent par une référence de projet gardent l'ancienne version, et la
+# restauration verrouillée de la CI échoue (NU1004). Ce workflow les régénère tous, les ajoute à la demande dans un
+# commit qui ne contient qu'eux, puis relance la CI, car un envoi fait avec le jeton du workflow ne la relance pas.
+# Il n'écrit que sur une demande ouverte et mise à jour par Dependabot lui-même, et tant qu'il peut écrire, il ne fait
+# que restaurer les paquets : ni compilation ni test. Chaque action est épinglée par l'empreinte de son commit.
+# Une fois ce commit ajouté, Dependabot ne met plus la demande à jour seul : « @dependabot recreate » la refait, et ce
+# workflow repasse.
+name: dependabot-verrouillage
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-verrouillage-${{ github.head_ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  verrous:
+    if: >-
+      github.actor == 'dependabot[bot]'
+      && github.event.pull_request.user.login == 'dependabot[bot]'
+      && startsWith(github.head_ref, 'dependabot/nuget/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # Pousser le commit des verrous, puis relancer la CI.
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Régénération des fichiers de verrouillage
+        run: dotnet restore WalletFlow.slnx --force-evaluate
+      - name: Commit des verrous et relance de la CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCHE: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          modifies=$(git status --porcelain)
+          if [ -z "$modifies" ]; then
+            echo "Les fichiers de verrouillage sont déjà à jour."
+            exit 0
+          fi
+          autres=$(printf '%s\n' "$modifies" | grep -v 'packages\.lock\.json$' || true)
+          if [ -n "$autres" ]; then
+            echo "::error::La restauration a modifié d'autres fichiers que les verrous :"
+            printf '%s\n' "$autres"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all -- '*packages.lock.json'
+          git commit -m "Régénère les fichiers de verrouillage NuGet"
+          git push origin "HEAD:refs/heads/$BRANCHE"
+          gh workflow run ci.yml --ref "$BRANCHE"

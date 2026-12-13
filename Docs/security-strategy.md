@@ -121,7 +121,7 @@ Traitements en arrière-plan : `walletflow_systeme` sert seulement à parcourir 
 
 ## §12. Chaîne d'approvisionnement
 
-- Versions de paquets centralisées et fichiers de verrouillage ; mises à jour proposées automatiquement (Dependabot ou Renovate).
+- Versions de paquets centralisées et fichiers de verrouillage. Dependabot propose les mises à jour mineures et correctives ; une version majeure se fait comme une migration, avec tous les paquets liés à la fois. Dependabot ne met à jour qu'une partie des fichiers de verrouillage : sur ses demandes NuGet, un workflow les régénère tous, puis relance la CI. Ce workflow peut écrire dans le dépôt, mais il ne fait que restaurer les paquets et ne committe que ces fichiers.
 - CI : audit NuGet bloquant à chaque restauration (paquets directs et indirects, toute gravité), analyse CodeQL, SBOM, realm Keycloak importé et relu. Le scan de l'image (Trivy) n'est pas encore en place (voir les [écarts au plan](ecarts-au-plan.md)).
 - Actions GitHub épinglées par empreinte (SHA), pas par étiquette.
 - Image Docker minimale (« chiseled »), exécutée sans droits root.

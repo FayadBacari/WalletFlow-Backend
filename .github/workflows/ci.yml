@@ -9,6 +9,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Relance après le commit des verrous ajouté aux demandes de Dependabot (dependabot-verrouillage.yml) : un envoi
+  # fait avec le jeton d'un workflow ne déclenche pas « push » ni « pull_request ».
+  workflow_dispatch:
 
 permissions:
   contents: read
