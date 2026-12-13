@@ -69,12 +69,6 @@
         "dependencies": {
           "WalletFlow.BuildingBlocks": "[1.0.0, )"
         }
-      },
-      "walletflow.users.contracts": {
-        "type": "Project",
-        "dependencies": {
-          "WalletFlow.BuildingBlocks": "[1.0.0, )"
-        }
       }
     },
     "net10.0/linux-x64": {}
