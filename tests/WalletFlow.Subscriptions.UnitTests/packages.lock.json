@@ -693,11 +693,11 @@
       },
       "WolverineFx.RDBMS": {
         "type": "Transitive",
-        "resolved": "6.68.2",
-        "contentHash": "iSGwrO1z5cNqyRTua/qy/3BrY+miWTKQLnoTY9ymTTee4h/bQc2Jo95rq/dZvWQiXIlM7JRVnkS77oX9DzMPHQ==",
+        "resolved": "6.68.4",
+        "contentHash": "72LUDGeZcvkGlELbGdoEMYytz1XhsDcOUdCLn4Hav4aOe7NKKjCzIFV2nPyY4j2MVqVGjf2X5yZbPS7jEDZATQ==",
         "dependencies": {
           "Weasel.Core": "9.51.2",
-          "WolverineFx": "6.68.2"
+          "WolverineFx": "6.68.4"
         }
       },
       "xunit.analyzers": {
@@ -779,9 +779,9 @@
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "WalletFlow.BuildingBlocks": "[1.0.0, )",
-          "WolverineFx": "[6.68.2, )",
-          "WolverineFx.EntityFrameworkCore": "[6.68.2, )",
-          "WolverineFx.Postgresql": "[6.68.2, )"
+          "WolverineFx": "[6.68.4, )",
+          "WolverineFx.EntityFrameworkCore": "[6.68.4, )",
+          "WolverineFx.Postgresql": "[6.68.4, )"
         }
       },
       "walletflow.ledger.contracts": {
@@ -965,9 +965,9 @@
       },
       "WolverineFx": {
         "type": "CentralTransitive",
-        "requested": "[6.68.2, )",
-        "resolved": "6.68.2",
-        "contentHash": "bKt97AV3Dxiv/xGSBCEZMHH3tmqXU8ctv+hS7M3xFT1ImFSepta9uvVm+mLpitXToVh1tQuU592GzdUy7HX1cQ==",
+        "requested": "[6.68.4, )",
+        "resolved": "6.68.4",
+        "contentHash": "CljrWizTlTQjWuXPlpo06/LTbaa4dCEAtDsWdvSswMpk8TAlyUMFs09CEmGEMMZvTiq6t/p7RfZ1Cx/6D7OfiA==",
         "dependencies": {
           "Cronos": "0.11.0",
           "JasperFx": "2.102.0",
@@ -987,25 +987,25 @@
       },
       "WolverineFx.EntityFrameworkCore": {
         "type": "CentralTransitive",
-        "requested": "[6.68.2, )",
-        "resolved": "6.68.2",
-        "contentHash": "nk4l6udiMjDczgrrjFVNCCp9lAlNNkNxgT2AjC8gG8bFdxaICRhPoat15ZYvwQLTR5DvWmg6SKBgbLZ2A3Oiqw==",
+        "requested": "[6.68.4, )",
+        "resolved": "6.68.4",
+        "contentHash": "ySNBHIWJIG/6Yf2QgA9+2+kxJhWUZhLJd4eaGR3F+PnN9AYJeP/n1dKJ6h78U4uWgkAjwAFYjTd6qq6YYcGjbA==",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "10.0.4",
           "Microsoft.EntityFrameworkCore.Design": "10.0.4",
           "Microsoft.EntityFrameworkCore.Relational": "10.0.4",
           "Weasel.EntityFrameworkCore": "9.51.2",
-          "WolverineFx.RDBMS": "6.68.2"
+          "WolverineFx.RDBMS": "6.68.4"
         }
       },
       "WolverineFx.Postgresql": {
         "type": "CentralTransitive",
-        "requested": "[6.68.2, )",
-        "resolved": "6.68.2",
-        "contentHash": "oMQMD0cKWr3tF3msfwXA5R/6SKo1tDQhV9ypgffNmLfTDATfVmapjlLrOLG6dbsbFY8n8o1WaKY0aMXUdMuwfg==",
+        "requested": "[6.68.4, )",
+        "resolved": "6.68.4",
+        "contentHash": "7u8PApQDUHUUYOSAi8hJbg0crLzkth/k++BkJ+Okka96KzIverhD9tzJMPJLPq60cshptII4VJkjaIw4nRXNRA==",
         "dependencies": {
           "Weasel.Postgresql": "9.51.2",
-          "WolverineFx.RDBMS": "6.68.2"
+          "WolverineFx.RDBMS": "6.68.4"
         }
       }
     }
