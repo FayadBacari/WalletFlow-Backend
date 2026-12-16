@@ -11,7 +11,18 @@ namespace WalletFlow.IntegrationTests.Infrastructure;
 // La base de maintenance vient de WALLETFLOW_TESTS_PG (par défaut : PostgreSQL local, utilisateur courant).
 public sealed class EnvironnementTests : IAsyncLifetime
 {
-    private readonly string _motDePasseRoles = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+    // Les rôles sont communs à toutes les bases du serveur : un seul mot de passe pour tous les environnements.
+    private static readonly string MotDePasseRoles = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+
+    private readonly KeycloakReel? _keycloak;
+
+    // Environnement habituel : jetons signés par une clé de test.
+    public EnvironnementTests()
+    {
+    }
+
+    // Environnement branché sur un vrai Keycloak.
+    internal EnvironnementTests(KeycloakReel keycloak) => _keycloak = keycloak;
 
     public string Base { get; } = "walletflow_it_" + Guid.NewGuid().ToString("N")[..12];
 
@@ -25,10 +36,10 @@ public sealed class EnvironnementTests : IAsyncLifetime
     public string ChaineSuper => Chaine(null, null);
 
     // Chaîne de connexion du rôle de l'application.
-    public string ChaineApi => Chaine("walletflow_api", _motDePasseRoles);
+    public string ChaineApi => Chaine("walletflow_api", MotDePasseRoles);
 
     // Chaîne de connexion du rôle des traitements système.
-    public string ChaineSysteme => Chaine("walletflow_systeme", _motDePasseRoles);
+    public string ChaineSysteme => Chaine("walletflow_systeme", MotDePasseRoles);
 
     // Crée et migre la base, démarre le faux Salt Edge et l'API.
     public async ValueTask InitializeAsync()
@@ -43,13 +54,13 @@ public sealed class EnvironnementTests : IAsyncLifetime
         {
             await new Migrateur(source, TextWriter.Null).AppliquerAsync(CancellationToken.None);
             await using var roles = source.CreateCommand(
-                $"ALTER ROLE walletflow_api WITH LOGIN PASSWORD '{_motDePasseRoles}'; ALTER ROLE walletflow_systeme WITH LOGIN PASSWORD '{_motDePasseRoles}';");
+                $"ALTER ROLE walletflow_api WITH LOGIN PASSWORD '{MotDePasseRoles}'; ALTER ROLE walletflow_systeme WITH LOGIN PASSWORD '{MotDePasseRoles}';");
             await roles.ExecuteNonQueryAsync();
         }
 
         // Program.cs passe par l'outil de commandes de Wolverine : il doit démarrer l'hôte que la fabrique attend.
         JasperFx.CommandLine.JasperFxEnvironment.AutoStartHost = true;
-        Api = new FabriqueApi(this);
+        Api = new FabriqueApi(this, _keycloak);
         _ = Api.Server;
     }
 

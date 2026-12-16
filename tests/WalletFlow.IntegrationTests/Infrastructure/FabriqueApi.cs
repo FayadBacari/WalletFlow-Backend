@@ -22,8 +22,8 @@ namespace WalletFlow.IntegrationTests.Infrastructure;
 // L'API réelle, hébergée en mémoire, branchée sur la base de test et le faux Salt Edge.
 // Seuls changent : la clé de signature des jetons (clé de test au lieu du JWKS de Keycloak), le transport
 // vers Salt Edge (faux fournisseur), l'administration Keycloak et l'envoi des e-mails (enregistrés au lieu
-// d'être faits).
-public sealed class FabriqueApi(EnvironnementTests environnement) : WebApplicationFactory<Program>
+// d'être faits). Avec un vrai Keycloak, les jetons et l'administration passent par lui, comme en production.
+public sealed class FabriqueApi(EnvironnementTests environnement, KeycloakReel? keycloak = null) : WebApplicationFactory<Program>
 {
     public IdentitesEnregistrees Identites { get; } = new();
 
@@ -70,9 +70,10 @@ public sealed class FabriqueApi(EnvironnementTests environnement) : WebApplicati
         });
         builder.UseSetting("ConnectionStrings:WalletFlowApi", environnement.ChaineApi);
         builder.UseSetting("ConnectionStrings:WalletFlowSysteme", environnement.ChaineSysteme);
-        builder.UseSetting("Keycloak:Autorite", EmetteurJetons.Emetteur);
+        builder.UseSetting("Keycloak:Autorite", keycloak?.Autorite ?? EmetteurJetons.Emetteur);
+        builder.UseSetting("Keycloak:HttpsObligatoire", keycloak is null ? "true" : "false");
         builder.UseSetting("Keycloak:ClientAdministration", "walletflow-api-admin");
-        builder.UseSetting("Keycloak:SecretAdministration", "secret-de-test");
+        builder.UseSetting("Keycloak:SecretAdministration", keycloak?.SecretAdministration ?? "secret-de-test");
         builder.UseSetting("Messagerie:ModeDurabilite", "Solo");
         builder.UseSetting("Planification:Actif", "false");
         builder.UseSetting("Emails:Hote", "smtp.walletflow.test");
@@ -89,35 +90,68 @@ public sealed class FabriqueApi(EnvironnementTests environnement) : WebApplicati
         builder.ConfigureLogging(journaux => journaux.AddProvider(JournalSecurite).AddProvider(JournalEmails));
         builder.ConfigureTestServices(services =>
         {
-            services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
+            if (keycloak is null)
             {
-                var configuration = new OpenIdConnectConfiguration { Issuer = EmetteurJetons.Emetteur };
-                configuration.SigningKeys.Add(environnement.Jetons.Cle);
-                o.Authority = null;
-                o.Configuration = configuration;
-                o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
-                o.TokenValidationParameters.ValidIssuer = EmetteurJetons.Emetteur;
-                o.TokenValidationParameters.ValidAudience = EmetteurJetons.Audience;
-            });
+                RemplacerKeycloak(services);
+            }
+
             services.AddHttpClient<IFournisseurBancaire, ClientSaltEdge>().ConfigurePrimaryHttpMessageHandler(() => new TransportSaltEdge(environnement.SaltEdge));
             services.ConfigureWolverine(o => o.Discovery.IncludeType(typeof(EspionPaiements)));
 
             // Code pré-généré chargé quand il existe ; l'espion des tests, absent de ce code, est généré à la volée.
             services.CritterStackDefaults(defauts => defauts.Production.GeneratedCodeMode = TypeLoadMode.Auto);
-            services.RemoveAll<IAdministrationIdentites>();
-            services.AddSingleton<IAdministrationIdentites>(Identites);
             services.RemoveAll<IEnvoiEmails>();
             services.AddSingleton<IEnvoiEmails>(Emails);
         });
     }
+
+    // Clé de test au lieu du JWKS de Keycloak, et suppressions de comptes enregistrées au lieu d'être faites.
+    private void RemplacerKeycloak(IServiceCollection services)
+    {
+        services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
+        {
+            var configuration = new OpenIdConnectConfiguration { Issuer = EmetteurJetons.Emetteur };
+            configuration.SigningKeys.Add(environnement.Jetons.Cle);
+            o.Authority = null;
+            o.Configuration = configuration;
+            o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+            o.TokenValidationParameters.ValidIssuer = EmetteurJetons.Emetteur;
+            o.TokenValidationParameters.ValidAudience = EmetteurJetons.Audience;
+        });
+        services.RemoveAll<IAdministrationIdentites>();
+        services.AddSingleton<IAdministrationIdentites>(Identites);
+    }
 }
 
-// Faux fournisseur d'identité : note les comptes supprimés.
+// Faux fournisseur d'identité : tout compte existe jusqu'à sa suppression, qui est notée ; peut tomber en panne ou
+// tarder à répondre pour un compte donné.
 public sealed class IdentitesEnregistrees : IAdministrationIdentites
 {
     private readonly System.Collections.Concurrent.ConcurrentBag<string> _supprimes = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _muets = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, PauseFausse> _pauses = new(StringComparer.Ordinal);
 
     public IReadOnlyCollection<string> Supprimes => _supprimes;
+
+    // Simule une panne pour ce compte, ou y met fin.
+    public void Panne(string subKeycloak, bool enPanne) => _muets[subKeycloak] = enPanne;
+
+    // Retient la prochaine réponse pour ce compte jusqu'à la reprise.
+    public PauseFausse Suspendre(string subKeycloak) => _pauses[subKeycloak] = new PauseFausse();
+
+    // Vrai tant que le compte n'a pas été supprimé.
+    public async Task<bool> CompteExisteAsync(string subKeycloak, CancellationToken annulation)
+    {
+        if (_pauses.TryRemove(subKeycloak, out var pause))
+        {
+            pause.Atteinte.TrySetResult();
+            await pause.Reprise.Task.WaitAsync(annulation);
+        }
+
+        return _muets.GetValueOrDefault(subKeycloak)
+            ? throw new WalletFlow.BuildingBlocks.Application.ServiceExterneIndisponibleException()
+            : !_supprimes.Contains(subKeycloak, StringComparer.Ordinal);
+    }
 
     // Note la suppression.
     public Task SupprimerCompteAsync(string subKeycloak, CancellationToken annulation)

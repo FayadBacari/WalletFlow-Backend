@@ -35,8 +35,10 @@ vraiment le 404.
 - **Comportement réel de Keycloak** : la stratégie de sécurité a été vérifiée sur un Keycloak 26.8.2 local
   (jeton de rafraîchissement rejoué, compte de service), et son texte corrigé là où il promettait plus que ce
   que fait Keycloak.
-- **Reste** : les tests automatiques utilisent des jetons signés au format de Keycloak, pas un vrai Keycloak
-  (voir les [écarts au plan](ecarts-au-plan.md)).
+- **Compte supprimé recréé** : avec un jeton encore valide, une requête faite juste après la suppression recréait un
+  profil vide, avec l'adresse e-mail. Trouvé le 16/12/2026 en rejouant la suppression dans un vrai Keycloak.
+  **Corrigé** : l'API vérifie auprès de Keycloak que le compte existe avant de créer un profil
+  (`ComptesKeycloakTests.Un_jeton_encore_valide_ne_recree_pas_le_profil_d_un_compte_supprime`).
 
 ## 3. Banking (Salt Edge)
 
@@ -125,7 +127,7 @@ vraiment le 404.
 | Contrat OpenAPI | Avant : 27 des 30 opérations annonçaient un 200 sans schéma, et aucune authentification n'était déclarée. Après : réponses typées par le compilateur (`Results<Ok<T>, ProblemHttpResult>`), schéma Bearer, 401 et erreur ProblemDetails communes, instantané versionné vérifié par un test |
 | Schéma réel contre modèles EF | Le test a trouvé deux colonnes déclarées `varchar` dans EF et `text` en base (nom d'abonnement, nom du sujet d'une alerte). **Corrigé** |
 | Démarrage en production (même configuration que le job `image` de la CI) | Santé 200 ; appel sans jeton : 401 en ProblemDetails, avec les en-têtes de sécurité ; OpenAPI et Scalar non servis ; callback non signé refusé ; options incomplètes : refus de démarrer |
-| Image conteneur | Base `aspnet:10.0-noble-chiseled-extra`, non root. Les fichiers de verrouillage NuGet couvrent linux-x64, donc la publication se restaure en mode verrouillé. L'image elle-même n'a pas été construite sur le poste (pas de Docker) : le job `image` de la CI le fera au premier passage |
+| Image conteneur | Base `aspnet:10.0-noble-chiseled-extra`, non root. Les fichiers de verrouillage NuGet couvrent linux-x64, donc la publication se restaure en mode verrouillé. L'image elle-même n'a pas été construite sur le poste (pas de Docker) : le job `image` de la CI la construit et la démarre à chaque passage |
 
 ## 8. Performance : un million de paiements
 
@@ -154,6 +156,6 @@ Aucun nouvel index n'est justifié : les index du MPD servent chaque requête.
 |---|---|---|
 | Import du Ledger traité en file séquentielle | Choisi pour l'ordre et la simplicité des verrous ; c'est la première limite de débit à l'échelle | File partitionnée par utilisateur quand la charge le demandera |
 | Export construit en mémoire | 104 500 paiements donnent un fichier de plusieurs dizaines de Mo, produit en une fois | Écriture en flux si un utilisateur dépasse ce volume |
-| Pas de test automatique contre un vrai Keycloak ni de réponses réelles de Salt Edge | Docker absent, compte Salt Edge pas encore créé | Voir les [écarts au plan](ecarts-au-plan.md) |
+| Pas de réponses réelles de Salt Edge dans les tests | Compte Salt Edge pas encore créé | Voir les [écarts au plan](ecarts-au-plan.md) |
 | Image jamais démarrée sur le poste | Docker absent | Job `image` de la CI |
 | Curseur des alertes : départage par identifiant non attaqué | Les identifiants UUID v7 suivent la date de création, donc un mutant serait équivalent sur les données de test | Accepté |

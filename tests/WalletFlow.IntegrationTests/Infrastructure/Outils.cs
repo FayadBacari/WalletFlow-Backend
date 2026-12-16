@@ -67,6 +67,18 @@ public static class Outils
         return resultat is null or DBNull ? default : (T)Convert.ChangeType(resultat, Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T), System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    // Transactions d'un module restées ouvertes sans rien faire depuis plus d'une seconde. Les tests menés en parallèle
+    // partagent la base, donc deux choses ne comptent pas : les autres schémas, et les lectures d'existence qu'un module
+    // demande à un autre (IComptesBancaires…), ouvertes le temps de son traitement, que certains tests ralentissent exprès.
+    public static async Task<string?> TransactionsEnAttenteAsync(this EnvironnementTests environnement, string schema) =>
+        await environnement.ValeurAsync<string>(
+            """
+            SELECT coalesce(string_agg(query, ' | '), '') FROM pg_catalog.pg_stat_activity
+            WHERE datname = pg_catalog.current_database() AND pg_catalog.strpos(query, $1) > 0 AND query NOT LIKE 'SELECT EXISTS%'
+              AND state LIKE 'idle in transaction%' AND now() - state_change > interval '1 second'
+            """,
+            schema + ".");
+
     // Exécute une commande SQL en superutilisateur.
     public static async Task ExecuterAsync(this EnvironnementTests environnement, string sql, params object[] parametres)
     {
