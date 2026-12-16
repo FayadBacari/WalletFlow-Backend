@@ -1,7 +1,8 @@
 # Intégration continue : format, compilation (analyseurs bloquants), audit NuGet bloquant à la restauration (paquets
 # directs et indirects, Directory.Build.props), code Wolverine pré-généré, tests unitaires, d'architecture et
-# d'intégration sur un vrai PostgreSQL 18, image conteneur démarrée, realm Keycloak importé et relu, analyse CodeQL,
-# recherche de secrets, garde du secret Keycloak, SBOM.
+# d'intégration sur un vrai PostgreSQL 18, image conteneur démarrée et analysée (failles, secrets), realm Keycloak
+# importé et relu, inscription, connexion et suppression d'un compte dans un vrai Keycloak, analyse CodeQL, recherche de
+# secrets, garde du secret Keycloak, SBOM.
 # Chaque action est épinglée par l'empreinte de son commit (la version est en commentaire).
 name: ci
 
@@ -12,12 +13,15 @@ on:
   # Relance après le commit des verrous ajouté aux demandes de Dependabot (dependabot-verrouillage.yml) : un envoi
   # fait avec le jeton d'un workflow ne déclenche pas « push » ni « pull_request ».
   workflow_dispatch:
+  # Passage de chaque semaine (ci-hebdomadaire.yml).
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Selon l'événement aussi : le passage de la semaine et un envoi sur main ne s'annulent pas l'un l'autre.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -71,7 +75,7 @@ jobs:
   image:
     # Image conteneur construite par le SDK, puis démarrée en production contre une base migrée : elle doit
     # tourner sous l'utilisateur non root, trouver ICU et tzdata, répondre sur ses points de santé et refuser
-    # un appel sans jeton.
+    # un appel sans jeton. Trivy y cherche ensuite des failles connues (Ubuntu, .NET, paquets) et des secrets.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: compilation-tests
@@ -100,6 +104,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Image (archive, sans démon Docker)
+        id: image
         run: >-
           dotnet publish src/Host/WalletFlow.Api -c Release -r linux-x64 -t:PublishContainer
           -p:RestoreLockedMode=true -p:ContainerImageTag=ci
@@ -151,6 +156,35 @@ jobs:
       - name: Journaux de l'API
         if: always()
         run: docker logs api || true
+      - name: Failles et secrets de l'image (Trivy)
+        # Une faille grave ou critique qui a un correctif arrête la CI, comme un secret grave ; les autres failles sont
+        # affichées. Le programme officiel est contrôlé par son empreinte, sans passer par l'action de Trivy : des
+        # versions des deux ont été piratées en mars 2026. Dependabot ne le met pas à jour, mais la base des failles est
+        # téléchargée à chaque passage. « VERSION » ne s'appelle pas TRIVY_VERSION, que Trivy lirait comme un réglage.
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        env:
+          VERSION: 0.77.0
+          EMPREINTE: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --silent --show-error --fail --location --retry 3 --output trivy.tar.gz \
+            "https://github.com/aquasecurity/trivy/releases/download/v$VERSION/trivy_${VERSION}_Linux-64bit.tar.gz"
+          echo "$EMPREINTE  trivy.tar.gz" | sha256sum --check
+          tar --extract --gzip --file trivy.tar.gz trivy
+          ./trivy image --input walletflow-api.tar.gz --scanners vuln,secret --list-all-pkgs --format json --output analyse.json
+          ./trivy convert --format table analyse.json
+          # L'image n'a pas de gestionnaire de paquets : si Trivy n'en reconnaissait plus une couche, il n'y trouverait
+          # aucune faille et l'étape réussirait sans rien contrôler.
+          for paquet in libssl3t64 Microsoft.NETCore.App.Runtime.linux-x64 Microsoft.AspNetCore.App.Runtime.linux-x64 Npgsql; do
+            if ! jq --exit-status --arg nom "$paquet" 'any(.Results[].Packages[]?; .Name == $nom)' analyse.json > /dev/null; then
+              echo "Trivy ne voit pas $paquet dans l'image : l'analyse ne prouve rien." >&2
+              exit 1
+            fi
+          done
+          ./trivy image --input walletflow-api.tar.gz --scanners vuln,secret --skip-db-update \
+            --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1
 
   realm:
     # Le realm versionné est importé par la version de Keycloak visée, puis ses réglages de sécurité sont relus par
@@ -182,7 +216,67 @@ jobs:
         if: always()
         run: docker logs keycloak || true
 
+  comptes:
+    # Inscription, connexion et suppression d'un compte avec l'API réelle et un vrai Keycloak
+    # (keycloak/tester-comptes.sh). Le realm est le fichier versionné ; seuls changent les réglages de
+    # keycloak/demarrer-keycloak-local.sh : HTTP accepté en local, e-mails envoyés sans TLS ni authentification aux
+    # tests, qui les reçoivent. Le job « realm » contrôle les valeurs de production.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-seulement
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      WALLETFLOW_TESTS_PG: Host=localhost;Port=5432;Database=postgres;Username=ci;Password=ci-seulement
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restauration (fichiers de verrouillage)
+        run: dotnet restore WalletFlow.slnx --locked-mode
+      - name: Compilation
+        run: dotnet build tests/WalletFlow.IntegrationTests -c Release --no-restore
+      - name: Comptes dans un vrai Keycloak
+        env:
+          CONFIGURATION: Release
+          KC_SSL_REQUIRED: external
+          KC_SMTP_PORT: "1025"
+          KC_SMTP_STARTTLS: "false"
+          KC_SMTP_AUTH: "false"
+        run: |
+          KC_ADMIN_CLIENT_SECRET="$(openssl rand -hex 32)"
+          export KC_ADMIN_CLIENT_SECRET
+          docker run --detach --name keycloak --network host \
+            --env KC_ADMIN_CLIENT_SECRET --env KC_SSL_REQUIRED \
+            --env KC_SMTP_PORT --env KC_SMTP_STARTTLS --env KC_SMTP_AUTH \
+            --volume "$PWD/keycloak/walletflow-realm.json:/opt/keycloak/data/import/walletflow-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.8.2 start-dev --http-port 8080 --health-enabled true --import-realm
+          for essai in $(seq 1 60); do
+            if curl --silent --fail http://localhost:9000/health/ready > /dev/null; then break; fi
+            sleep 3
+          done
+          keycloak/tester-comptes.sh http://localhost:8080
+      - name: Journaux de Keycloak
+        if: always()
+        run: docker logs keycloak || true
+
   codeql:
+    # Pas chaque semaine : le code et les règles, épinglées avec l'action, n'ont pas changé depuis l'envoi, et GitHub
+    # rangerait ces résultats à part de ceux des envois.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

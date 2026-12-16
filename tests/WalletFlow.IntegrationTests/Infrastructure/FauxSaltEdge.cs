@@ -358,8 +358,7 @@ public sealed class TransportSaltEdge(FauxSaltEdge faux) : HttpMessageHandler
 // Requête reçue par le faux fournisseur.
 public sealed record RequeteRecue(string Methode, string Chemin, string? Corps);
 
-// Pause des lectures d'une connexion chez le faux fournisseur : atteinte quand une lecture attend, levée par la
-// reprise.
+// Pause d'un faux service (Salt Edge, Keycloak) : atteinte quand un appel attend, levée par la reprise.
 public sealed class PauseFausse
 {
     public TaskCompletionSource Atteinte { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

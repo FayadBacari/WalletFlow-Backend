@@ -1,0 +1,21 @@
+# Relance la CI chaque semaine sur la branche principale, même sans nouvel envoi : une faille publiée entre-temps dans un
+# paquet NuGet ou dans l'image est ainsi vue. En cas d'échec, GitHub prévient par e-mail la dernière personne qui a
+# modifié l'horaire ci-dessous.
+# Fichier à part : dans un dépôt public, GitHub désactive un workflow planifié après 60 jours sans activité. Placé dans
+# ci.yml, l'horaire pourrait entraîner avec lui le contrôle des envois. Il se réactive dans l'onglet Actions.
+name: ci-hebdomadaire
+
+on:
+  schedule:
+    # Lundi à 5 h 17 UTC ; pas à l'heure pile, où GitHub retarde ou abandonne des passages.
+    - cron: "17 5 * * 1"
+
+permissions: {}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    # Ce que les jobs de ci.yml demandent au plus ; chacun garde ses propres droits.
+    permissions:
+      contents: read
+      security-events: write

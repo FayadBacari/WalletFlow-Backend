@@ -77,7 +77,7 @@ est refusée.
 | `Persistance:ConnexionsMaxApi`, `Persistance:ConnexionsMaxSysteme` | Taille maximale des deux pools (40 et 10 par défaut) | Non |
 | `Keycloak:Autorite`, `Keycloak:Audience` | Realm émetteur des jetons et audience exigée | Non |
 | `Keycloak:ClientsAutorises` | Clients du realm dont l'API accepte les jetons (`azp`) ; `walletflow-mobile` par défaut | Non |
-| `Keycloak:ClientAdministration`, `Keycloak:SecretAdministration` | Client de service qui supprime les comptes | Le secret |
+| `Keycloak:ClientAdministration`, `Keycloak:SecretAdministration` | Client de service qui supprime les comptes et vérifie qu'un compte existe avant de créer son profil : un secret erroné bloque les nouveaux utilisateurs (événement 2001) | Le secret |
 | `SaltEdge:AppId`, `SaltEdge:Secret`, `SaltEdge:CleSignaturePrivee` | Accès à l'API Salt Edge | Oui |
 | `SaltEdge:CleCallbackPublique`, `SaltEdge:AdresseCallbacks`, `SaltEdge:AdresseRetour` | Callbacks et retour vers l'application | Non |
 | `Emails:Mode` | `Smtp` par défaut ; `Dossier` (fichiers locaux) est refusé hors développement | Non |
@@ -137,6 +137,11 @@ gestionnaire modifié (signature changée), supprimer `Internal/Generated`, comp
   conflit) devient une réponse 409, et une erreur inattendue est journalisée une fois, par l'API (événement
   1001) ou par Wolverine. Un e-mail abandonné pour une adresse illisible est journalisé (catégorie
   `WalletFlow.Emails`, événement 3101).
+- **Failles de l'image** : quand l'étape Trivy du job `image` échoue, son tableau donne le paquet et la version
+  corrigée. Pour un paquet NuGet, le mettre à jour ; pour Ubuntu ou .NET, relancer la CI, car chaque construction
+  reprend la dernière image de base de Microsoft. Déployer ensuite la nouvelle image. La CI repasse seule
+  chaque lundi (`ci-hebdomadaire.yml`) pour voir les failles publiées sans nouvel envoi, et un échec arrive par e-mail.
+  Après 60 jours sans activité dans le dépôt, GitHub désactive ce passage : le réactiver dans l'onglet Actions.
 - **Sauvegardes** : conservées 30 jours au plus, pour qu'une donnée supprimée disparaisse des sauvegardes
   dans ce délai (RG-RGPD-03).
 - **Messages en échec** : après ses reprises, un message part dans la file d'erreur de Wolverine
@@ -144,6 +149,9 @@ gestionnaire modifié (signature changée), supprimer `Internal/Generated`, comp
   effacé au bout de 30 jours, et à la suppression du compte qu'il concerne (stratégie de sécurité, §11).
 - **Tâches quotidiennes** : une exécution interrompue (arrêt, panne) ou en échec est reprise 15 minutes plus
   tard, par n'importe quelle instance.
+- **Nouveaux utilisateurs refusés (503 `compte-non-verifiable`)** : l'API ne peut pas lire les comptes dans
+  Keycloak (panne ou secret du client `walletflow-api-admin` erroné). Elle journalise l'événement 2001 ; à mettre
+  sous alerte. Les utilisateurs qui ont déjà un profil ne sont pas touchés.
 - **Événements de Keycloak** : connexions, échecs et actions d'administration se lisent dans la console de
   Keycloak (realm `walletflow`, Événements), pendant 6 mois.
 - **Mises à jour du schéma** : appliquer les migrations avant de déployer une version de l'API qui en a

@@ -32,16 +32,16 @@ Keycloak, configuré par un realm versionné dans le dépôt :
 - Adresse e-mail confirmée obligatoire (RG-USR-03) ; double authentification par application d'authentification proposée (RG-USR-04).
 - Client du frontend : client public, flux Authorization Code avec PKCE `S256` obligatoire, adresses de redirection exactes (pas de joker). Flux implicite et connexion par mot de passe direct (« direct access grants ») désactivés. La redirection utilise le schéma propre à l'application tant qu'aucun domaine n'existe ; dès qu'il existe, elle passe à un lien HTTPS revendiqué par l'application (RFC 8252), par la variable `KC_MOBILE_REDIRECT_URI`, sans changer le realm.
 - Jeton d'accès valable 5 minutes. Jeton de rafraîchissement à usage unique (rotation) : un jeton rejoué invalide la session.
-- Le client de service de l'API n'a que le rôle `manage-users` du realm et la portée `kc-admin-api` exigée par l'API d'administration (Keycloak n'offre pas de rôle limité à la suppression) ; l'API ne s'en sert que pour supprimer un compte (RG-RGPD-02). Son secret est fourni par le gestionnaire de secrets, jamais par le dépôt.
+- Le client de service de l'API n'a que le rôle `manage-users` du realm et la portée `kc-admin-api` exigée par l'API d'administration (Keycloak n'offre pas de rôle limité à la suppression) ; l'API ne s'en sert que pour supprimer un compte et vérifier qu'il existe encore (RG-RGPD-02). Son secret est fourni par le gestionnaire de secrets, jamais par le dépôt.
 - Le profil Keycloak ne demande que l'adresse e-mail : ni nom ni prénom (minimisation).
 - Inscription en masse (M6) : Keycloak n'a pas de limite d'inscription. Le proxy inverse placé devant lui limite par adresse IP les envois des formulaires d'inscription, de mot de passe oublié et de renvoi de l'e-mail de vérification (exemple : `keycloak/nginx-exemple.conf`). L'adresse confirmée (RG-USR-03) empêche d'utiliser un compte créé avec l'adresse d'un tiers.
 - E-mails de Keycloak : STARTTLS et authentification SMTP par défaut ; une configuration absente fait échouer l'envoi au lieu de l'envoyer en clair.
 - Événements de Keycloak : connexions, échecs et actions d'administration sont enregistrés dans sa base et conservés 6 mois (§9), sans le détail des objets modifiés. Ils ne sont pas écrits dans le journal du serveur, car ils contiennent l'adresse e-mail.
-- La CI importe le realm versionné dans Keycloak et relit tous ces réglages par l'API d'administration (`keycloak/verifier-realm.sh`).
+- La CI importe le realm versionné dans Keycloak et relit tous ces réglages par l'API d'administration (`keycloak/verifier-realm.sh`). Elle rejoue aussi l'inscription, la connexion, le blocage après 5 échecs, les refus faits au client de l'application et la suppression d'un compte (`keycloak/tester-comptes.sh`).
 
 L'API (serveur de ressources) refuse tout jeton dont la signature, l'émetteur, l'audience ou l'expiration ne sont pas valides, ou dont le client émetteur (`azp`) n'est pas celui de l'application (`Keycloak:ClientsAutorises`) : un jeton obtenu par un autre client du realm ne donne pas accès à l'API. Elle n'accepte que l'algorithme de signature configuré dans Keycloak (jamais `none`), avec une tolérance d'horloge de 30 secondes au plus. Les clés publiques viennent du point JWKS de Keycloak et sont mises en cache.
 
-Suppression du compte (RG-RGPD-02) : l'API exige une authentification de moins de 5 minutes, lue dans la revendication `auth_time` du jeton.
+Suppression du compte (RG-RGPD-02) : l'API exige une authentification de moins de 5 minutes, lue dans la revendication `auth_time` du jeton. Un jeton déjà émis reste valide quelques minutes après la suppression : avant de créer un profil, l'API demande à Keycloak si le compte existe encore, et refuse sinon. Si Keycloak ne répond pas, elle refuse aussi et ne crée rien.
 
 ## §4. Isolation entre utilisateurs (RG-USR-08, ADR 0002)
 
@@ -122,7 +122,7 @@ Traitements en arrière-plan : `walletflow_systeme` sert seulement à parcourir 
 ## §12. Chaîne d'approvisionnement
 
 - Versions de paquets centralisées et fichiers de verrouillage. Dependabot propose les mises à jour mineures et correctives ; une version majeure se fait comme une migration, avec tous les paquets liés à la fois. Dependabot ne met à jour qu'une partie des fichiers de verrouillage : sur ses demandes NuGet, un workflow les régénère tous, puis relance la CI. Ce workflow peut écrire dans le dépôt, mais il ne fait que restaurer les paquets et ne committe que ces fichiers.
-- CI : audit NuGet bloquant à chaque restauration (paquets directs et indirects, toute gravité), analyse CodeQL, SBOM, realm Keycloak importé et relu. Le scan de l'image (Trivy) n'est pas encore en place (voir les [écarts au plan](ecarts-au-plan.md)).
+- CI : audit NuGet bloquant à chaque restauration (paquets directs et indirects, toute gravité), analyse CodeQL, SBOM, realm Keycloak importé et relu, comptes rejoués dans un vrai Keycloak. L'image est analysée par Trivy (Ubuntu, .NET, paquets, secrets) : une faille grave ou critique qui a un correctif arrête la CI, les autres sont affichées. Le programme est contrôlé par son empreinte, et l'étape échoue s'il ne reconnaît plus le contenu de l'image. La CI repasse chaque semaine sans nouvel envoi, pour voir les failles publiées entre-temps dans les paquets et dans l'image.
 - Actions GitHub épinglées par empreinte (SHA), pas par étiquette.
 - Image Docker minimale (« chiseled »), exécutée sans droits root.
 

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using WalletFlow.BuildingBlocks.Application;
 using WalletFlow.BuildingBlocks.Resultats;
 using WalletFlow.BuildingBlocks.Valeurs;
 using WalletFlow.Users.Application.Ports;
@@ -16,6 +17,7 @@ public sealed record EtatSession(IdUtilisateur IdUtilisateur, bool CguAJour, boo
 public sealed class OuvrirSession(
     IDepotUtilisateurs depot,
     IUniteDeTravailUsers unite,
+    IAdministrationIdentites identites,
     IOptions<OptionsCgu> cgu,
     TimeProvider horloge)
 {
@@ -31,19 +33,13 @@ public sealed class OuvrirSession(
         var utilisateur = await depot.LireCourantAsync(annulation);
         if (utilisateur is null)
         {
-            var creation = Utilisateur.Creer(new IdUtilisateur(Identifiants.Nouveau(horloge)), identite.Sub, identite.Email ?? string.Empty, maintenant);
+            var creation = await CreerAsync(identite, maintenant, annulation);
             if (!creation.EstSucces)
             {
                 return creation.Erreur!;
             }
 
-            await depot.CreerSiAbsentAsync(creation.Valeur, annulation);
-            await unite.ValiderAsync(annulation);
-            utilisateur = await depot.LireCourantAsync(annulation);
-            if (utilisateur is null)
-            {
-                return Erreur.Interdit("profil-indisponible", "Le profil n'a pas pu être créé.");
-            }
+            utilisateur = creation.Valeur;
         }
         else if (utilisateur.EnregistrerVisite(identite.Email ?? string.Empty, maintenant))
         {
@@ -54,5 +50,38 @@ public sealed class OuvrirSession(
             utilisateur.IdUtilisateur,
             !utilisateur.DoitAccepterCgu(cgu.Value.VersionCourante),
             utilisateur.SuppressionDemandee);
+    }
+
+    // Crée le profil à la première visite. Un jeton d'accès reste valide quelques minutes après la suppression du
+    // compte (RG-RGPD-02) : sans demander à Keycloak si le compte existe encore, il recréerait un profil que plus
+    // personne ne pourrait ouvrir. Le profil est effacé après le compte Keycloak, donc un profil absent et un compte
+    // présent désignent bien un nouvel utilisateur.
+    private async Task<Resultat<Utilisateur>> CreerAsync(IdentiteJeton identite, DateTimeOffset maintenant, CancellationToken annulation)
+    {
+        var creation = Utilisateur.Creer(new IdUtilisateur(Identifiants.Nouveau(horloge)), identite.Sub, identite.Email ?? string.Empty, maintenant);
+        if (!creation.EstSucces)
+        {
+            return creation;
+        }
+
+        // Lecture validée avant l'appel : aucune transaction ne reste ouverte pendant que Keycloak répond.
+        await unite.ValiderAsync(annulation);
+        try
+        {
+            if (!await identites.CompteExisteAsync(identite.Sub, annulation))
+            {
+                return Erreur.Interdit("compte-supprime", "Ce compte a été supprimé.");
+            }
+        }
+        catch (ServiceExterneIndisponibleException)
+        {
+            return Erreur.Indisponible("compte-non-verifiable", "Votre compte ne peut pas être ouvert pour le moment. Réessayez dans quelques minutes.");
+        }
+
+        await depot.CreerSiAbsentAsync(creation.Valeur, annulation);
+        await unite.ValiderAsync(annulation);
+        return await depot.LireCourantAsync(annulation) is { } utilisateur
+            ? utilisateur
+            : Erreur.Interdit("profil-indisponible", "Le profil n'a pas pu être créé.");
     }
 }

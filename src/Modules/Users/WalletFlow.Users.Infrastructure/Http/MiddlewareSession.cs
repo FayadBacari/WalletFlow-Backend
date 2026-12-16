@@ -70,10 +70,14 @@ public sealed class MiddlewareSession(RequestDelegate suivant)
         await suivant(http);
     }
 
-    // Écrit le refus et le note au journal de sécurité.
+    // Écrit le refus ; un accès interdit est noté au journal de sécurité, une panne de Keycloak n'en est pas un.
     private static async Task RefuserAsync(HttpContext http, JournalSecurite journal, Guid? idUtilisateur, Erreur erreur)
     {
-        journal.AccesRefuse(idUtilisateur, erreur.Code);
+        if (erreur.Nature == NatureErreur.Interdit)
+        {
+            journal.AccesRefuse(idUtilisateur, erreur.Code);
+        }
+
         await ResultatsHttp.Probleme(erreur).ExecuteAsync(http);
     }
 }

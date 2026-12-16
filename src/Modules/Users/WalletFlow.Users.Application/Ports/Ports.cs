@@ -19,6 +19,9 @@ public interface IDepotUtilisateurs
 // Comptes du fournisseur d'identité (Keycloak).
 public interface IAdministrationIdentites
 {
+    // Vrai si le compte existe encore ; ServiceExterneIndisponibleException si Keycloak ne peut pas répondre.
+    Task<bool> CompteExisteAsync(string subKeycloak, CancellationToken annulation);
+
     // Supprime le compte ; un compte déjà absent n'est pas une erreur.
     Task SupprimerCompteAsync(string subKeycloak, CancellationToken annulation);
 }

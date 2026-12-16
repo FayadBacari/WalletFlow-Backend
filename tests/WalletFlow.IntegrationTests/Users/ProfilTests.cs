@@ -179,6 +179,69 @@ public sealed class ProfilTests(EnvironnementTests environnement)
         environnement.Api.Identites.Supprimes.ShouldContain(sub);
     }
 
+    [Fact]
+    public async Task Un_jeton_encore_valide_ne_recree_pas_le_profil_d_un_compte_supprime()
+    {
+        var sub = Guid.NewGuid().ToString();
+        using var client = environnement.Api.ClientPour(environnement.Jetons.Creer(sub));
+        (await client.DeleteAsync("/v1/me", _annulation)).StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        await Outils.AttendreAsync(
+            async () => await environnement.ValeurAsync<long>("SELECT count(*) FROM users.utilisateur WHERE sub_keycloak = $1", sub) == 0,
+            description: "profil supprimé");
+
+        using var refus = await client.GetAsync("/v1/me", _annulation);
+
+        refus.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await refus.CodeErreurAsync()).ShouldBe("compte-supprime");
+        environnement.Api.JournalSecurite.Lignes(9006, "Motif", "compte-supprime").ShouldNotBeEmpty();
+        (await environnement.ValeurAsync<long>("SELECT count(*) FROM users.utilisateur WHERE sub_keycloak = $1", sub)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Une_panne_de_Keycloak_retarde_la_premiere_visite_mais_pas_les_suivantes()
+    {
+        var sub = Guid.NewGuid().ToString();
+        using var client = environnement.Api.ClientPour(environnement.Jetons.Creer(sub));
+        environnement.Api.Identites.Panne(sub, enPanne: true);
+
+        using var refus = await client.GetAsync("/v1/me", _annulation);
+        refus.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        (await refus.CodeErreurAsync()).ShouldBe("compte-non-verifiable");
+
+        // Une panne n'est pas un accès refusé : elle ne va pas au journal de sécurité.
+        environnement.Api.JournalSecurite.Lignes(9006, "Motif", "compte-non-verifiable").ShouldBeEmpty();
+        (await environnement.ValeurAsync<long>("SELECT count(*) FROM users.utilisateur WHERE sub_keycloak = $1", sub)).ShouldBe(0);
+
+        environnement.Api.Identites.Panne(sub, enPanne: false);
+        (await client.GetAsync("/v1/me", _annulation)).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        // Le profil existe : Keycloak n'est plus interrogé.
+        environnement.Api.Identites.Panne(sub, enPanne: true);
+        (await client.GetAsync("/v1/me", _annulation)).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task La_premiere_visite_ne_tient_aucune_transaction_pendant_que_Keycloak_repond()
+    {
+        var sub = Guid.NewGuid().ToString();
+        using var client = environnement.Api.ClientPour(environnement.Jetons.Creer(sub));
+        var pause = environnement.Api.Identites.Suspendre(sub);
+        var visite = client.GetAsync("/v1/me", _annulation);
+        try
+        {
+            await pause.Atteinte.Task.WaitAsync(TimeSpan.FromSeconds(30), _annulation);
+            await Task.Delay(TimeSpan.FromSeconds(2), _annulation);
+            (await environnement.TransactionsEnAttenteAsync("users")).ShouldBeEmpty();
+        }
+        finally
+        {
+            pause.Reprise.TrySetResult();
+        }
+
+        using var reponse = await visite;
+        reponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
     // Remplace le sujet dans le corps du jeton sans refaire la signature.
     private static string Modifier(string jeton, string sub)
     {

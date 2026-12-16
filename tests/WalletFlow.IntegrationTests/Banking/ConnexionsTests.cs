@@ -310,12 +310,7 @@ public sealed class ConnexionsTests(EnvironnementTests environnement)
             // Pendant l'appel suspendu : aucune transaction ouverte, la connexion se lit, se modifie et se supprime
             // sans attendre.
             await Task.Delay(TimeSpan.FromSeconds(2), _annulation);
-            (await environnement.ValeurAsync<string>(
-                """
-                SELECT coalesce(string_agg(query, ' | '), '') FROM pg_catalog.pg_stat_activity
-                WHERE datname = pg_catalog.current_database() AND pid <> pg_catalog.pg_backend_pid()
-                  AND state LIKE 'idle in transaction%' AND now() - state_change > interval '1 second'
-                """)).ShouldBeEmpty();
+            (await environnement.TransactionsEnAttenteAsync("banking")).ShouldBeEmpty();
             (await environnement.ValeurAsync<long>(
                 "SELECT count(*) FROM banking.connexion WHERE id_connexion = $1 AND synchro_bail_jusqu_au > now() + interval '5 minutes'",
                 idConnexion)).ShouldBe(1);

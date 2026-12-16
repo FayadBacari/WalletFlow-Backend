@@ -2,7 +2,7 @@
 
 > 12/12/2026. Ce rapport couvre tout le backend : le code, les scripts de base, la configuration, les tests, la CI, le realm Keycloak et les documents. Chaque défaut grave a été rejoué pour le confirmer. Aucun fichier du projet n'a été modifié ; ce rapport est le seul ajout.
 >
-> 13/12/2026 : tous les constats ont été traités ; la [section 9](#9-corrections-du-13122026) dit comment, avec les preuves et ce qui reste. La CI a tourné pour la première fois le même jour (9.10).
+> 13/12/2026 : tous les constats ont été traités ; la [section 9](#9-corrections-du-13122026) dit comment, avec les preuves et ce qui reste. La CI a tourné pour la première fois le même jour ; elle est au vert depuis le 14/12/2026 (9.10).
 
 ## 1. Périmètre et méthode
 
@@ -712,9 +712,9 @@ restauré. Toutes les mutations ont été détectées.
 |---|---|---|---|---|
 | C | 1 | 1 | 0 | 0 |
 | M | 4 | 4 | 0 | 0 |
-| m | 44 | 43 | 1 (m35) | 0 |
+| m | 44 | 44 | 0 | 0 |
 | i | 67 | 61 | 6 (i6, i28, i37, i43, i44, i58) | 0 |
-| **Total** | **116** | **109** | **7** | **0** |
+| **Total** | **116** | **110** | **6** | **0** |
 
 ### 9.2 Décisions
 
@@ -786,7 +786,7 @@ restauré. Toutes les mutations ont été détectées.
 | m30 | Table `choix_attente` : le choix survit au paiement en attente |
 | m31 | Date en toutes lettres dans l'e-mail |
 | m32, m33, m34 | Tests isolés du faux fournisseur partagé, dates relatives, tests ajoutés là où les essais avaient trouvé des défauts |
-| m35 | **En partie** : la CI a tourné sur GitHub le 13/12 (voir 9.10). Le job `image` n'a pas encore tourné |
+| m35 | La CI tourne sur GitHub depuis le 13/12. Tous ses jobs, dont `image`, réussissent depuis le 14/12 (voir 9.10) |
 | m36 | Groupes Dependabot |
 | m37 | SMTP du realm : STARTTLS et authentification par défaut (`KC_SMTP_*`) |
 | m38 | `keycloak/nginx-exemple.conf` : 5 envois par minute et par adresse IP sur les formulaires d'inscription et de mot de passe |
@@ -886,12 +886,8 @@ n'y a plus d'écart.
 
 ### 9.8 Ce qui reste
 
-- **CI** : la correction de la synchronisation (9.6) n'y est pas encore passée. Le job `image` n'a jamais tourné, car il
-  attend la réussite des tests.
-- **Dependabot** : le workflow `dependabot-verrouillage.yml` n'a encore jamais tourné sur GitHub. Les demandes de
-  versions majeures déjà ouvertes (Wolverine 7, Npgsql 11, paquets Microsoft 11) sont à fermer : chacune se fera comme
-  une migration. Wolverine 7 demande des changements de code.
-- Rejouer l'inscription, la connexion et la suppression dans un vrai Keycloak en CI ; ajouter le scan Trivy de l'image.
+- **Versions majeures** : Wolverine 7, Npgsql 11 et les paquets Microsoft 11 restent à faire, chacune comme une
+  migration. Leurs demandes Dependabot sont fermées. Wolverine 7 demande des changements de code.
 - Au déploiement : déposer la liste de mots de passe compromis ; passer à un lien HTTPS revendiqué dès qu'un domaine
   existe.
 - Salt Edge : vérifier les hypothèses de m26 et du faux fournisseur sur le bac à sable, une fois le compte créé.
@@ -907,19 +903,68 @@ Ce sont des estimations faites par l'auteur des corrections. Un nouvel audit ind
 
 | Axe | Avant | Après | Ce qui retient la note |
 |---|---|---|---|
-| Qualité du code | 14 | 16 | CI pas encore au vert ; gros fichiers par ressource |
+| Qualité du code | 14 | 16 | Gros fichiers par ressource |
 | Cohérence du code entre les pages | 15 | 16 | Quelques copies de SQL à la main (i58) |
 | Qualité de l'architecture logicielle | 15 | 16 | Lecture directe de l'historique de Ledger par Subscriptions (i44) |
-| Stratégie de sécurité | 14 | 16 | Pas de Keycloak réel dans les tests ; pas de scan d'image ; `manage-users` plus large que nécessaire |
+| Stratégie de sécurité | 14 | 16 | `manage-users` plus large que nécessaire |
 | Cohérence de l'architecture pour ce genre de projet | 16 | 16 | — |
 | **Moyenne** | **14,8** | **16** | |
 
-### 9.10 Première exécution de la CI (13/12/2026)
+### 9.10 Exécutions de la CI (13 et 14/12/2026)
 
-| Job | Résultat |
+| Job | Première exécution (13/12) | `main` au commit `ac48de9` (14/12) |
+|---|---|---|
+| `secrets`, `sbom`, `codeql` | Réussis | Réussis |
+| `realm` | Réussi : le realm, importé dans un vrai Keycloak 26.8.2, est conforme | Réussi |
+| `compilation-tests` | 429 tests sur 430. L'échec venait de la précision des dates du consentement (voir 9.6) | Réussi |
+| `image` | Pas lancé : il attend la réussite des tests | Réussi : l'image démarre en production sur une base migrée, refuse de démarrer sans un secret et répond 401 sans jeton |
+
+Les demandes de fusion :
+
+| Demande | Contenu | Suite |
+|---|---|---|
+| n° 1, 2 et 4 | Versions majeures : Wolverine 7, Npgsql 11, paquets Microsoft 11 | Fermées |
+| n° 3 | Meziantou.Analyzer 3.0.355. Retire aussi des fichiers de verrouillage une référence périmée à `Users.Contracts` | Fusionnée |
+| n° 5 | Corrections de la synchronisation et du consentement, workflow de verrouillage | Fusionnée |
+| n° 6 | Wolverine 6.68.4 ; le code Wolverine généré reste identique | Fusionnée |
+
+Le workflow `dependabot-verrouillage.yml` a servi pour la première fois sur la n° 6 : il a régénéré les fichiers de
+verrouillage et relancé la CI, qui a réussi. Après son commit, il faut redemander la mise à jour de la demande si `main`
+a avancé. La commande `@dependabot recreate` est restée sans réponse sur la n° 6 ; `main` a donc été fusionnée à la main
+dans sa branche.
+
+### 9.11 Comptes rejoués dans un vrai Keycloak (16/12/2026)
+
+Neuf tests (`ComptesKeycloakTests`) font passer un téléphone simulé par les pages de Keycloak 26.8.2 et l'API réelle :
+inscription et e-mail de confirmation, règles de mot de passe, reconnexion, blocage après 5 échecs, refus faits au client
+de l'application (PKCE, redirection, mot de passe direct), rafraîchissement, jeton du client de service, suppression. Ils
+se lancent par `keycloak/tester-comptes.sh`, et dans le job `comptes` de la CI. Ce job n'a pas encore tourné sur GitHub :
+son script a été exécuté sur le poste, avec une copie de Keycloak à la place du conteneur.
+
+| Défaut trouvé | Correction |
 |---|---|
-| `secrets`, `sbom`, `codeql`, `realm` | Réussis. Le realm, importé dans un vrai Keycloak 26.8.2, est conforme |
-| `compilation-tests` | 429 tests sur 430. L'échec venait de la précision des dates du consentement (voir 9.6). La pull request n° 5 a encore échoué pour cette raison, avant sa correction |
-| `image` | Pas lancé : il attend la réussite des tests |
+| Après une suppression, un jeton d'accès encore valide recréait un profil vide avec l'adresse e-mail. Plus personne ne pouvait l'ouvrir, et il restait jusqu'à la suppression pour inactivité, au bout de 24 mois (RG-RGPD-02) | Avant de créer un profil, l'API demande à Keycloak si le compte existe encore : 403 `compte-supprime` sinon, 503 `compte-non-verifiable` si Keycloak ne répond pas |
+| Le contrôle « aucune transaction ouverte » d'un test comptait aussi celles des autres tests, menés en parallèle sur la même base : environ 1 passage sur 6 échouait. Le test de synchronisation dont il reprend la requête avait la même faiblesse | Chaque test ne surveille que les requêtes de son module, hors lectures d'existence demandées par un autre. 13 passages de la suite complète réussis sur 13, dont 3 à 2 processeurs |
 
-Les demandes NuGet de Dependabot échouaient dès la restauration, sauf celle des analyseurs : voir 9.6 et 9.8.
+Mutations : 13 réglages du realm cassés un par un et 7 changements du correctif, tous détectés. Deux de ces derniers ne
+l'étaient pas au premier essai ; les tests ont été complétés.
+
+### 9.12 Analyse de l'image (16/12/2026)
+
+Trivy 0.77.0 analyse l'image de production dans le job `image`. Essai sur le poste : 11 paquets Ubuntu, .NET 10.0.16 et
+les 109 paquets de l'application sont reconnus. Aucun secret, aucune faille grave ou critique ; 24 signalements moyens
+dans les paquets Ubuntu, sans correctif publié à cette date.
+
+L'étape de la CI, exécutée telle quelle sur des copies piégées de l'image :
+
+| Piège | Résultat |
+|---|---|
+| Npgsql 8.0.2, OpenSSL ancien | Arrêt, faille et version corrigée affichées |
+| Jeton GitHub factice oublié dans l'image | Arrêt, sans afficher le jeton |
+| Liste des paquets Ubuntu ou de l'application absente | Arrêt : Trivy ne voit pas le paquet attendu. Sans ce contrôle, l'étape réussissait |
+| Archive de Trivy falsifiée | Arrêt avant de l'ouvrir |
+
+Un passage chaque lundi (`ci-hebdomadaire.yml`) relance la CI sans nouvel envoi, sauf CodeQL.
+
+Comme pour le job `comptes`, le premier passage sur GitHub reste à faire : l'essai a utilisé la version Mac de Trivy, et un
+horaire ne s'essaie pas hors de GitHub.
